@@ -83,6 +83,7 @@ extern uint32_t inet_addr(const char *cp);                             /* ($)i *
 #define ACC_DEV         "/dev/uorb/sensor_accel0"
 #define TEMP_DEV        "/dev/uorb/sensor_temp1"
 #define OFFBODY_DEV     "/dev/uorb/algo_off_body0"
+#define WEAR_STATE_DEV  "/dev/uorb/wear_state0"
 #define SLEEP_DEV       "/dev/uorb/algo_sleep0"
 #define SLEEP_FLAG_DEV  "/dev/uorb/app_data_sleep_stage_flag0"
 #define HR_DEV          "/dev/uorb/algo_heartrate5"
@@ -651,6 +652,7 @@ static void dsp_compute_metrics(struct hrv_dsp_s *d) {
 /* --- Daemon State --- */
 struct daemon_ctx_s {
     int fd_offbody;
+    int fd_wear_state;
     int fd_sleep;
     int fd_sleep_flag;
     int fd_hr;
@@ -695,21 +697,48 @@ struct daemon_ctx_s {
     struct hrv_dsp_s dsp;
 };
 
-static void poll_event_topics(struct daemon_ctx_s *c) {
+/*
+ * Poll native Vela uORB event topics (verified against vela_ap.bin):
+ *   - algo_off_body0 (16B): byte[8] != 0 -> ON_BODY (1), 0 -> OFF_BODY (0)
+ *     (used by DeviceUsageStatus @ 0x60eab3b8)
+ *   - wear_state0 (16B): u32 @ offset 8 == 1 -> ON_BODY, == 2 -> OFF_BODY
+ *     (used by mi_iot_linkage / Mijia automation @ 0x60901920)
+ *   - algo_sleep0 (24B): byte[0] == 3 -> SLEEPING, 5 -> SLEEPING_REAL (Mijia asleep),
+ *     4 -> AWAKE (Mijia awake & DND sleep_rule leave); other values keep prior state.
+ *     (used by mi_iot_linkage @ 0x60901ad4, DeviceUsageStatus @ 0x60eab2d0, sleep_rule @ 0x60eb01d0)
+ * Returns bitmask: bit 0 = wrist state changed, bit 1 = sleep state changed.
+ */
+static int poll_event_topics(struct daemon_ctx_s *c) {
     struct algo_u64_u32_s ev;
     uint8_t obuf[16];
     uint8_t sbuf[24];
     uint8_t sflag;
+    int prev_wrist = c->is_wrist;
+    int prev_sleep = c->is_sleeping;
 
     if (c->fd_offbody >= 0) {
         while (read(c->fd_offbody, obuf, sizeof(obuf)) == (int)sizeof(obuf)) {
             c->is_wrist = (obuf[8] != 0) ? 1 : 0;
         }
     }
+    if (c->fd_wear_state >= 0) {
+        while (read(c->fd_wear_state, &ev, sizeof(ev)) == (int)sizeof(ev)) {
+            if (ev.val == 1) {
+                c->is_wrist = 1;
+            } else if (ev.val == 2) {
+                c->is_wrist = 0;
+            }
+        }
+    }
     if (c->fd_sleep >= 0) {
         while (read(c->fd_sleep, sbuf, sizeof(sbuf)) == (int)sizeof(sbuf)) {
-            c->sleep_stage = (int)sbuf[0];
-            c->is_sleeping = (sbuf[0] != 0) ? 1 : 0;
+            uint8_t st = sbuf[0];
+            c->sleep_stage = (int)st;
+            if (st == 3 || st == 5) {
+                c->is_sleeping = 1;
+            } else if (st == 4) {
+                c->is_sleeping = 0;
+            }
         }
     }
     if (c->fd_sleep_flag >= 0) {
@@ -727,6 +756,11 @@ static void poll_event_topics(struct daemon_ctx_s *c) {
             c->screen_on = (ev.val != 0) ? 1 : 0;
         }
     }
+
+    int changed = 0;
+    if (c->is_wrist != prev_wrist) changed |= 1;
+    if (c->is_sleeping != prev_sleep) changed |= 2;
+    return changed;
 }
 
 static int get_effective_interval_min(const struct daemon_ctx_s *c) {
@@ -1160,6 +1194,7 @@ int main(void) {
     for (uint32_t i = 0; i < sizeof(ctx); i++) z[i] = 0;
 
     ctx.fd_offbody    = open(OFFBODY_DEV,    O_RDONLY | O_NONBLOCK | O_CLOEXEC, NULL);
+    ctx.fd_wear_state = open(WEAR_STATE_DEV, O_RDONLY | O_NONBLOCK | O_CLOEXEC, NULL);
     ctx.fd_sleep      = open(SLEEP_DEV,      O_RDONLY | O_NONBLOCK | O_CLOEXEC, NULL);
     ctx.fd_sleep_flag = open(SLEEP_FLAG_DEV, O_RDONLY | O_NONBLOCK | O_CLOEXEC, NULL);
     ctx.fd_hr         = open(HR_DEV,         O_RDONLY | O_NONBLOCK | O_CLOEXEC, NULL);
@@ -1174,8 +1209,10 @@ int main(void) {
     ctx.sched_mode = 1;  /* default: smart (5m sleep / 15m awake) */
     load_sync_config(&ctx);
     ctx.sync_pending = 1; /* check unsynced backlog once after boot */
+    poll_event_topics(&ctx); /* hydrate cached native wrist/sleep state on startup */
     int64_t now = time(NULL);
-    ctx.next_auto_sec = now + 900LL;
+    int init_iv = get_effective_interval_min(&ctx);
+    ctx.next_auto_sec = (init_iv > 0) ? (now + (int64_t)init_iv * 60LL) : 0;
     write_live_json(&ctx, now, "idle");
 
     struct sensor_ppgd_s b1[16];
@@ -1189,7 +1226,22 @@ int main(void) {
         }
 
         now = time(NULL);
-        poll_event_topics(&ctx);
+        int ev_changed = poll_event_topics(&ctx);
+        if (ev_changed) {
+            if (ctx.running && !ctx.is_manual && !ctx.is_wrist) {
+                stop_capture(&ctx, now, 0, "skip_off_wrist");
+            } else {
+                if (!ctx.running && ctx.sched_mode == 1 && ctx.is_sleeping) {
+                    int64_t sleep_due = now + 300LL;
+                    if (ctx.next_auto_sec == 0 || ctx.next_auto_sec > sleep_due) {
+                        ctx.next_auto_sec = sleep_due;
+                    }
+                }
+                if (!ctx.running) {
+                    write_live_json(&ctx, now, "idle");
+                }
+            }
+        }
         check_commands(&ctx, now);
 
         if (ctx.running) {
@@ -1310,6 +1362,7 @@ int main(void) {
     }
 
     if (ctx.fd_offbody >= 0)    close(ctx.fd_offbody);
+    if (ctx.fd_wear_state >= 0) close(ctx.fd_wear_state);
     if (ctx.fd_sleep >= 0)      close(ctx.fd_sleep);
     if (ctx.fd_sleep_flag >= 0) close(ctx.fd_sleep_flag);
     if (ctx.fd_hr >= 0)      close(ctx.fd_hr);

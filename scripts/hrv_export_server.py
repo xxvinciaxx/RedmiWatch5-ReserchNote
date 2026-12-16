@@ -239,8 +239,14 @@ def append_daemon_sync_csv(records: list[dict], out_dir: str) -> dict:
                 continue
             seen_ts.add(ts_ms)
             mode = "manual" if rec.get("man") else "auto"
+            slp_s = rec.get("slp_s")
             slp = rec.get("slp")
-            sleep_state = "sleep" if slp == 1 else ("awake" if slp == 0 else "")
+            if slp_s in (3, 5):
+                sleep_state = "sleep"
+            elif slp_s == 4:
+                sleep_state = "awake"
+            else:
+                sleep_state = "sleep" if slp == 1 else ("awake" if slp == 0 else "")
             writer.writerow([
                 ts_ms,
                 fmt_local_dt(ts_ms),
