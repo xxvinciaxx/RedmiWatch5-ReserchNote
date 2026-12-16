@@ -20,7 +20,8 @@ on:
 
 jobs:
   build-firmware:
-    name: Build Modded Firmware & Cycling Watchface
+    name: Build All 8 Modded Firmwares & Cycling Watchface (Rust o65m-pack)
+    needs: [build-rpk]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -33,11 +34,35 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Run Python patcher unit tests
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache o65m-pack cargo build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            tools/o65m-pack/target
+          key: ${{ runner.os }}-o65m-pack-${{ hashFiles('tools/o65m-pack/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-o65m-pack-
+
+      - name: Run Python & Rust patcher unit tests
         run: |
           python3 -m unittest discover -s scripts -p "test_patch_quickapp_romfs.py" -v
           python3 -m unittest discover -s scripts -p "test_canopus_mpu_patch.py" -v
           python3 -m unittest discover -s scripts -p "test_gnss_patches.py" -v
+          cargo test --release --manifest-path tools/o65m-pack/Cargo.toml
+
+      - name: Build o65m-pack (release)
+        run: cargo build --release --manifest-path tools/o65m-pack/Cargo.toml
+
+      - name: Download built HRV RPK
+        uses: actions/download-artifact@v4
+        with:
+          name: hrv-quickapp-rpk
+          path: in_rpk
 
       - name: Fetch stock 3.110.078.zip
         env:
@@ -53,24 +78,9 @@ jobs:
           fi
           ls -lh 3.110.078.zip
 
-      - name: Patch firmware & cycling watchface
-        run: |
-          mkdir -p out out_debug_ap
-          python3 scripts/patch_o65m_3110078.py 3.110.078.zip --all --no-hr-broadcast -o out/3.110.078_o65m_hrv_mod.zip
-          python3 scripts/patch_o65m_3110078.py 3.110.078.zip --all --no-hr-broadcast --enable-boot-hook -o out_debug_ap/3.110.078_o65m_hrv_debug_ap.zip
-          python3 scripts/patch_o65m_3110078.py 3.110.078.zip --all --no-hr-broadcast --enable-boot-hook --enable-canopus -o out_debug_ap/3.110.078_o65m_hrv_canopus_ap.zip
-          python3 scripts/patch_o65m_3110078.py 3.110.078.zip --all --no-hr-broadcast --enable-boot-hook --enable-canopus --fix-gnss-altitude --fix-gnss-epo -o out_debug_ap/3.110.078_o65m_hrv_canopus_gnss_ap.zip
-          python3 scripts/patch_o65m_3110078.py 3.110.078.zip --all --no-hr-broadcast --enable-canopus -o out_debug_ap/3.110.078_o65m_hrv_canopus_clean_ap.zip
-          python3 scripts/patch_o65m_3110078.py 3.110.078.zip --all --no-hr-broadcast --enable-canopus --fix-gnss-altitude --fix-gnss-epo -o out_debug_ap/3.110.078_o65m_hrv_canopus_gnss_clean_ap.zip
-          python3 scripts/patch_o65m_3110078.py 3.110.078.zip --all --enable-boot-hook --enable-canopus --fix-gnss-altitude --fix-gnss-epo -o out_debug_ap/3.110.078_o65m_hrv_canopus_gnss_private_ap.zip
-          python3 scripts/patch_watchface_cycling_hr.py \
-            --from-firmware 3.110.078.zip \
-            --new-id 120917345996 \
-            --output out/vital_flow_cycling_hr_120917345996.bin
-          ls -lh out/ out_debug_ap/
-
       - name: Build native WAMR daemons & Canopus init from source
         run: |
+          mkdir -p out
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang lld
           clang --target=wasm32 -Os -nostdlib -fno-builtin \
@@ -90,18 +100,28 @@ jobs:
           PY
           ls -lh out/*.wasm
 
+      - name: Patch & repack all 8 firmware variants in parallel + cycling watchface
+        run: |
+          RPK_FILE=$(ls in_rpk/*.rpk | head -n 1)
+          tools/o65m-pack/target/release/o65m-pack build-all \
+            3.110.078.zip \
+            -o out \
+            --rpk "$RPK_FILE" \
+            --ui-boost out/ui_boost.wasm \
+            --canopus-supervisor canopus/canopus_supervisor.elf \
+            --canopus-icon canopus/manager_icon.bin \
+            --canopus-init out/cpc_boot_init.wasm
+          python3 scripts/patch_watchface_cycling_hr.py \
+            --from-firmware 3.110.078.zip \
+            --new-id 120917345996 \
+            --output out/vital_flow_cycling_hr_120917345996.bin
+          ls -lh out/
+
       - name: Upload firmware & watchface artifact
         uses: actions/upload-artifact@v4
         with:
           name: firmware-and-watchface
           path: out/*
-          if-no-files-found: error
-
-      - name: Upload debug AP intermediate artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: firmware-debug-ap
-          path: out_debug_ap/*
           if-no-files-found: error
 
   build-rpk:
@@ -152,107 +172,6 @@ jobs:
         with:
           name: hrv-quickapp-rpk
           path: hrv_quickapp/dist/*.rpk
-          if-no-files-found: error
-
-  build-debloat-firmware:
-    name: Build Debloated + Pre-Baked HRV Firmware
-    needs: [build-firmware, build-rpk]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Download AP-modded firmware
-        uses: actions/download-artifact@v4
-        with:
-          name: firmware-and-watchface
-          path: in_fw
-
-      - name: Download debug AP-modded firmware
-        uses: actions/download-artifact@v4
-        with:
-          name: firmware-debug-ap
-          path: in_fw_debug
-
-      - name: Download built HRV RPK
-        uses: actions/download-artifact@v4
-        with:
-          name: hrv-quickapp-rpk
-          path: in_rpk
-
-      - name: Debloat /quickapp ROMFS & pre-bake HRV QuickApp + UI Boost (standard + debug)
-        run: |
-          mkdir -p out_debloat
-          RPK_FILE=$(ls in_rpk/*.rpk | head -n 1)
-          python3 scripts/patch_quickapp_romfs.py \
-            in_fw/3.110.078_o65m_hrv_mod.zip \
-            --debloat \
-            --inject "$RPK_FILE" \
-            --inject-ui-boost in_fw/ui_boost.wasm \
-            -o out_debloat/3.110.078_o65m_hrv_debloat_mod.zip
-          python3 scripts/patch_quickapp_romfs.py \
-            in_fw_debug/3.110.078_o65m_hrv_debug_ap.zip \
-            --debloat \
-            --inject "$RPK_FILE" \
-            --inject-ui-boost in_fw/ui_boost.wasm \
-            -o out_debloat/3.110.078_o65m_hrv_debloat_debug_mod.zip
-          python3 scripts/patch_quickapp_romfs.py \
-            in_fw_debug/3.110.078_o65m_hrv_canopus_ap.zip \
-            --debloat \
-            --inject "$RPK_FILE" \
-            --inject-ui-boost in_fw/ui_boost.wasm \
-            --inject-canopus-supervisor canopus/canopus_supervisor.elf \
-            --inject-canopus-icon canopus/manager_icon.bin \
-            --inject-canopus-init in_fw/cpc_boot_init.wasm \
-            -o out_debloat/3.110.078_o65m_hrv_debloat_canopus_mod.zip
-          python3 scripts/patch_quickapp_romfs.py \
-            in_fw_debug/3.110.078_o65m_hrv_canopus_gnss_ap.zip \
-            --debloat \
-            --inject "$RPK_FILE" \
-            --inject-ui-boost in_fw/ui_boost.wasm \
-            --inject-canopus-supervisor canopus/canopus_supervisor.elf \
-            --inject-canopus-icon canopus/manager_icon.bin \
-            --inject-canopus-init in_fw/cpc_boot_init.wasm \
-            -o out_debloat/3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip
-          python3 scripts/patch_quickapp_romfs.py \
-            in_fw_debug/3.110.078_o65m_hrv_canopus_clean_ap.zip \
-            --debloat \
-            --inject "$RPK_FILE" \
-            --inject-canopus-supervisor canopus/canopus_supervisor.elf \
-            --inject-canopus-icon canopus/manager_icon.bin \
-            --inject-canopus-init in_fw/cpc_boot_init.wasm \
-            -o out_debloat/3.110.078_o65m_hrv_debloat_canopus_clean_mod.zip
-          python3 scripts/patch_quickapp_romfs.py \
-            in_fw_debug/3.110.078_o65m_hrv_canopus_gnss_clean_ap.zip \
-            --debloat \
-            --inject "$RPK_FILE" \
-            --inject-canopus-supervisor canopus/canopus_supervisor.elf \
-            --inject-canopus-icon canopus/manager_icon.bin \
-            --inject-canopus-init in_fw/cpc_boot_init.wasm \
-            -o out_debloat/3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod.zip
-          python3 scripts/patch_quickapp_romfs.py \
-            in_fw_debug/3.110.078_o65m_hrv_canopus_gnss_private_ap.zip \
-            --debloat \
-            --inject "$RPK_FILE" \
-            --inject-ui-boost in_fw/ui_boost.wasm \
-            --inject-canopus-supervisor canopus/canopus_supervisor.elf \
-            --inject-canopus-icon canopus/manager_icon.bin \
-            --inject-canopus-init in_fw/cpc_boot_init.wasm \
-            -o out_debloat/3.110.078_o65m_hrv_debloat_canopus_gnss_mod-private.zip
-          ls -lh out_debloat/
-
-      - name: Upload debloated firmware artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: firmware-debloat
-          path: out_debloat/*
           if-no-files-found: error
 
   build-canopus-module:
@@ -371,7 +290,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release Bundle
-    needs: [build-firmware, build-rpk, build-debloat-firmware, build-canopus-module, build-docker]
+    needs: [build-firmware, build-rpk, build-canopus-module, build-docker]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
     runs-on: ubuntu-latest
     permissions:
@@ -387,11 +306,6 @@ jobs:
           name: firmware-and-watchface
           path: release_assets
 
-      - name: Download debloated firmware artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: firmware-debloat
-          path: release_assets
 
       - name: Download RPK artifact
         uses: actions/download-artifact@v4

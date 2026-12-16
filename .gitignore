@@ -27,3 +27,6 @@ hrv_quickapp/package-lock.json
 repo_sync/
 out/
 release_assets/
+
+# Rust o65m-pack build artifacts
+tools/o65m-pack/target/
