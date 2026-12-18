@@ -50,3 +50,5 @@ out_canopus/
 canopus/plugins/*/dist/
 canopus/plugins/*/wit/
 canopus/plugins/*/icon.png
+
+!assets/h4_reusable/**/*.bin
