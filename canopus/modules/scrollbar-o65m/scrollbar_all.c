@@ -51,7 +51,7 @@
 #include "canopus_ui.h"
 
 #define SB_MODULE_ID      "scrollbar"
-#define SB_MODULE_VERSION "7.0.0"
+#define SB_MODULE_VERSION "7.0.1"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -143,6 +143,7 @@ struct sb_cfg_disk {
 struct sb_state {
     const struct canopus_context_v1 *ctx;
     struct canopus_ui_context_v1 *ui_ctx;
+    int32_t scan_timer_id;
     void *scan_timer;
     uint8_t ui_open;
     uint8_t enabled;
@@ -451,28 +452,81 @@ static void sb_restore_all(void)
 /* --------------------------------------------------------------------------
  * UI
  * -------------------------------------------------------------------------- */
+static void sb_canopus_timer_cb(const struct canopus_context_v1 *ctx,
+                                int32_t timer_id, void *user_data)
+{
+    (void)ctx;
+    (void)timer_id;
+    (void)user_data;
+    sb_scan_tick(0);
+}
+
+static void sb_start_timer(void)
+{
+    if (g_sb.scan_timer_id >= 0 || g_sb.scan_timer != 0) return;
+    if (g_sb.ctx != 0 && g_sb.ctx->time != 0 &&
+        g_sb.ctx->time->timer_create != 0 && g_sb.ctx->time->timer_start != 0) {
+        int32_t tid = g_sb.ctx->time->timer_create(
+            g_sb.ctx, SB_SCAN_PERIOD_MS, 1, sb_canopus_timer_cb, 0);
+        if (tid >= 0) {
+            if (g_sb.ctx->time->timer_start(g_sb.ctx, tid) == 0) {
+                g_sb.scan_timer_id = tid;
+                return;
+            }
+            if (g_sb.ctx->time->timer_destroy != 0) {
+                (void)g_sb.ctx->time->timer_destroy(g_sb.ctx, tid);
+            }
+        }
+    }
+    g_sb.scan_timer = CALL_FW(fn_lv_timer_create_t, FW_LV_TIMER_CREATE)(
+        sb_scan_tick, SB_SCAN_PERIOD_MS, 0);
+}
+
+static void sb_stop_timer(void)
+{
+    if (g_sb.scan_timer_id >= 0) {
+        if (g_sb.ctx != 0 && g_sb.ctx->time != 0) {
+            if (g_sb.ctx->time->timer_stop != 0) {
+                (void)g_sb.ctx->time->timer_stop(g_sb.ctx, g_sb.scan_timer_id);
+            }
+            if (g_sb.ctx->time->timer_destroy != 0) {
+                (void)g_sb.ctx->time->timer_destroy(g_sb.ctx, g_sb.scan_timer_id);
+            }
+        }
+        g_sb.scan_timer_id = -1;
+    }
+    if (g_sb.scan_timer) {
+        CALL_FW(fn_lv_timer_del_t, FW_LV_TIMER_DEL)(g_sb.scan_timer);
+        g_sb.scan_timer = 0;
+    }
+}
+
+static char s_sb_stat_buf[80];
+static char s_sb_title_buf[80];
+
 static int32_t render_ui(const struct canopus_context_v1 *ctx,
                          struct canopus_ui_context_v1 *ui)
 {
     struct canopus_ui_tree_v1 *tree = 0;
     int32_t rc;
-    char stat_buf[80], title_buf[80];
+    char *stat_buf = s_sb_stat_buf;
+    char *title_buf = s_sb_title_buf;
     uint32_t pos = 0u, tp = 0u;
 
     if (!ctx || !ctx->ui || !ui) return CANOPUS_UI_ERR_STATE;
     rc = ctx->ui->tree_begin(ui, &tree);
     if (rc != CANOPUS_UI_OK || !tree) return rc;
 
-    pos = sb_append_str(stat_buf, pos, sizeof(stat_buf), g_sb.enabled ? "运行中" : "已暂停");
-    pos = sb_append_str(stat_buf, pos, sizeof(stat_buf), " · 当前 ");
-    pos = sb_append_u32(stat_buf, pos, sizeof(stat_buf), g_sb.last_seen_xwin);
-    pos = sb_append_str(stat_buf, pos, sizeof(stat_buf), " · 接管 ");
-    pos = sb_append_u32(stat_buf, pos, sizeof(stat_buf), g_sb.patched_total);
+    pos = sb_append_str(stat_buf, pos, sizeof(s_sb_stat_buf), g_sb.enabled ? "运行中" : "已暂停");
+    pos = sb_append_str(stat_buf, pos, sizeof(s_sb_stat_buf), " · 当前 ");
+    pos = sb_append_u32(stat_buf, pos, sizeof(s_sb_stat_buf), g_sb.last_seen_xwin);
+    pos = sb_append_str(stat_buf, pos, sizeof(s_sb_stat_buf), " · 接管 ");
+    pos = sb_append_u32(stat_buf, pos, sizeof(s_sb_stat_buf), g_sb.patched_total);
 
-    tp = sb_append_str(title_buf, tp, sizeof(title_buf), "标题:");
-    tp = sb_append_str(title_buf, tp, sizeof(title_buf),
+    tp = sb_append_str(title_buf, tp, sizeof(s_sb_title_buf), "标题:");
+    tp = sb_append_str(title_buf, tp, sizeof(s_sb_title_buf),
                        g_sb.last_title[0] != '\0' ? g_sb.last_title : "(无)");
-    tp = sb_append_str(title_buf, tp, sizeof(title_buf),
+    tp = sb_append_str(title_buf, tp, sizeof(s_sb_title_buf),
                        g_sb.page_skipped ? " [不碰]" : "");
 
     {
@@ -562,19 +616,11 @@ static int32_t ui_on_event(const struct canopus_context_v1 *ctx,
         g_sb.enabled = g_sb.enabled ? 0u : 1u;
         sb_save_cfg();
         g_sb.force_scan = 1u;   /* 开关切换后立刻重扫, 不被脏检测跳过 */
-        if (g_sb.enabled && !g_sb.scan_timer) {
-            /* BUGFIX: 关闭状态下重启时 activate 不建 timer; 此处手动开启必须补建,
-             * 否则 enabled=1 但无 timer, 永远不扫描, 需再重启一次才恢复。 */
-            g_sb.scan_timer = CALL_FW(fn_lv_timer_create_t, FW_LV_TIMER_CREATE)(
-                sb_scan_tick, SB_SCAN_PERIOD_MS, 0);
-        }
-        if (!g_sb.enabled) {
+        if (g_sb.enabled) {
+            sb_start_timer();
+        } else {
             sb_restore_all();
-            /* 关闭时删 timer, 与 activate 关态不建 timer 对称, 避免空转 */
-            if (g_sb.scan_timer) {
-                CALL_FW(fn_lv_timer_del_t, FW_LV_TIMER_DEL)(g_sb.scan_timer);
-                g_sb.scan_timer = 0;
-            }
+            sb_stop_timer();
         }
     } else if (event->event_id == EV_TOGGLE_FADE) {
         g_sb.always_on = g_sb.always_on ? 0u : 1u;
@@ -590,10 +636,7 @@ static int32_t ui_on_event(const struct canopus_context_v1 *ctx,
         sb_save_cfg();
         sb_restore_all();
         g_sb.dirty_valid = 0u;  /* 恢复原厂后指纹作废 */
-        if (g_sb.scan_timer) {
-            CALL_FW(fn_lv_timer_del_t, FW_LV_TIMER_DEL)(g_sb.scan_timer);
-            g_sb.scan_timer = 0;
-        }
+        sb_stop_timer();
     }
     return render_ui(ctx, ui);
 }
@@ -622,6 +665,7 @@ static const struct canopus_ui_entry_v1 s_ui_entry = {
 static int32_t sb_activate(const struct canopus_context_v1 *ctx)
 {
     sb_zero(&g_sb, (uint32_t)sizeof(g_sb));
+    g_sb.scan_timer_id = -1;
     g_sb.ctx = ctx;
     g_sb.enabled = 1u;
     g_sb.always_on = 0u;
@@ -630,18 +674,14 @@ static int32_t sb_activate(const struct canopus_context_v1 *ctx)
     if (ctx && ctx->ui && ctx->ui->set_entry)
         (void)ctx->ui->set_entry(ctx, &s_ui_entry);
     g_sb.force_scan = 1u;   /* 首次必全扫 */
-    if (g_sb.enabled && !g_sb.scan_timer)
-        g_sb.scan_timer = CALL_FW(fn_lv_timer_create_t, FW_LV_TIMER_CREATE)(
-            sb_scan_tick, SB_SCAN_PERIOD_MS, 0);
+    if (g_sb.enabled)
+        sb_start_timer();
     return 0;
 }
 
 static int32_t sb_deactivate(const struct canopus_context_v1 *ctx)
 {
-    if (g_sb.scan_timer) {
-        CALL_FW(fn_lv_timer_del_t, FW_LV_TIMER_DEL)(g_sb.scan_timer);
-        g_sb.scan_timer = 0;
-    }
+    sb_stop_timer();
     sb_restore_all();
     if (ctx && ctx->ui && ctx->ui->set_entry)
         (void)ctx->ui->set_entry(ctx, 0);

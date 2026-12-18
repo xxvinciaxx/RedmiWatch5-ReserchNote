@@ -19,7 +19,7 @@
 #include "canopus_ui.h"
 
 #define HRV_MODULE_ID      "hrv_engine"
-#define HRV_MODULE_VERSION "2.1.1"
+#define HRV_MODULE_VERSION "2.1.2"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID  "redmi-watch-5-esim-3.110.078"
@@ -1036,9 +1036,9 @@ struct hrv_mod_s {
     const struct canopus_context_v1 *ctx;
     int32_t timer_id;
     void *lv_timer;
+    int32_t qa_cmd_timer_id;
     void *qa_cmd_timer;
-    void *ui_cooldown_timer;
-    uint32_t ui_ev_cooldown;
+    uint64_t last_ui_ev_ms;
     int in_lv_timer;
     int in_ui_event;
     int qa_live_synced;
@@ -1507,14 +1507,16 @@ static void record_history_in_mem(uint64_t now)
     if (s_mod.hist_count < HIST_RING_CAP) s_mod.hist_count++;
 }
 
-static void save_history_record(const struct canopus_context_v1 *ctx, uint64_t now)
+/* Returns: 1 = saved, 0 = skipped (low quality), -1 = QuickApp file write failed */
+static int save_history_record(const struct canopus_context_v1 *ctx, uint64_t now)
 {
     struct sbuf_s b;
     int32_t fd;
+    int qa_ok = 1;
     if (!s_mod.dsp.has_metrics ||
         s_mod.dsp.rr_count < MIN_VALID_BEATS ||
         s_mod.dsp.valid_pairs < MIN_VALID_PAIRS) {
-        return;
+        return 0;
     }
 
     s_mod.has_last_result = 1;
@@ -1582,11 +1584,15 @@ static void save_history_record(const struct canopus_context_v1 *ctx, uint64_t n
     if (!hrv_builtin_daemon_active()) {
         int qfd = nuttx_open(QA_HRV_HIST_PATH, NUTTX_O_WRONLY | NUTTX_O_CREAT | NUTTX_O_APPEND, 0644);
         if (qfd >= 0) {
-            (void)nuttx_write(qfd, s_hist_buf, b.pos);
+            int w = nuttx_write(qfd, s_hist_buf, b.pos);
             nuttx_close(qfd);
+            if (w != (int)b.pos) qa_ok = 0;
+        } else {
+            qa_ok = 0;
         }
     }
     push_connect_json(ctx, s_hist_buf, b.pos);
+    return qa_ok ? 1 : -1;
 }
 
 /* --- Forward declarations for UI refresh --- */
@@ -1740,9 +1746,15 @@ static void stop_capture(const struct canopus_context_v1 *ctx, uint64_t now,
     release_wake_lock(ctx);
 
     if (save_res) {
+        int save_rc;
         dsp_compute_metrics(&s_mod.dsp);
         compute_multimodal_readiness(ctx, 1);
-        save_history_record(ctx, now);
+        save_rc = save_history_record(ctx, now);
+        if (save_rc == 0) {
+            status = "done_low_quality";
+        } else if (save_rc < 0) {
+            status = "hist_write_err";
+        }
         if (was_manual && ctx != 0) {
             if (ctx->haptics != 0 && ctx->haptics->vibrate != 0) {
                 (void)ctx->haptics->vibrate(ctx, 40u);
@@ -2173,6 +2185,15 @@ static void on_qa_cmd_poll(void *t)
     s_mod.in_lv_timer = 0;
 }
 
+static void on_qa_cmd_canopus_timer(const struct canopus_context_v1 *ctx,
+                                    int32_t timer_id, void *user_data)
+{
+    (void)ctx;
+    (void)timer_id;
+    (void)user_data;
+    on_qa_cmd_poll(0);
+}
+
 /* --- CanopusConnect remote command handler --- */
 static void on_connect_msg(const struct canopus_context_v1 *ctx, uint32_t kind,
                            const void *data, uint32_t len, void *user_data)
@@ -2275,25 +2296,35 @@ static const char *sched_mode_detail(int mode)
     return "已关闭 (仅手动)";
 }
 
+static char s_ui_st_val[40];
+static char s_ui_rdy_val[48];
+static char s_ui_hrv_val[48];
+static char s_ui_hr_val[56];
+static char s_ui_env_val[64];
+
 static int32_t render_main_route(const struct canopus_context_v1 *ctx,
                                  struct canopus_ui_tree_v1 *tree)
 {
-    char st_val[40];
-    char rdy_val[48];
-    char hrv_val[48];
-    char hr_val[56];
-    char env_val[64];
+    char *st_val = s_ui_st_val;
+    char *rdy_val = s_ui_rdy_val;
+    char *hrv_val = s_ui_hrv_val;
+    char *hr_val = s_ui_hr_val;
+    char *env_val = s_ui_env_val;
     struct sbuf_s b;
     int32_t rc;
     uint64_t now = get_now_sec(ctx);
 
-    sb_init(&b, st_val, (uint32_t)sizeof(st_val));
+    sb_init(&b, st_val, (uint32_t)sizeof(s_ui_st_val));
     if (s_mod.running) {
         int32_t el = (now >= s_mod.start_sec) ? (int32_t)(now - s_mod.start_sec) : 0;
         if (el > DURATION_SEC) el = DURATION_SEC;
         sb_str(&b, "采集中 "); sb_i32(&b, el); sb_str(&b, "/60s");
     } else if (s_mod.is_charging || str_eq_prefix(s_mod.status_tag, "skip_charging")) {
         sb_str(&b, "充电中 · 已暂停");
+    } else if (str_eq_prefix(s_mod.status_tag, "done_low_quality")) {
+        sb_str(&b, "信号不足 · 未入历史");
+    } else if (str_eq_prefix(s_mod.status_tag, "hist_write_err")) {
+        sb_str(&b, "历史写入失败");
     } else if (str_eq_prefix(s_mod.status_tag, "done")) {
         sb_str(&b, "测量完成");
     } else if (str_eq_prefix(s_mod.status_tag, "skip_off_wrist")) {
@@ -2304,7 +2335,7 @@ static int32_t render_main_route(const struct canopus_context_v1 *ctx,
         sb_str(&b, "待机就绪");
     }
 
-    sb_init(&b, rdy_val, (uint32_t)sizeof(rdy_val));
+    sb_init(&b, rdy_val, (uint32_t)sizeof(s_ui_rdy_val));
     if (s_mod.has_readiness) {
         sb_i32(&b, s_mod.readiness); sb_str(&b, " 分 · 置信 ");
         sb_i32(&b, s_mod.confidence); sb_ch(&b, '%');
@@ -2314,7 +2345,7 @@ static int32_t render_main_route(const struct canopus_context_v1 *ctx,
         sb_str(&b, "-- 分");
     }
 
-    sb_init(&b, hrv_val, (uint32_t)sizeof(hrv_val));
+    sb_init(&b, hrv_val, (uint32_t)sizeof(s_ui_hrv_val));
     if (s_mod.dsp.has_metrics) {
         sb_d1(&b, s_mod.dsp.rmssd_d10); sb_str(&b, " / "); sb_d1(&b, s_mod.dsp.sdnn_d10); sb_str(&b, " ms");
     } else if (s_mod.has_last_result) {
@@ -2323,7 +2354,7 @@ static int32_t render_main_route(const struct canopus_context_v1 *ctx,
         sb_str(&b, "-- / -- ms");
     }
 
-    sb_init(&b, hr_val, (uint32_t)sizeof(hr_val));
+    sb_init(&b, hr_val, (uint32_t)sizeof(s_ui_hr_val));
     if (s_mod.dsp.has_metrics) {
         sb_d1(&b, s_mod.dsp.bpm_d10); sb_str(&b, " bpm");
         if (s_mod.dsp.has_resp) {
@@ -2344,7 +2375,7 @@ static int32_t render_main_route(const struct canopus_context_v1 *ctx,
         sb_str(&b, "-- bpm");
     }
 
-    sb_init(&b, env_val, (uint32_t)sizeof(env_val));
+    sb_init(&b, env_val, (uint32_t)sizeof(s_ui_env_val));
     if (s_mod.has_temp) {
         sb_d2(&b, s_mod.temp_c100); sb_str(&b, "C");
         if (s_mod.has_temp_delta) {
@@ -2400,38 +2431,46 @@ static int32_t render_main_route(const struct canopus_context_v1 *ctx,
     return rc;
 }
 
+static char s_ui_det_env[48];
+static char s_ui_det_beat[48];
+static char s_ui_det_rej[56];
+static char s_ui_det_acc[56];
+static char s_ui_det_base[64];
+static char s_ui_det_lbl[16];
+static char s_ui_det_val[48];
+
 static int32_t render_detail_route(const struct canopus_context_v1 *ctx,
                                    struct canopus_ui_tree_v1 *tree)
 {
-    char env_str[48];
-    char beat_str[48];
-    char rej_str[56];
-    char acc_str[56];
-    char base_str[64];
+    char *env_str = s_ui_det_env;
+    char *beat_str = s_ui_det_beat;
+    char *rej_str = s_ui_det_rej;
+    char *acc_str = s_ui_det_acc;
+    char *base_str = s_ui_det_base;
     struct sbuf_s b;
     int32_t rc;
     uint32_t i;
 
-    sb_init(&b, env_str, (uint32_t)sizeof(env_str));
+    sb_init(&b, env_str, (uint32_t)sizeof(s_ui_det_env));
     sb_str(&b, "a1="); sb_i32(&b, s_mod.dsp.ch1.env_q8 >> 8);
     sb_str(&b, " a2="); sb_i32(&b, s_mod.dsp.ch2.env_q8 >> 8);
     sb_str(&b, " s="); sb_i32(&b, s_mod.dsp.ch2_sign);
 
-    sb_init(&b, beat_str, (uint32_t)sizeof(beat_str));
+    sb_init(&b, beat_str, (uint32_t)sizeof(s_ui_det_beat));
     sb_str(&b, "beats="); sb_i32(&b, s_mod.dsp.rr_count);
     sb_str(&b, " pairs="); sb_i32(&b, s_mod.dsp.valid_pairs);
 
-    sb_init(&b, rej_str, (uint32_t)sizeof(rej_str));
+    sb_init(&b, rej_str, (uint32_t)sizeof(s_ui_det_rej));
     sb_str(&b, "mot="); sb_u32(&b, s_mod.dsp.motion_rejected);
     sb_str(&b, " gyr="); sb_u32(&b, s_mod.dsp.gyro_rejected);
     sb_str(&b, " out="); sb_u32(&b, s_mod.dsp.outlier_rejected);
 
-    sb_init(&b, acc_str, (uint32_t)sizeof(acc_str));
+    sb_init(&b, acc_str, (uint32_t)sizeof(s_ui_det_acc));
     sb_d2(&b, (s_mod.dsp.acc_max_milli + 5) / 10);
     sb_str(&b, " m/s2 · "); sb_i32(&b, s_mod.dsp.gyro_max_mrad);
     sb_str(&b, " mrad/s");
 
-    sb_init(&b, base_str, (uint32_t)sizeof(base_str));
+    sb_init(&b, base_str, (uint32_t)sizeof(s_ui_det_base));
     if (s_mod.base_n > 0) {
         sb_str(&b, "n="); sb_i32(&b, s_mod.base_n);
         sb_str(&b, " R="); sb_d1(&b, s_mod.base_rmssd_d10);
@@ -2465,11 +2504,11 @@ static int32_t render_detail_route(const struct canopus_context_v1 *ctx,
         rc = ctx->ui->text(tree, 41u, &empty);
     } else {
         for (i = 0u; i < s_mod.hist_count && i < 3u && rc == CANOPUS_UI_OK; i++) {
-            char lbl[16];
-            char val[48];
-            sb_init(&b, lbl, (uint32_t)sizeof(lbl));
+            char *lbl = s_ui_det_lbl;
+            char *val = s_ui_det_val;
+            sb_init(&b, lbl, (uint32_t)sizeof(s_ui_det_lbl));
             sb_str(&b, "记录 #"); sb_u32(&b, i + 1u);
-            sb_init(&b, val, (uint32_t)sizeof(val));
+            sb_init(&b, val, (uint32_t)sizeof(s_ui_det_val));
             if (s_mod.hist[i].readiness >= 0) {
                 sb_i32(&b, s_mod.hist[i].readiness); sb_str(&b, "分 · ");
             }
@@ -2532,18 +2571,22 @@ static int32_t ui_on_open(const struct canopus_context_v1 *ctx,
 
 static void hrv_cancel_ui_cooldown(void)
 {
-    if (s_mod.ui_cooldown_timer != 0) {
-        lv_timer_stop_and_del(s_mod.ui_cooldown_timer);
-        s_mod.ui_cooldown_timer = 0;
-    }
-    s_mod.ui_ev_cooldown = 0u;
+    s_mod.last_ui_ev_ms = 0u;
 }
 
-static void on_hrv_ui_cooldown(void *t)
+static int hrv_ui_debounced(const struct canopus_context_v1 *ctx)
 {
-    if (t != 0) lv_timer_stop_and_del(t);
-    if (s_mod.ui_cooldown_timer == t) s_mod.ui_cooldown_timer = 0;
-    s_mod.ui_ev_cooldown = 0u;
+    uint64_t now_ms = 0u;
+    if (ctx != 0 && ctx->time != 0 && ctx->time->monotonic_ms != 0) {
+        now_ms = ctx->time->monotonic_ms(ctx);
+    }
+    if (now_ms != 0u && s_mod.last_ui_ev_ms != 0u &&
+        now_ms >= s_mod.last_ui_ev_ms &&
+        (now_ms - s_mod.last_ui_ev_ms) < 250u) {
+        return 1;
+    }
+    s_mod.last_ui_ev_ms = now_ms;
+    return 0;
 }
 
 static int32_t ui_on_event(const struct canopus_context_v1 *ctx,
@@ -2556,16 +2599,8 @@ static int32_t ui_on_event(const struct canopus_context_v1 *ctx,
         event->type != CANOPUS_UI_EVENT_VALUE_CHANGED) {
         return CANOPUS_UI_OK;
     }
-    if (s_mod.ui_ev_cooldown) {
+    if (hrv_ui_debounced(ctx)) {
         return CANOPUS_UI_OK;
-    }
-    if (s_mod.ui_cooldown_timer != 0) {
-        lv_timer_stop_and_del(s_mod.ui_cooldown_timer);
-        s_mod.ui_cooldown_timer = 0;
-    }
-    s_mod.ui_cooldown_timer = lv_timer_start_ms(on_hrv_ui_cooldown, 250u);
-    if (s_mod.ui_cooldown_timer != 0) {
-        s_mod.ui_ev_cooldown = 1u;
     }
 
     s_mod.ui_ctx = ui;
@@ -2642,6 +2677,7 @@ static int32_t hrv_prepare(const struct canopus_context_v1 *ctx)
     zero_mem(&s_mod, (uint32_t)sizeof(s_mod));
     s_mod.ctx = ctx;
     s_mod.timer_id = -1;
+    s_mod.qa_cmd_timer_id = -1;
     s_mod.wake_lock_id = -1;
     s_mod.fd_offbody = -1;
     s_mod.fd_wear_state = -1;
@@ -2678,8 +2714,21 @@ static int32_t hrv_activate(const struct canopus_context_v1 *ctx)
     s_mod.active = 1;
     s_mod.qa_live_synced = 0;
     s_mod.qa_poll_ticks = 0u;
-    if (s_mod.qa_cmd_timer == 0) {
-        s_mod.qa_cmd_timer = lv_timer_start_ms(on_qa_cmd_poll, 1000u);
+    if (s_mod.qa_cmd_timer_id < 0 && s_mod.qa_cmd_timer == 0) {
+        if (ctx != 0 && ctx->time != 0 &&
+            ctx->time->timer_create != 0 && ctx->time->timer_start != 0) {
+            int32_t tid = ctx->time->timer_create(ctx, 1000u, 1, on_qa_cmd_canopus_timer, 0);
+            if (tid >= 0) {
+                if (ctx->time->timer_start(ctx, tid) == 0) {
+                    s_mod.qa_cmd_timer_id = tid;
+                } else if (ctx->time->timer_destroy != 0) {
+                    (void)ctx->time->timer_destroy(ctx, tid);
+                }
+            }
+        }
+        if (s_mod.qa_cmd_timer_id < 0) {
+            s_mod.qa_cmd_timer = lv_timer_start_ms(on_qa_cmd_poll, 1000u);
+        }
     }
     return 0;
 }
@@ -2690,6 +2739,11 @@ static int32_t hrv_deactivate(const struct canopus_context_v1 *ctx)
     s_mod.active = 0;
 
     hrv_cancel_ui_cooldown();
+    if (s_mod.qa_cmd_timer_id >= 0 && ctx != 0 && ctx->time != 0) {
+        if (ctx->time->timer_stop != 0)    (void)ctx->time->timer_stop(ctx, s_mod.qa_cmd_timer_id);
+        if (ctx->time->timer_destroy != 0) (void)ctx->time->timer_destroy(ctx, s_mod.qa_cmd_timer_id);
+        s_mod.qa_cmd_timer_id = -1;
+    }
     if (s_mod.qa_cmd_timer != 0) {
         lv_timer_stop_and_del(s_mod.qa_cmd_timer);
         s_mod.qa_cmd_timer = 0;

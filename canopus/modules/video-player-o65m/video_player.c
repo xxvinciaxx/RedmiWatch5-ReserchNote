@@ -22,7 +22,7 @@
 #include "canopus_ui.h"
 
 #define VP_MODULE_ID      "video_player"
-#define VP_MODULE_VERSION "2.1.0"
+#define VP_MODULE_VERSION "2.1.1"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -261,8 +261,8 @@ typedef int (*fn_media_graph_send_cmd_t)(const char *, const char *, const char 
 #define VP_CMD_FILENAME       "vp_cmd.json"
 #define VP_STATUS_FILENAME    "vp_status.json"
 #define VP_STATUS_TMP_NAME    "vp_status.tmp"
-#define VP_IPC_POLL_MS        150u
-#define VP_IPC_SCAN_DIV       3u     /* Scan /data/quickapp/files every ~450ms */
+#define VP_IPC_POLL_MS        250u
+#define VP_IPC_SCAN_DIV       6u     /* Scan /data/quickapp/files every ~1.5s */
 
 /* Static .bss buffer capacities (kept off LVGL timer stack to prevent overflow) */
 #define VP_PATH_MAX           1024u  /* Fits Bilibili/CDN signed URLs (550-900 B) */
@@ -319,8 +319,7 @@ static struct {
     const struct canopus_context_v1 *ctx;
     struct canopus_ui_context_v1 *ui_ctx;
     int ui_open;
-    void *ui_cooldown_timer;
-    uint32_t ui_ev_cooldown;
+    uint64_t last_ui_ev_ms;
 
     /* Service config & defaults */
     uint32_t ipc_enabled;
@@ -328,6 +327,7 @@ static struct {
     uint32_t volume_pct;
 
     /* QuickApp IPC state */
+    int32_t  ipc_timer_id;
     void    *ipc_timer;
     uint32_t ipc_tick_count;
     uint32_t ipc_cmd_count;
@@ -2235,21 +2235,23 @@ static void vp_ipc_dispatch(const char *json, const char *dir_path,
     vp_ipc_write_status();
 }
 
+static char s_ipc_cmd_path[160];
+static char s_ipc_pkg_dir[128];
+
 static int vp_ipc_try_consume_dir(const char *dir_path, const char *pkg_name, uint32_t is_global)
 {
-    char cmd_path[160];
     uint32_t pos = 0u;
     int fd, n;
 
-    pos = vp_append_str(cmd_path, pos, sizeof(cmd_path), dir_path);
-    (void)vp_append_str(cmd_path, pos, sizeof(cmd_path), "/" VP_CMD_FILENAME);
+    pos = vp_append_str(s_ipc_cmd_path, pos, sizeof(s_ipc_cmd_path), dir_path);
+    (void)vp_append_str(s_ipc_cmd_path, pos, sizeof(s_ipc_cmd_path), "/" VP_CMD_FILENAME);
 
-    fd = CALL_FW(fn_open_t, FW_NUTTX_OPEN)(cmd_path, VP_O_RDONLY);
+    fd = CALL_FW(fn_open_t, FW_NUTTX_OPEN)(s_ipc_cmd_path, VP_O_RDONLY);
     if (fd < 0) return 0;
 
     n = CALL_FW(fn_read_t, FW_NUTTX_READ)(fd, s_ipc_buf, (uint32_t)(sizeof(s_ipc_buf) - 1u));
     CALL_FW(fn_close_t, FW_NUTTX_CLOSE)(fd);
-    (void)CALL_FW(fn_unlink_t, FW_NUTTX_UNLINK)(cmd_path);
+    (void)CALL_FW(fn_unlink_t, FW_NUTTX_UNLINK)(s_ipc_cmd_path);
 
     if (n <= 0) return 0;
     s_ipc_buf[n] = '\0';
@@ -2291,11 +2293,10 @@ static void vp_ipc_tick_cb(void *timer)
                 if (name[0] == '\0' || name[0] == '.') continue;
                 if (dtype != 0u && dtype != VP_DT_DIR) continue;
                 {
-                    char pkg_dir[128];
                     uint32_t p = 0u;
-                    p = vp_append_str(pkg_dir, p, sizeof(pkg_dir), VP_QA_FILES_ROOT "/");
-                    (void)vp_append_str(pkg_dir, p, sizeof(pkg_dir), name);
-                    if (vp_ipc_try_consume_dir(pkg_dir, name, 0u)) {
+                    p = vp_append_str(s_ipc_pkg_dir, p, sizeof(s_ipc_pkg_dir), VP_QA_FILES_ROOT "/");
+                    (void)vp_append_str(s_ipc_pkg_dir, p, sizeof(s_ipc_pkg_dir), name);
+                    if (vp_ipc_try_consume_dir(s_ipc_pkg_dir, name, 0u)) {
                         break;
                     }
                 }
@@ -2305,16 +2306,49 @@ static void vp_ipc_tick_cb(void *timer)
     }
 }
 
+static void vp_ipc_canopus_timer_cb(const struct canopus_context_v1 *ctx,
+                                    int32_t timer_id, void *user_data)
+{
+    (void)ctx;
+    (void)timer_id;
+    (void)user_data;
+    vp_ipc_tick_cb(0);
+}
+
 static void vp_ipc_start_timer(void)
 {
-    if (!g_vp.ipc_timer) {
-        g_vp.ipc_timer = CALL_FW(fn_lv_timer_create_t, FW_LV_TIMER_CREATE)(
-            vp_ipc_tick_cb, VP_IPC_POLL_MS, 0);
+    if (g_vp.ipc_timer_id >= 0 || g_vp.ipc_timer != 0) return;
+    if (g_vp.ctx != 0 && g_vp.ctx->time != 0 &&
+        g_vp.ctx->time->timer_create != 0 && g_vp.ctx->time->timer_start != 0) {
+        int32_t tid = g_vp.ctx->time->timer_create(
+            g_vp.ctx, VP_IPC_POLL_MS, 1, vp_ipc_canopus_timer_cb, 0);
+        if (tid >= 0) {
+            if (g_vp.ctx->time->timer_start(g_vp.ctx, tid) == 0) {
+                g_vp.ipc_timer_id = tid;
+                return;
+            }
+            if (g_vp.ctx->time->timer_destroy != 0) {
+                (void)g_vp.ctx->time->timer_destroy(g_vp.ctx, tid);
+            }
+        }
     }
+    g_vp.ipc_timer = CALL_FW(fn_lv_timer_create_t, FW_LV_TIMER_CREATE)(
+        vp_ipc_tick_cb, VP_IPC_POLL_MS, 0);
 }
 
 static void vp_ipc_stop_timer(void)
 {
+    if (g_vp.ipc_timer_id >= 0) {
+        if (g_vp.ctx != 0 && g_vp.ctx->time != 0) {
+            if (g_vp.ctx->time->timer_stop != 0) {
+                (void)g_vp.ctx->time->timer_stop(g_vp.ctx, g_vp.ipc_timer_id);
+            }
+            if (g_vp.ctx->time->timer_destroy != 0) {
+                (void)g_vp.ctx->time->timer_destroy(g_vp.ctx, g_vp.ipc_timer_id);
+            }
+        }
+        g_vp.ipc_timer_id = -1;
+    }
     if (g_vp.ipc_timer) {
         CALL_FW(fn_lv_timer_del_t, FW_LV_TIMER_DEL)(g_vp.ipc_timer);
         g_vp.ipc_timer = 0;
@@ -2324,13 +2358,17 @@ static void vp_ipc_stop_timer(void)
 /* --------------------------------------------------------------------------
  * Canopus Manager UI page (lightweight service dashboard & local test)
  * -------------------------------------------------------------------------- */
+static char s_ui_stat_val[64];
+static char s_ui_caller_val[64];
+static char s_ui_vol_val[24];
+
 static int32_t render_ui(const struct canopus_context_v1 *ctx, struct canopus_ui_context_v1 *ui)
 {
     struct canopus_ui_tree_v1 *tree = 0;
     int32_t rc;
-    char stat_val[64];
-    char caller_val[64];
-    char vol_val[24];
+    char *stat_val = s_ui_stat_val;
+    char *caller_val = s_ui_caller_val;
+    char *vol_val = s_ui_vol_val;
     uint32_t p = 0u;
 
     if (!ctx || !ctx->ui || !ui) return CANOPUS_UI_ERR_STATE;
@@ -2353,13 +2391,13 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx, struct canopus_ui
 
     /* Playback state summary */
     p = 0u;
-    p = vp_append_str(stat_val, p, sizeof(stat_val), vp_state_str());
+    p = vp_append_str(stat_val, p, sizeof(s_ui_stat_val), vp_state_str());
     if (g_vp.is_playing) {
-        p = vp_append_str(stat_val, p, sizeof(stat_val), " ");
-        p = vp_append_mmss(stat_val, p, sizeof(stat_val), vp_get_current_pts());
+        p = vp_append_str(stat_val, p, sizeof(s_ui_stat_val), " ");
+        p = vp_append_mmss(stat_val, p, sizeof(s_ui_stat_val), vp_get_current_pts());
         if (g_vp.active_dur_sec > 0u) {
-            p = vp_append_str(stat_val, p, sizeof(stat_val), "/");
-            p = vp_append_mmss(stat_val, p, sizeof(stat_val), g_vp.active_dur_sec);
+            p = vp_append_str(stat_val, p, sizeof(s_ui_stat_val), "/");
+            p = vp_append_mmss(stat_val, p, sizeof(s_ui_stat_val), g_vp.active_dur_sec);
         }
     }
     if (rc == CANOPUS_UI_OK) {
@@ -2372,12 +2410,12 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx, struct canopus_ui
     /* Active QuickApp caller & IPC cmd count */
     p = 0u;
     if (g_vp.ipc_has_caller) {
-        p = vp_append_str(caller_val, p, sizeof(caller_val), g_vp.ipc_pkg);
-        p = vp_append_str(caller_val, p, sizeof(caller_val), " (#");
-        p = vp_append_u32(caller_val, p, sizeof(caller_val), g_vp.ipc_cmd_count);
-        (void)vp_append_str(caller_val, p, sizeof(caller_val), ")");
+        p = vp_append_str(caller_val, p, sizeof(s_ui_caller_val), g_vp.ipc_pkg);
+        p = vp_append_str(caller_val, p, sizeof(s_ui_caller_val), " (#");
+        p = vp_append_u32(caller_val, p, sizeof(s_ui_caller_val), g_vp.ipc_cmd_count);
+        (void)vp_append_str(caller_val, p, sizeof(s_ui_caller_val), ")");
     } else {
-        (void)vp_append_str(caller_val, 0u, sizeof(caller_val), "等待快应用调用");
+        (void)vp_append_str(caller_val, 0u, sizeof(s_ui_caller_val), "等待快应用调用");
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_status_row_props_v1 row = {
@@ -2414,8 +2452,8 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx, struct canopus_ui
 
     /* Volume & defaults */
     p = 0u;
-    p = vp_append_u32(vol_val, p, sizeof(vol_val), g_vp.volume_pct);
-    (void)vp_append_str(vol_val, p, sizeof(vol_val), "%");
+    p = vp_append_u32(vol_val, p, sizeof(s_ui_vol_val), g_vp.volume_pct);
+    (void)vp_append_str(vol_val, p, sizeof(s_ui_vol_val), "%");
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_status_row_props_v1 row = {
             sizeof(row), "默认音量", vp_strlen("默认音量"), vol_val, vp_strlen(vol_val)
@@ -2492,36 +2530,29 @@ static int32_t ui_on_open(const struct canopus_context_v1 *ctx,
     g_vp.ctx = ctx;
     g_vp.ui_ctx = ui;
     g_vp.ui_open = 1;
-    scan_local_test_file();
+    /* Keep ui_on_open zero-VFS for instant, crash-safe Manager entry.
+     * Local video is probed on explicit EV_RESCAN / EV_PLAY_LOCAL. */
     return render_ui(ctx, ui);
 }
 
 static void vp_cancel_ui_cooldown(void)
 {
-    if (g_vp.ui_cooldown_timer) {
-        CALL_FW(fn_lv_timer_del_t, FW_LV_TIMER_DEL)(g_vp.ui_cooldown_timer);
-        g_vp.ui_cooldown_timer = 0;
-    }
-    g_vp.ui_ev_cooldown = 0u;
+    g_vp.last_ui_ev_ms = 0u;
 }
 
-static void on_ui_cooldown_timer(void *t)
+static int vp_ui_debounced(const struct canopus_context_v1 *ctx)
 {
-    if (t) CALL_FW(fn_lv_timer_del_t, FW_LV_TIMER_DEL)(t);
-    if (g_vp.ui_cooldown_timer == t) {
-        g_vp.ui_cooldown_timer = 0;
+    uint64_t now_ms = 0u;
+    if (ctx != 0 && ctx->time != 0 && ctx->time->monotonic_ms != 0) {
+        now_ms = ctx->time->monotonic_ms(ctx);
     }
-    g_vp.ui_ev_cooldown = 0u;
-}
-
-static void vp_arm_ui_cooldown(void)
-{
-    vp_cancel_ui_cooldown();
-    g_vp.ui_cooldown_timer = CALL_FW(fn_lv_timer_create_t, FW_LV_TIMER_CREATE)(
-        on_ui_cooldown_timer, 250u, 0);
-    if (g_vp.ui_cooldown_timer) {
-        g_vp.ui_ev_cooldown = 1u;
+    if (now_ms != 0u && g_vp.last_ui_ev_ms != 0u &&
+        now_ms >= g_vp.last_ui_ev_ms &&
+        (now_ms - g_vp.last_ui_ev_ms) < 250u) {
+        return 1;
     }
+    g_vp.last_ui_ev_ms = now_ms;
+    return 0;
 }
 
 static int32_t ui_on_event(const struct canopus_context_v1 *ctx,
@@ -2534,10 +2565,9 @@ static int32_t ui_on_event(const struct canopus_context_v1 *ctx,
         event->type != CANOPUS_UI_EVENT_VALUE_CHANGED) {
         return CANOPUS_UI_OK;
     }
-    if (g_vp.ui_ev_cooldown) {
+    if (vp_ui_debounced(ctx)) {
         return CANOPUS_UI_OK;
     }
-    vp_arm_ui_cooldown();
 
     if (event->event_id == EV_TOGGLE_IPC) {
         g_vp.ipc_enabled = g_vp.ipc_enabled ? 0u : 1u;
@@ -2634,6 +2664,7 @@ static int32_t vp_prepare(const struct canopus_context_v1 *ctx)
 {
     vp_zero(&g_vp, (uint32_t)sizeof(g_vp));
     g_vp.ctx = ctx;
+    g_vp.ipc_timer_id = -1;
     g_vp.ipc_enabled = 1u;
     g_vp.default_loop = 0u;
     g_vp.volume_pct = 80u;

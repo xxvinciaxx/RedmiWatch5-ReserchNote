@@ -310,7 +310,6 @@ static void sb_f2(struct sbuf_s *b, float v) {
 
 static int write_file_trunc(const char *path, const char *data, int len) {
     int mode = 0644;
-    unlink(path);
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, &mode);
     if (fd < 0) return 0;
     int off = 0;
@@ -323,10 +322,10 @@ static int write_file_trunc(const char *path, const char *data, int len) {
     return off == len;
 }
 
-static void append_file(const char *path, const char *data, int len) {
+static int append_file(const char *path, const char *data, int len) {
     int mode = 0644;
     int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, &mode);
-    if (fd < 0) return;
+    if (fd < 0) return 0;
     int off = 0;
     while (off < len) {
         int w = write(fd, data + off, (uint32_t)(len - off));
@@ -334,6 +333,7 @@ static void append_file(const char *path, const char *data, int len) {
         off += w;
     }
     close(fd);
+    return off == len;
 }
 
 /* --- Per-channel Butterworth bandpass state --- */
@@ -1142,9 +1142,10 @@ static void write_live_json(struct daemon_ctx_s *c, int64_t now, const char *sta
     c->live_dirty = write_file_trunc(LIVE_PATH, buf, b.pos) ? 0 : 1;
 }
 
-static void save_history_record(struct daemon_ctx_s *c, int64_t now) {
+/* Returns: 1 = saved, 0 = skipped (low quality), -1 = file write failed */
+static int save_history_record(struct daemon_ctx_s *c, int64_t now) {
     if (!c->dsp.has_metrics || c->dsp.rr_count < MIN_VALID_BEATS || c->dsp.valid_pairs < MIN_VALID_PAIRS) {
-        return;
+        return 0;
     }
     char buf[384];
     struct sbuf_s b = { buf, 0, (int)sizeof(buf) };
@@ -1171,9 +1172,12 @@ static void save_history_record(struct daemon_ctx_s *c, int64_t now) {
         sb_str(&b, ",\"temp\":"); sb_f2(&b, c->temp_c);
     }
     sb_str(&b, "}\n");
-    append_file(HIST_PATH, buf, b.pos);
+    if (!append_file(HIST_PATH, buf, b.pos)) {
+        return -1;
+    }
     c->last_hist_ts = (uint64_t)now;
     c->sync_pending = 1;
+    return 1;
 }
 
 
@@ -1414,7 +1418,12 @@ static void stop_capture(struct daemon_ctx_s *c, int64_t now, int save_res, cons
     c->running = 0;
     if (save_res) {
         dsp_compute_metrics(&c->dsp);
-        save_history_record(c, now);
+        int save_rc = save_history_record(c, now);
+        if (save_rc == 0) {
+            status = "done_low_quality";
+        } else if (save_rc < 0) {
+            status = "hist_write_err";
+        }
     }
     c->presnap_done = 0;
     c->next_auto_sec = schedule_next_auto(c, now, is_backoff);
@@ -1556,32 +1565,13 @@ static void check_commands(struct daemon_ctx_s *c, int64_t now) {
 }
 
 static void idle_wait_events(const struct daemon_ctx_s *c, int64_t now) {
-    struct nuttx_pollfd pfds[6];
-    uint32_t nfds = 0u;
-    int fds[6];
-    fds[0] = c->fd_screen;
-    fds[1] = c->fd_sleep;
-    fds[2] = c->fd_wear_state;
-    fds[3] = c->fd_offbody;
-    fds[4] = c->fd_sleep_flag;
-    fds[5] = c->fd_battery;
-
-    for (int i = 0; i < 6; i++) {
-        if (fds[i] >= 0) {
-            pfds[nfds].fd = fds[i];
-            pfds[nfds].events = NUTTX_POLLIN;
-            pfds[nfds].revents = 0u;
-            pfds[nfds].arg = 0u;
-            pfds[nfds].cb = 0u;
-            pfds[nfds].priv = 0u;
-            nfds++;
-        }
-    }
-
-    /* Screen ON: 500 ms max timeout for instant QuickApp command pickup.
-     * Screen OFF: sleep cleanly until next_auto_sec (or -1 infinite in manual mode),
-     * waking in <1 ms on wrist-raise (screen_status0), sleep transition (algo_sleep0),
-     * or wear change — eliminating 10 s periodic AP wakeups. */
+    /*
+     * Use bounded usleep() instead of NuttX WAMR poll() on uORB nodes:
+     *   1) Avoids NuttX uORB poll() kernel-semaphore / WAMR linear-memory
+     *      freeze/crash when QuickApp interacts with sensors.
+     *   2) Guarantees hrv_cmd.txt (start / mode:* / ch:*) is always picked up
+     *      within <= 1.5 s even if screen_status0 never reports screen_on=1.
+     */
     int64_t wake_target = c->next_auto_sec;
     if (wake_target > 0 && !c->presnap_done && !c->is_sleeping && c->is_wrist && !c->is_charging) {
         int64_t presnap_at = wake_target - WALK_PRESNAP_LEAD_SEC;
@@ -1592,49 +1582,22 @@ static void idle_wait_events(const struct daemon_ctx_s *c, int64_t now) {
         }
     }
 
-    int timeout_ms;
-    if (c->screen_on) {
-        timeout_ms = 500;
-        if (wake_target > 0) {
-            int64_t rem_s = wake_target - now;
-            if (rem_s <= 0) return;
-        }
-    } else if (wake_target > 0) {
+    uint32_t sleep_ms = c->screen_on ? 500u : 1500u;
+    if (wake_target > 0) {
         int64_t rem_s = wake_target - now;
         if (rem_s <= 0) return;
-        if (rem_s > 3600LL) rem_s = 3600LL;
-        timeout_ms = (int)(rem_s * 1000LL);
-    } else {
-        timeout_ms = -1;
+        if (rem_s == 1 && sleep_ms > 1000u) sleep_ms = 1000u;
     }
-
-    if (nfds == 0u) {
-        int fall_ms = (timeout_ms < 0 || timeout_ms > 10000) ? 10000 : timeout_ms;
-        usleep((uint32_t)fall_ms * 1000u);
-        return;
-    }
-
-    int rc = poll(pfds, nfds, timeout_ms);
-    if (rc < 0) {
-        usleep(c->screen_on ? 500000u : 2000000u);
-    } else if (rc > 0) {
-        /* Guard against a rogue/latched uORB fd causing a tight poll() busy-spin */
-        static int64_t last_wake_sec = 0;
-        static int same_sec_wakes = 0;
-        int64_t wake_now = time(NULL);
-        if (wake_now == last_wake_sec) {
-            if (++same_sec_wakes >= 5) {
-                usleep(200000u);
-            }
-        } else {
-            last_wake_sec = wake_now;
-            same_sec_wakes = 0;
-        }
-    }
+    usleep(sleep_ms * 1000u);
 }
 
+static struct daemon_ctx_s g_ctx;
+static struct sensor_ppgd_s g_b1[16];
+static struct sensor_ppgd_s g_b2[16];
+static struct sensor_accel_s g_acc_batch[16];
+
 int main(void) {
-    struct daemon_ctx_s ctx;
+    #define ctx g_ctx
     uint8_t *z = (uint8_t *)&ctx;
     for (uint32_t i = 0; i < sizeof(ctx); i++) z[i] = 0;
 
@@ -1662,9 +1625,9 @@ int main(void) {
     write_live_json(&ctx, now, "idle");
     unlink(HRV_LOADING_PATH); /* clear u.sh anti-bootloop guard after clean startup */
 
-    struct sensor_ppgd_s b1[16];
-    struct sensor_ppgd_s b2[16];
-    struct sensor_accel_s acc_batch[16];
+    struct sensor_ppgd_s *b1 = g_b1;
+    struct sensor_ppgd_s *b2 = g_b2;
+    struct sensor_accel_s *acc_batch = g_acc_batch;
 
     while (1) {
         if (file_exists(KILL_PATH)) {
@@ -1699,7 +1662,7 @@ int main(void) {
 
         if (ctx.running) {
             if (ctx.fd_acc >= 0) {
-                int na = read(ctx.fd_acc, acc_batch, sizeof(acc_batch));
+                int na = read(ctx.fd_acc, acc_batch, sizeof(g_acc_batch));
                 if (na >= (int)sizeof(struct sensor_accel_s)) {
                     int ka = na / (int)sizeof(struct sensor_accel_s);
                     for (int i = 0; i < ka; i++) {
@@ -1723,13 +1686,13 @@ int main(void) {
 
             int k1 = 0, k2 = 0;
             if (ctx.fd_ppg1 >= 0) {
-                int n1 = read(ctx.fd_ppg1, b1, sizeof(b1));
+                int n1 = read(ctx.fd_ppg1, b1, sizeof(g_b1));
                 if (n1 >= (int)sizeof(struct sensor_ppgd_s)) {
                     k1 = n1 / (int)sizeof(struct sensor_ppgd_s);
                 }
             }
             if (ctx.fd_ppg2 >= 0) {
-                int n2 = read(ctx.fd_ppg2, b2, sizeof(b2));
+                int n2 = read(ctx.fd_ppg2, b2, sizeof(g_b2));
                 if (n2 >= (int)sizeof(struct sensor_ppgd_s)) {
                     k2 = n2 / (int)sizeof(struct sensor_ppgd_s);
                 }
@@ -1850,5 +1813,6 @@ int main(void) {
     if (ctx.fd_hr >= 0)      close(ctx.fd_hr);
     if (ctx.fd_screen >= 0)  close(ctx.fd_screen);
     if (ctx.fd_battery >= 0) close(ctx.fd_battery);
+    #undef ctx
     return 0;
 }

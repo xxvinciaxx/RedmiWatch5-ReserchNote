@@ -225,7 +225,7 @@ export default {
       this.setKeepOn(st === 'manual_run')
     } else {
       this.setKeepOn(false)
-      if (prevRun && st === 'done') {
+      if (prevRun && (st === 'done' || st === 'done_fast' || st === 'done_low_quality' || st === 'hist_write_err')) {
         try {
           vibrator.vibrate({ mode: 'short' })
         } catch (e) {}
@@ -250,11 +250,21 @@ export default {
         this.statusClass = 'status-bg'
         this.progressWidth = '0%'
         this.hintText = '检测到未佩戴，传感器保持关闭'
-      } else if (st === 'done') {
+      } else if (st === 'done' || st === 'done_fast') {
         this.statusText = mode === 0 ? '已完成' : `已完成 · ${this.modeLabel}`
         this.statusClass = mode === 0 ? 'status-idle' : 'status-bg'
         this.progressWidth = '100%'
-        this.hintText = `60s 完成 · 有效配对 ${live.pairs || 0} 对，已写入历史`
+        this.hintText = `测量完成 · 有效配对 ${live.pairs || 0} 对，已写入历史`
+      } else if (st === 'done_low_quality') {
+        this.statusText = '有效搏动不足'
+        this.statusClass = 'status-idle'
+        this.progressWidth = '100%'
+        this.hintText = `仅 ${live.beats || 0} 搏/${live.pairs || 0} 对（需≥15搏/8对），未写入历史`
+      } else if (st === 'hist_write_err') {
+        this.statusText = '历史写入失败'
+        this.statusClass = 'status-idle'
+        this.progressWidth = '100%'
+        this.hintText = '测量完成但 hrv_history.jsonl 写入失败，请检查存储空间'
       } else if (st === 'stopped') {
         this.statusText = mode === 0 ? '已停止' : `待机 · ${this.modeLabel}`
         this.statusClass = mode === 0 ? 'status-idle' : 'status-bg'

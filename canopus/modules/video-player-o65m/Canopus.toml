@@ -2,8 +2,8 @@ schema = 1
 
 [module]
 id = "video_player"
-version = "2.1.0"
-version_code = 32
+version = "2.1.1"
+version_code = 33
 kind = "target"
 language = "c"
 lifecycle = "removable"

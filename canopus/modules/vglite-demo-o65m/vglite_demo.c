@@ -23,7 +23,7 @@
 #include "o65m_vg_lite.h"
 
 #define VG_MODULE_ID      "vglite_demo"
-#define VG_MODULE_VERSION "1.0.0"
+#define VG_MODULE_VERSION "1.0.1"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -345,12 +345,19 @@ static int32_t vg_setup_gradient(vg_lite_linear_gradient_t *g, float span_px)
     return VG_LITE_SUCCESS;
 }
 
+static vg_lite_buffer_t s_st_buf;
+static vg_lite_linear_gradient_t s_st_grad;
+static vg_lite_path_t s_st_star_p;
+static vg_lite_path_t s_st_orb_p;
+static vg_lite_matrix_t s_st_mat;
+
 static void vg_run_selftest(void)
 {
-    vg_lite_buffer_t buf;
-    vg_lite_linear_gradient_t grad;
-    vg_lite_path_t star_p, orb_p;
-    vg_lite_matrix_t mat;
+    #define buf s_st_buf
+    #define grad s_st_grad
+    #define star_p s_st_star_p
+    #define orb_p s_st_orb_p
+    #define mat s_st_mat
     const uint32_t bg_color = 0xFF10141Au;
     uint32_t f, mask = 0u;
 
@@ -424,6 +431,11 @@ static void vg_run_selftest(void)
         (void)o65m_vg_lite_clear_grad(&grad);
     }
     (void)o65m_vg_lite_free(&buf);
+    #undef buf
+    #undef grad
+    #undef star_p
+    #undef orb_p
+    #undef mat
 }
 
 /* --------------------------------------------------------------------------
@@ -607,12 +619,15 @@ static void vg_open_overlay(void)
 /* --------------------------------------------------------------------------
  * Canopus Manager Native UI
  * -------------------------------------------------------------------------- */
+static char s_vg_stat_buf[128];
+static char s_vg_rc_buf[128];
+
 static int32_t render_ui(const struct canopus_context_v1 *ctx,
                          struct canopus_ui_context_v1 *ui)
 {
     struct canopus_ui_tree_v1 *tree = 0;
-    char stat_buf[128];
-    char rc_buf[128];
+    char *stat_buf = s_vg_stat_buf;
+    char *rc_buf = s_vg_rc_buf;
     uint32_t pos = 0u;
     int32_t rc;
 
@@ -621,26 +636,26 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
     if (rc != CANOPUS_UI_OK || !tree) return rc;
 
     if (!g_vg.test_ran) {
-        (void)vg_append_str(stat_buf, 0u, sizeof(stat_buf), "尚未运行 · 点击下方开始硬件自检");
-        (void)vg_append_str(rc_buf, 0u, sizeof(rc_buf), "24 项 VG-Lite 符号已就绪 (零刷机)");
+        (void)vg_append_str(stat_buf, 0u, sizeof(s_vg_stat_buf), "尚未运行 · 点击下方开始硬件自检");
+        (void)vg_append_str(rc_buf, 0u, sizeof(s_vg_rc_buf), "24 项 VG-Lite 符号已就绪 (零刷机)");
     } else {
         uint32_t ok = (g_vg.rc_alloc == 0 && g_vg.rc_clear == 0 &&
                        g_vg.rc_grad == 0 && g_vg.rc_draw_grad == 0 &&
                        g_vg.rc_draw == 0 && g_vg.rc_finish == 0 &&
                        g_vg.changed_pixels > 0u) ? 1u : 0u;
-        pos = vg_append_str(stat_buf, 0u, sizeof(stat_buf), ok ? "PASS · 渲染 " : "FAIL · 像素 ");
-        pos = vg_append_i32(stat_buf, pos, sizeof(stat_buf), (int32_t)g_vg.changed_pixels);
-        pos = vg_append_str(stat_buf, pos, sizeof(stat_buf), " px · CRC 0x");
-        (void)vg_append_hex8(stat_buf, pos, sizeof(stat_buf), g_vg.checksum);
+        pos = vg_append_str(stat_buf, 0u, sizeof(s_vg_stat_buf), ok ? "PASS · 渲染 " : "FAIL · 像素 ");
+        pos = vg_append_i32(stat_buf, pos, sizeof(s_vg_stat_buf), (int32_t)g_vg.changed_pixels);
+        pos = vg_append_str(stat_buf, pos, sizeof(s_vg_stat_buf), " px · CRC 0x");
+        (void)vg_append_hex8(stat_buf, pos, sizeof(s_vg_stat_buf), g_vg.checksum);
 
-        pos = vg_append_str(rc_buf, 0u, sizeof(rc_buf), "alloc=");
-        pos = vg_append_i32(rc_buf, pos, sizeof(rc_buf), g_vg.rc_alloc);
-        pos = vg_append_str(rc_buf, pos, sizeof(rc_buf), " grad=");
-        pos = vg_append_i32(rc_buf, pos, sizeof(rc_buf), g_vg.rc_draw_grad);
-        pos = vg_append_str(rc_buf, pos, sizeof(rc_buf), " draw=");
-        pos = vg_append_i32(rc_buf, pos, sizeof(rc_buf), g_vg.rc_draw);
-        pos = vg_append_str(rc_buf, pos, sizeof(rc_buf), " feat=0x");
-        (void)vg_append_hex8(rc_buf, pos, sizeof(rc_buf), g_vg.feature_mask);
+        pos = vg_append_str(rc_buf, 0u, sizeof(s_vg_rc_buf), "alloc=");
+        pos = vg_append_i32(rc_buf, pos, sizeof(s_vg_rc_buf), g_vg.rc_alloc);
+        pos = vg_append_str(rc_buf, pos, sizeof(s_vg_rc_buf), " grad=");
+        pos = vg_append_i32(rc_buf, pos, sizeof(s_vg_rc_buf), g_vg.rc_draw_grad);
+        pos = vg_append_str(rc_buf, pos, sizeof(s_vg_rc_buf), " draw=");
+        pos = vg_append_i32(rc_buf, pos, sizeof(s_vg_rc_buf), g_vg.rc_draw);
+        pos = vg_append_str(rc_buf, pos, sizeof(s_vg_rc_buf), " feat=0x");
+        (void)vg_append_hex8(rc_buf, pos, sizeof(s_vg_rc_buf), g_vg.feature_mask);
     }
 
     {
