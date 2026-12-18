@@ -2,18 +2,17 @@ schema = 1
 
 [module]
 id = "scrollbar"
-version = "1.1.0"
-version_code = 4
+version = "7.0.0"
+version_code = 14
 kind = "target"
 language = "c"
 lifecycle = "removable"
 canopus_abi = "2"
-description = "Lightweight runtime native scrollbar enabler (xwin/xlist/pageview AUTO/ON) for REDMI Watch 5 eSIM (o65m 3.110.078)"
+description = "Native scrollbar enabler v7 - v1.1.0 engine (only OFF->AUTO, never touch ON/AUTO) + dirty-page skip via (screen,top,child_count) fingerprint with 3s forced full-scan safety net; watchface/calendar/world-clock/horizontal untouched for REDMI Watch 5 eSIM (o65m 3.110.078)"
 
 [build]
-sources = ["scrollbar_enhancer.c"]
-# Includes 0x61626c6c ("llba" ASCII slice of "scrollbar" in .data descriptor)
-allowed_constants = ["0x605c0000", "0x618f89f4", "0x618f90a0", "0x618f91d0", "0x618ff598", "0x61626c6c"]
+sources = ["scrollbar_all.c"]
+allowed_constants = ["0x605c0000", "0x609ae4a5", "0x609afcf5", "0x609afd09", "0x609b6f19", "0x609b6fad", "0x609b9159", "0x609b91d9", "0x60efae1d", "0x612d5864", "0x61626c6c", "0x618f90a0", "0x618f91d0"]
 
 [targets]
 include = ["redmi-watch-5-esim-3.110.078"]
