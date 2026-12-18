@@ -10,6 +10,7 @@
 - **文档门户首页**：[`https://canopus-store-o65m.pages.dev/`](https://canopus-store-o65m.pages.dev/)
 - **普通用户指南**：[`https://canopus-store-o65m.pages.dev/user/`](https://canopus-store-o65m.pages.dev/user/)（仓库源文档：[docs/USER_GUIDE.md](docs/USER_GUIDE.md)）
 - **开发者文档**：[`https://canopus-store-o65m.pages.dev/dev/`](https://canopus-store-o65m.pages.dev/dev/)（仓库源文档：[docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md)）
+- **Coding Agent 指南**：[`https://canopus-store-o65m.pages.dev/agent/`](https://canopus-store-o65m.pages.dev/agent/)（仓库源文档：[docs/CODING_AGENT_GUIDE.md](docs/CODING_AGENT_GUIDE.md)）
 - **开发计划与进度**：[`https://canopus-store-o65m.pages.dev/roadmap/`](https://canopus-store-o65m.pages.dev/roadmap/)（仓库源文档：[docs/ROADMAP.md](docs/ROADMAP.md)）
 - **提建议 / 报 Bug（免登录）**：[`https://canopus-store-o65m.pages.dev/feedback/`](https://canopus-store-o65m.pages.dev/feedback/)
 - **Canopus Store 线上清单**：`https://canopus-store-o65m.pages.dev/manifest.json`
@@ -20,6 +21,7 @@
 | :--- | :--- | :--- |
 | **普通用户 / 刷机玩家** | 👉 **[普通用户指南 (`docs/USER_GUIDE.md`)](docs/USER_GUIDE.md)** | 30 秒选固件、模块商店教程、录音高速导出（Termux 零依赖）、HRV 趋势看板、防变砖安全模式与紧急开关 |
 | **固件 / 插件开发者** | 👉 **[开发者文档 (`docs/DEVELOPER_GUIDE.md`)](docs/DEVELOPER_GUIDE.md)** | `o65m` 硬件约束、AP/Sensor/ROMFS 补丁地址表、WAMR 调试桥、Canopus ABI 2 原生模块开发与逆向分析索引 |
+| **AI / Coding Agent 协作者** | 👉 **[Coding Agent 指南 (`docs/CODING_AGENT_GUIDE.md`)](docs/CODING_AGENT_GUIDE.md)** | 10 秒投喂 Prompt、按任务路由的仓库上下文地图、`o65m` 硬件/NuttX 红线与本地验证门槛 |
 
 ## 核心特性速览（`v1.2.13`）
 

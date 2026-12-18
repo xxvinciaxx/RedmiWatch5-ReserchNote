@@ -39,6 +39,7 @@ SITE_CSS = """\
   --dev-accent: #6366f1;
   --road-accent: #f59e0b;
   --fb-accent: #ec4899;
+  --agent-accent: #14b8a6;
   --warn-bg: #fff7ed;
   --warn-border: #fb923c;
   --code-bg: #0f172a;
@@ -58,6 +59,7 @@ SITE_CSS = """\
   --dev-accent: #818cf8;
   --road-accent: #fbbf24;
   --fb-accent: #f472b6;
+  --agent-accent: #2dd4bf;
   --warn-bg: rgba(251, 146, 60, 0.12);
   --warn-border: #f97316;
   --code-bg: #020617;
@@ -98,6 +100,7 @@ a:hover { text-decoration: underline; }
 .nav-pill.active-dev  { background: rgba(99,102,241,0.14); color: var(--dev-accent); border-color: rgba(99,102,241,0.3); }
 .nav-pill.active-roadmap { background: rgba(245,158,11,0.14); color: var(--road-accent); border-color: rgba(245,158,11,0.3); }
 .nav-pill.active-feedback { background: rgba(236,72,153,0.14); color: var(--fb-accent); border-color: rgba(236,72,153,0.3); }
+.nav-pill.active-agent { background: rgba(20,184,166,0.14); color: var(--agent-accent); border-color: rgba(20,184,166,0.3); }
 .theme-btn {
   cursor: pointer; border: 1px solid var(--border); background: var(--surface-alt);
   color: var(--text); border-radius: 999px; padding: 6px 12px; font-size: 13px;
@@ -667,6 +670,7 @@ def render_shell(title: str, active: str, version: str, body: str, github_repo: 
     <nav class="nav-links">
       <a class="{cls('user')}" href="/user/">普通用户指南</a>
       <a class="{cls('dev')}" href="/dev/">开发者文档</a>
+      <a class="{cls('agent')}" href="/agent/">Agent 指南</a>
       <a class="{cls('roadmap')}" href="/roadmap/">开发计划</a>
       <a class="{cls('feedback')}" href="/feedback/">提建议 / 报 Bug</a>
       <a class="nav-pill" href="https://github.com/{html.escape(github_repo)}/releases/latest" target="_blank" rel="noopener">Releases</a>
@@ -889,8 +893,9 @@ def build_site(repo_root: Path, out_dir: Path, github_repo: str, version: str | 
     user_md = (repo_root / "docs/USER_GUIDE.md").read_text(encoding="utf-8")
     dev_md = (repo_root / "docs/DEVELOPER_GUIDE.md").read_text(encoding="utf-8")
     roadmap_md = (repo_root / "docs/ROADMAP.md").read_text(encoding="utf-8")
+    agent_md = (repo_root / "docs/CODING_AGENT_GUIDE.md").read_text(encoding="utf-8")
 
-    for sub in ("assets", "user", "dev", "roadmap", "feedback"):
+    for sub in ("assets", "user", "dev", "agent", "roadmap", "feedback"):
         (out_dir / sub).mkdir(parents=True, exist_ok=True)
 
     (out_dir / "assets/site.css").write_text(SITE_CSS, encoding="utf-8")
@@ -927,10 +932,23 @@ def build_site(repo_root: Path, out_dir: Path, github_repo: str, version: str | 
             <li>AP / Sensor / ROMFS 补丁地址与打包引擎</li>
             <li>Canopus ABI 2 原生模块开发与流式资源落盘</li>
             <li>WAMR 691 符号引擎、调试桥与 NuttX 排雷禁忌</li>
-            <li>CI/CD 自动化与 Cloudflare Pages + D1 配置</li>
+            <li>全套逆向分析与排障档案索引</li>
           </ul>
         </div>
         <span class="card-cta">进入开发者文档 →</span>
+      </a>
+      <a class="card agent" href="/agent/">
+        <div>
+          <span class="card-tag">FOR CODING AGENTS · AI 协作</span>
+          <h2>Coding Agent 指南</h2>
+          <p>用 Claude Code / Cursor / Codex / Antigravity 参与开发？直接投喂这份全仓上下文。</p>
+          <ul>
+            <li>10 秒开箱即用的 Agent 投喂 Prompt 模板</li>
+            <li>按任务类型路由必读文件，不浪费上下文窗口</li>
+            <li>o65m 硬件红线、NuttX 禁忌与本地测试门槛</li>
+          </ul>
+        </div>
+        <span class="card-cta">进入 Coding Agent 指南 →</span>
       </a>
       <a class="card road" href="/roadmap/">
         <div>
@@ -975,6 +993,7 @@ def build_site(repo_root: Path, out_dir: Path, github_repo: str, version: str | 
     for slug, page_title, md_text in (
         ("user", "普通用户指南 · REDMI Watch 5 eSIM (o65m)", user_md),
         ("dev", "开发者文档 · REDMI Watch 5 eSIM (o65m)", dev_md),
+        ("agent", "Coding Agent 协作指南 · REDMI Watch 5 eSIM (o65m)", agent_md),
         ("roadmap", "开发计划与进度 · REDMI Watch 5 eSIM (o65m)", roadmap_md),
     ):
         article_html, toc = render_markdown(md_text, github_repo)

@@ -89,7 +89,8 @@ cargo run -p canopus-cli -- package --manifest modules/sleep-h4-o65m/Canopus.tom
 - [`canopus_store/`](../canopus_store/) / [`hrv_quickapp/`](../hrv_quickapp/) / [`debug_quickapp/`](../debug_quickapp/) / [`iptv_quickapp/`](../iptv_quickapp/)：表端快应用源码与单测
 - [`debug_bridge/`](../debug_bridge/)：WAMR 原生守护进程、宿主机调试控制台与 `boot.sh.example`
 - [`scripts/`](../scripts/)：Python 补丁参考实现、表盘生成、商店清单与文档站生成器（`build_docs_site.py`）
-- [`docs/CANOPUS_O65M_MODULE_DEV_GUIDE.md`](CANOPUS_O65M_MODULE_DEV_GUIDE.md) & [`AGENTS.md`](../AGENTS.md)：模块开发规范与工程约束
+- [`docs/CODING_AGENT_GUIDE.md`](CODING_AGENT_GUIDE.md)：面向 Claude Code / Cursor / Codex / Antigravity 等 Coding Agent 的全仓上下文与协作指南
+- [`docs/CANOPUS_O65M_MODULE_DEV_GUIDE.md`](CANOPUS_O65M_MODULE_DEV_GUIDE.md) & [`AGENTS.md`](../AGENTS.md)：Canopus 模块开发规范与机器级 ABI 约束
 - 逆向分析与排障档案（[`analysis/`](../analysis/)）：
   - [CANOPUS-O65M-BRINGUP.md](../analysis/CANOPUS-O65M-BRINGUP.md)
   - [VIDEO-PLAYER-O65M.md](../analysis/VIDEO-PLAYER-O65M.md)

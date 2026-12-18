@@ -18,6 +18,7 @@ class TestBuildDocsSite(unittest.TestCase):
                 "index.html",
                 "user/index.html",
                 "dev/index.html",
+                "agent/index.html",
                 "roadmap/index.html",
                 "feedback/index.html",
                 "_worker.js",
@@ -31,14 +32,16 @@ class TestBuildDocsSite(unittest.TestCase):
             landing = (out / "index.html").read_text(encoding="utf-8")
             user_html = (out / "user/index.html").read_text(encoding="utf-8")
             dev_html = (out / "dev/index.html").read_text(encoding="utf-8")
+            agent_html = (out / "agent/index.html").read_text(encoding="utf-8")
             road_html = (out / "roadmap/index.html").read_text(encoding="utf-8")
             fb_html = (out / "feedback/index.html").read_text(encoding="utf-8")
             worker_js = (out / "_worker.js").read_text(encoding="utf-8")
 
-            for path in ("/user/", "/dev/", "/roadmap/", "/feedback/"):
+            for path in ("/user/", "/dev/", "/agent/", "/roadmap/", "/feedback/"):
                 self.assertIn(path, landing)
             self.assertIn("breath_h4", user_html)
             self.assertIn("0x60D699A0", dev_html)
+            self.assertIn("Coding Agent", agent_html)
             self.assertIn("开发计划与进度", road_html)
             self.assertIn("/api/feedback", fb_html)
             self.assertIn("FEEDBACK_DB", worker_js)
