@@ -52,3 +52,5 @@ canopus/plugins/*/wit/
 canopus/plugins/*/icon.png
 
 !assets/h4_reusable/**/*.bin
+
+.wrangler/

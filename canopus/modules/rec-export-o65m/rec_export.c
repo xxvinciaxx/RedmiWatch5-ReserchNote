@@ -7,13 +7,17 @@
  * Exports stock recorder audio files from /data/app/recorder (Ogg Opus, 16 kHz mono,
  * named %lld / %lld-%02d with no extension) via two modes:
  *
+ * v1.2.1:
+ *   - Unthrottled plain-HTTP bt-net PUT push (removes 120 KB/s cap on read-only
+ *     Flash uploads, adds `-H "Expect:"` to skip 100-continue RTT stall, and
+ *     tightens batch poll interval from 1000 ms to 200 ms while keeping prio 60).
  * v1.2.0:
- *   - High-speed bt-net HTTP PUT push (100-150 KB/s, 5-7x faster than BLE L2):
+ *   - High-speed bt-net HTTP PUT push (100-150+ KB/s, 5-7x+ faster than BLE L2):
  *     * Native Canopus Manager UI ("录音导出") for 1-tap export on the watch,
  *       plus CanopusConnect commands: GET_URL / SET_URL / PUSH / PUSH_ALL / PUSH_STATUS.
- *     * Spawns low-priority background NuttX `curl -T` task (prio 60, stack 16 KB,
- *       --limit-rate 120k) polled by a background-safe 1s timer so uploads finish
- *       smoothly even with screen off and never freeze the watch UI.
+ *     * Spawns low-priority background NuttX `curl -T` task (prio 60, stack 16 KB)
+ *       polled by a background-safe timer so uploads finish smoothly even with
+ *       screen off and never freeze the watch UI.
  *     * Default target: `http://127.0.0.1:8768` (pairs with zero-dependency
  *       `rec_export_server/rec_server.py` in Android Termux over bt-net, or PC).
  *   - Preserves 100% of v1.1.1 CanopusConnect BLE L2 (channel 0x43) features:
@@ -30,7 +34,7 @@
 #include <stdint.h>
 
 #define REC_MODULE_ID        "rec_export"
-#define REC_MODULE_VERSION   "1.2.0"
+#define REC_MODULE_VERSION   "1.2.1"
 #define REC_DIR_PATH         "/data/app/recorder"
 #define REC_URL_CFG_FILE     "server_url.txt"
 #define REC_DEFAULT_URL      "http://127.0.0.1:8768"
@@ -90,7 +94,7 @@
 
 #define CURL_TASK_PRIO       60
 #define CURL_TASK_STACK      16384
-#define CURL_POLL_MS         1000u
+#define CURL_POLL_MS         200u
 
 /* Canopus Manager UI event IDs */
 #define EV_PUSH_ALL          401u
@@ -775,8 +779,8 @@ static void rec_start_next_push(void)
         argv_curl[3]  = (char *)(uintptr_t)"15";
         argv_curl[4]  = (char *)(uintptr_t)"--max-time";
         argv_curl[5]  = (char *)(uintptr_t)"300";
-        argv_curl[6]  = (char *)(uintptr_t)"--limit-rate";
-        argv_curl[7]  = (char *)(uintptr_t)"120k";
+        argv_curl[6]  = (char *)(uintptr_t)"-H";
+        argv_curl[7]  = (char *)(uintptr_t)"Expect:";
         argv_curl[8]  = (char *)(uintptr_t)"-T";
         argv_curl[9]  = g_rec.curl_src_path;
         argv_curl[10] = g_rec.curl_dst_url;

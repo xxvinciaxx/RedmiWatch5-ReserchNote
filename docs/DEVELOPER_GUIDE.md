@@ -53,12 +53,16 @@
   - `sleep-h4-o65m`（`sleep_h4`，13.9 KB 常驻）：直接解析原厂 `/data/fitness/view/sleep/view_sleep_v1` 与 `<YYYYMMDD>_stage_for_ui` 二进制记录。
   - `pressure-h4-o65m`（`pressure_h4`，9.1 KB 常驻）：直接解析 `/data/fitness/view/stress/pr_today_{detail,distribute}_v1.algo`。
   - `breath-h4-o65m`（`breath_h4`）：基于 `ctx->time->timer_create`（200 ms）+ `ctx->haptics->vibrate_preset` 实现独立呼吸引导，22 KB 资源全外置 `/data`，不修改原厂 `com.xiaomi.miwear.breath` 代码段。
+- **`bt-net` 明文 HTTP 高速传输与 TLS 卸载（`rec_export v1.2.1` + `rec_server.py`）**：
+  - `rec_export v1.2.1`（`canopus/modules/rec-export-o65m/`）通过 `task_create`（`0x605c8811`）+ `waitpid`（`0x605c569d`）+ `curl_main`（`0x60769255`）以 `prio = 60` 后台拉起明文 HTTP `curl -T` 上传：移除旧版 `--limit-rate 120k` 人工限速（只读 Flash I/O 不持有 LittleFS 写锁），改传 `-H "Expect:"` 跳过 `Expect: 100-continue` RTT 停顿（所有 `argv_curl` 字符串字面量严格保留在 `SHF_STRINGS` `.rodata.str1.1` 以通过 Canopus `elf-verifier`），并将 `CURL_POLL_MS` 从 `1000 ms` 缩短至 `200 ms`。
+  - 宿主机/Termux 零依赖中转 [`rec_export_server/rec_server.py`](../rec_export_server/rec_server.py) 除 `/upload/<name>` 与 `/files/<name>` 外，新增 `/videos/<name>`（`GET`/`HEAD` + `Accept-Ranges: bytes` / `206 Partial Content`）、`/videos.json` 与 `/proxy?url=<http_or_https_url>` TLS 卸载流式转发（默认仅允许 `127.0.0.1`/`::1` 回环访问以适配 Termux `bt-net`，局域网需显式传 `--allow-lan-proxy`）。
 
 ### 2. 本地编译、测试与调试命令
 
 ```bash
 cd tools/o65m-pack && cargo test && cargo build --release && cd ../..
 python3 -m unittest discover -s scripts -p "test_*.py" -v
+python3 -m unittest rec_export_server/test_rec_server.py -v
 cd hrv_quickapp && npm test && cd ../canopus_store && npm test && cd ../debug_quickapp && npm test && cd ..
 python3 scripts/build_docs_site.py --repo-root . --out-dir docs_site_dist
 python3 debug_bridge/debug_server.py --host 0.0.0.0 --port 9999 --stage-port 9998 --keepalive 5

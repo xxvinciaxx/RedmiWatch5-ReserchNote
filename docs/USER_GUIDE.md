@@ -70,19 +70,20 @@
 | `cpu_freq` | CPU 频率控制 | 表端切换 `200 / 250 / 333.3 / 500 MHz` 与动态/常驻策略（`333 MHz` 仅建议关闭 eSIM 时使用） | 含 `ui_boost` 的 `canopus` 固件 |
 | `scrollbar` | 原生滚动条增强 | 解锁系统隐藏的原生 LVGL 滚动条，支持自动淡出或常驻显示 | 任意 `canopus` 固件 |
 | `vglite_demo` | VG-Lite 2.5D GPU 演示 | 直调原厂 Vivante VG-Lite 硬件矢量 GPU 自检与 30 FPS 贝塞尔动画 | 任意 `canopus` 固件 |
-| `rec_export` | 录音机高速导出服务 | 走 `bt-net` 高速推送原厂录音（`100–150 KB/s`，提速 5–7 倍），兼容蓝牙 L2 导出 | 任意 `canopus` 固件 |
+| `rec_export` | 录音机高速导出服务 | 走 `bt-net` 明文 HTTP 满速推送原厂录音（`v1.2.1+` 解除限速，提速 5–8 倍），兼容蓝牙 L2 导出 | 任意 `canopus` 固件 |
 | `ext_res` | 外部资源加载器 | 配合 `hybrid-dangerous` 实验版自动拉取外置 `breath.res` | 仅 `hybrid-dangerous` 实验版 |
 | `sleep_h4` | HyperOS 4 风格睡眠（桌面原生） | 直接读取原厂睡眠与分期数据（不改算法），提供 H4 视觉前端与桌面图标 | 任意 `canopus` 固件（`feat/o65m`） |
 | `pressure_h4` | HyperOS 4 风格压力（桌面原生） | 直接读取原厂压力分布与趋势数据，提供四档状态卡片与桌面图标 | 任意 `canopus` 固件（`feat/o65m`） |
 | `breath_h4` | HyperOS 4 风格呼吸（桌面原生） | 独立呼吸引导应用（4-4 / 4-7-8 / 5-5 节律 + 阶段震动引导），资源外置 `/data` 不占 app 分区 | 任意 `canopus` 固件（`feat/o65m`） |
 
-## 三、录音机高速导出（手机 Termux 零依赖直收）
+## 三、录音机高速导出与明文视频中转（手机 Termux 零依赖直收）
 
-原厂录音经蓝牙小包导出约 `20 KB/s`；装好 **`rec_export v1.2.0+`** 后可走手表 `bt-net` 通道直推 HTTP，速度可达 **`100–150 KB/s`**，**无需电脑与 Docker**：
+原厂录音经蓝牙小包导出约 `20 KB/s`；装好 **`rec_export v1.2.1+`** 后可走手表 `bt-net` 通道明文 HTTP 满速直推，**无需电脑与 Docker**，同一个接收脚本还兼任手机端明文视频中转站：
 
 - **安卓手机（推荐）**：安装 F-Droid 版 Termux，运行单文件脚本 [`rec_export_server/rec_server.py`](../rec_export_server/rec_server.py)。手表默认目标地址即为 `http://127.0.0.1:8768`（免填 IP、户外无 Wi-Fi 也能导），录音自动保存到手机 **「下载 → WatchRecordings」**。
-- **电脑接收**：Windows / macOS / Linux 直接运行 `python3 rec_server.py` 即可。
-- 详细图文步骤见 [录音机高速导出保姆级教程](../rec_export_server/README.md)。
+- **视频高速直传与免 TLS 中转**：把 `.mp4` 视频放进手机 **「下载 → WatchVideos」** 即可通过 `http://127.0.0.1:8768/videos/<文件名>` 明文高速传给手表（支持断点续传与进度拖动）；公网 HTTPS 视频流也可经手机 Termux 的 `/proxy?url=...` 卸载加密开销后再转发给手表。
+- **电脑接收**：Windows / macOS / Linux 直接运行 `python3 rec_server.py` 即可（如需局域网内共享 `/proxy` 可加 `--allow-lan-proxy`）。
+- 详细图文步骤见 [录音机高速导出与明文视频中转教程](../rec_export_server/README.md)。
 
 ## 四、HRV 监测与趋势看板（可选）
 

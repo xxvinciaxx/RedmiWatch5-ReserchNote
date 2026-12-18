@@ -2,10 +2,11 @@
 
 Export stock REDMI Watch 5 eSIM voice recordings (`/data/app/recorder`, Ogg Opus 16 kHz mono, named `%lld` / `%lld-%02d` with no extension) via **two modes**:
 
-1. **High-speed `bt-net` HTTP PUT push (`v1.2.0+`, `100–150 KB/s`, 5–7x faster than BLE L2)**:
+1. **High-speed `bt-net` plain-HTTP PUT push (`v1.2.1+`, unthrottled, 5–8x faster than BLE L2)**:
    - Open **Canopus Manager → 录音导出** on the watch and tap **「一键高速导出全部录音」** (or trigger remotely via CanopusConnect `PUSH` / `PUSH_ALL`).
-   - Spawns a low-priority background NuttX `curl -T` task (`prio = 60`, `stack = 16 KB`, `--limit-rate 120k`) via verified firmware `task_create` (`0x605c8811`) + `waitpid` (`0x605c569d`) + `curl_main` (`0x60769255`) so the watch UI stays responsive.
-   - Default receiver URL: `http://127.0.0.1:8768` (pairs with zero-dependency Python receiver [`rec_export_server/rec_server.py`](../../../rec_export_server/rec_server.py) running directly in **Android Termux** over `bt-net`, even offline without Wi-Fi, or on Windows/macOS/Linux PCs).
+   - Spawns a low-priority background NuttX `curl -T` task (`prio = 60`, `stack = 16 KB`) via verified firmware `task_create` (`0x605c8811`) + `waitpid` (`0x605c569d`) + `curl_main` (`0x60769255`) so the watch UI stays responsive.
+   - `v1.2.1` removes the artificial `--limit-rate 120k` cap (read-only Flash reads do not hold the LittleFS write lock), passes `-H "Expect:"` (kept in `SHF_STRINGS` for `elf-verifier`) to eliminate `Expect: 100-continue` RTT stalls, and tightens `CURL_POLL_MS` from `1000 ms` to `200 ms` for faster multi-file sequencing.
+   - Default receiver URL: `http://127.0.0.1:8768` (pairs with zero-dependency Python hub [`rec_export_server/rec_server.py`](../../../rec_export_server/rec_server.py) running directly in **Android Termux** over `bt-net`, even offline without Wi-Fi, or on Windows/macOS/Linux PCs).
    - **Beginner-friendly setup guide**: see [`rec_export_server/README.md`](../../../rec_export_server/README.md).
 2. **100% backward-compatible CanopusConnect BLE L2 (`0x43`) fallback (`~20 KB/s`)**:
    - Works out of the box with phone-side AstroBox / OronBox plugins.
@@ -15,7 +16,7 @@ Export stock REDMI Watch 5 eSIM voice recordings (`/data/app/recorder`, Ogg Opus
 Strict 1-request = 1-response framing to fit Canopus Supervisor's 2-slot outgoing event queue (`CANOPUS_CONNECT_DATA_MAX = 480`).
 
 ### BLE L2 Chunked Transfer Commands (v1.0.0+)
-- `PING` -> TEXT `PONG rec_export 1.2.0`
+- `PING` -> TEXT `PONG rec_export 1.2.1`
 - `LIST [start]` -> TEXT `LIST <total> <start> <returned>\n<idx> <size> <dur_sec> <name>\n...`
 - `OPEN <filename>` -> TEXT `OK <size> <filename>` or `ERR <reason>`
 - `GET <offset> <len>` -> BINARY 12-byte little-endian header + up to 464 bytes of payload:
@@ -40,5 +41,5 @@ Strict 1-request = 1-response framing to fit Canopus Supervisor's 2-slot outgoin
 ```bash
 export CANOPUS_ROOT=/Users/vvvv/redmiwatch5esim/Canopus
 "$CANOPUS_ROOT/target/release/canopus" build --manifest canopus/modules/rec-export-o65m/Canopus.toml
-"$CANOPUS_ROOT/target/release/canopus" package --manifest canopus/modules/rec-export-o65m/Canopus.toml --output out_canopus/rec_export-1.2.0.canopus
+"$CANOPUS_ROOT/target/release/canopus" package --manifest canopus/modules/rec-export-o65m/Canopus.toml --output out_canopus/rec_export-1.2.1.canopus
 ```
