@@ -9,7 +9,7 @@
  *      drive (`lv_fs_drv_t` @ 0x61ba5650) callbacks so any `S:/resource/app/breath/...`
  *      image read is served directly from `/data/res/breath.res` without reboot.
  *   2. If missing, schedules a non-blocking background NuttX `curl` task (prio 95,
- *      stack 16 KB) via `task_create` (`0x607cf9fd`) to fetch:
+ *      stack 16 KB) via `task_create` (`0x605c8811`) to fetch:
  *        https://canopus-store-o65m.pages.dev/external_res/breath.res
  *      into `/data/res/breath.res.tmp`, verifies EGMI header + entry bounds,
  *      atomically renames to `/data/res/breath.res`, and hot-mounts immediately.
@@ -24,7 +24,7 @@
 #include "canopus_ui.h"
 
 #define EXT_MODULE_ID      "ext_res"
-#define EXT_MODULE_VERSION "1.0.2"
+#define EXT_MODULE_VERSION "1.0.3"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -33,13 +33,13 @@
 /* --------------------------------------------------------------------------
  * Verified o65m 3.110.078 Firmware Addresses (base 0x605C0000)
  *   - FW_IMG_FS_DRV:  lv_fs_drv_t for 'S' drive (init @ 0x60b4c6c2..0x60b4c6e8)
- *   - FW_TASK_CREATE: NuttX symtab @ 0x61a61d64 -> 0x607cf9fd
- *   - FW_WAITPID:     NuttX symtab @ 0x61a61d64 -> 0x607cfc81
+ *   - FW_TASK_CREATE: real NuttX task_create -> 0x605c8811 (WAMR shim 0x607cf9fd calls bl 0x605c8810)
+ *   - FW_WAITPID:     real NuttX waitpid -> 0x605c569d (WAMR shim 0x607cfc81 calls bl 0x605c569c)
  *   - FW_CURL_MAIN:   NuttX builtin table (`curl`) -> 0x60769255
  * -------------------------------------------------------------------------- */
 #define FW_IMG_FS_DRV      0x61ba5650u
-#define FW_TASK_CREATE     0x607cf9fdu
-#define FW_WAITPID         0x607cfc81u
+#define FW_TASK_CREATE     0x605c8811u
+#define FW_WAITPID         0x605c569du
 #define FW_CURL_MAIN       0x60769255u
 
 #define NUTTX_WNOHANG      1
@@ -813,7 +813,7 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
                          struct canopus_ui_context_v1 *ui)
 {
     struct canopus_ui_tree_v1 *tree = 0;
-    char stat_buf[128];
+    static char stat_buf[128];
     uint32_t pos = 0u;
     int32_t rc;
 
