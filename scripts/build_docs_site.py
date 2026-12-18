@@ -101,6 +101,19 @@ a:hover { text-decoration: underline; }
 .nav-pill.active-roadmap { background: rgba(245,158,11,0.14); color: var(--road-accent); border-color: rgba(245,158,11,0.3); }
 .nav-pill.active-feedback { background: rgba(236,72,153,0.14); color: var(--fb-accent); border-color: rgba(236,72,153,0.3); }
 .nav-pill.active-agent { background: rgba(20,184,166,0.14); color: var(--agent-accent); border-color: rgba(20,184,166,0.3); }
+.nav-pill.active-releases { background: rgba(14,165,233,0.14); color: var(--accent); border-color: rgba(14,165,233,0.3); }
+.rel-wrap { max-width: 980px; margin: 28px auto 48px; padding: 0 20px; display: flex; flex-direction: column; gap: 20px; }
+.rel-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; }
+.rel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 14px; }
+.rel-item { border: 1px solid var(--border); border-radius: 12px; padding: 14px; background: var(--surface-alt); display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
+.rel-item h3 { margin: 0 0 4px; font-size: 15.5px; word-break: break-all; }
+.rel-meta { font-size: 12.5px; color: var(--muted); }
+.rel-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.rel-btn { display: inline-block; padding: 7px 12px; border-radius: 9px; font-size: 13px; font-weight: 600; background: var(--accent); color: #fff; }
+.rel-btn:hover { opacity: 0.92; text-decoration: none; }
+.rel-btn-sec { display: inline-block; padding: 6px 11px; border-radius: 9px; font-size: 12.5px; font-weight: 600; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+.rel-btn-sec:hover { border-color: var(--accent); text-decoration: none; }
+.rel-tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); margin-right: 6px; }
 .theme-btn {
   cursor: pointer; border: 1px solid var(--border); background: var(--surface-alt);
   color: var(--text); border-radius: 999px; padding: 6px 12px; font-size: 13px;
@@ -673,7 +686,7 @@ def render_shell(title: str, active: str, version: str, body: str, github_repo: 
       <a class="{cls('agent')}" href="/agent/">Agent 指南</a>
       <a class="{cls('roadmap')}" href="/roadmap/">开发计划</a>
       <a class="{cls('feedback')}" href="/feedback/">提建议 / 报 Bug</a>
-      <a class="nav-pill" href="https://github.com/{html.escape(github_repo)}/releases/latest" target="_blank" rel="noopener">Releases</a>
+      <a class="{cls('releases')}" href="/releases/">Releases 下载</a>
       <button id="theme-toggle" class="theme-btn" type="button">深浅切换</button>
     </nav>
   </header>
@@ -888,6 +901,172 @@ def render_feedback_page(github_repo: str) -> str:
   </script>"""
 
 
+def render_releases_page(github_repo: str, ver: str) -> str:
+    gh_latest = html.escape(f"https://github.com/{github_repo}/releases/latest", quote=True)
+    gh_dl_base = (
+        f"https://github.com/{github_repo}/releases/download/{ver}"
+        if ver.startswith("v")
+        else f"https://github.com/{github_repo}/releases/latest"
+    )
+    full_items = [
+        (
+            "稳妥日常版（首选，不含 HRV）",
+            "3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip",
+            "精简预装 + Canopus 生态 + GNSS/GPS 修复 + 100% 原厂调频，最稳最省电。",
+        ),
+        (
+            "极客纯净版（500MHz 升频，不含 HRV）",
+            "3.110.078_o65m_debloat_canopus_gnss_mod.zip",
+            "日常版基础上加入息屏零唤醒 ui_boost 动态升频与调试桥钩子。",
+        ),
+        (
+            "全功能 HRV 预装版",
+            "3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip",
+            "极客版基础上预装独立沙箱 hrv_daemon.wasm 与 HRV 监测快应用。",
+        ),
+    ]
+    full_cards = []
+    for title, fname, desc in full_items:
+        dl_url = html.escape(
+            f"{gh_dl_base}/{fname}" if ver.startswith("v") else gh_latest,
+            quote=True,
+        )
+        full_cards.append(
+            f'<div class="rel-item">'
+            f'<div><span class="rel-tag">全量包 · GitHub</span>'
+            f'<h3>{html.escape(title)}</h3>'
+            f'<div class="rel-meta"><code>{html.escape(fname)}</code><br>{html.escape(desc)}</div></div>'
+            f'<div class="rel-actions"><a class="rel-btn" href="{dl_url}" target="_blank" rel="noopener">从 GitHub 下载全量包 →</a></div>'
+            f'</div>'
+        )
+    full_cards_html = "\n        ".join(full_cards)
+
+    return f"""\
+  <main class="rel-wrap">
+    <section class="rel-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div>
+          <h1 style="margin:0 0 6px;font-size:25px;">固件与增量包下载（{html.escape(ver)}）</h1>
+          <p style="margin:0;color:var(--muted);font-size:14.5px;">
+            首次刷机或跨大版本请下载<strong>全量包（GitHub Releases）</strong>；已在 <code>3.110.078</code> 上升级或切换版本，优先使用下方<strong>本站直连托管的增量包（&lt; 25 MiB）</strong>。
+          </p>
+        </div>
+        <a class="rel-btn-sec" href="{gh_latest}" target="_blank" rel="noopener">前往 GitHub Releases 全部资产 →</a>
+      </div>
+    </section>
+
+    <section class="rel-card">
+      <h2 style="margin:0 0 6px;font-size:20px;">一、全量固件包（GitHub Releases）</h2>
+      <p style="margin:0;color:var(--muted);font-size:14px;">完整固件包约 170+ MB，包含全部分区，托管于 GitHub Releases（另有其余变体、RPK 快应用与 <code>SHA256SUMS.txt</code>）。</p>
+      <div class="rel-grid">
+        {full_cards_html}
+      </div>
+    </section>
+
+    <section class="rel-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+        <div>
+          <h2 style="margin:0 0 4px;font-size:20px;">二、增量更新包（本站直连下载）</h2>
+          <p style="margin:0;color:var(--muted);font-size:14px;">单文件严格 &lt; 25 MiB，由本站直接托管分发：<code>slim</code>（12–19 MB）支持任意 3.110.078 魔改版互刷；<code>ddelta</code>（0.8–8 MB）适合原厂 3.110.078 极速差分升级。</p>
+        </div>
+        <div class="tab-group" id="ota-mode-tabs">
+          <button class="tab-btn active" data-mode="" type="button">全部</button>
+          <button class="tab-btn" data-mode="slim" type="button">Slim 通用增量</button>
+          <button class="tab-btn" data-mode="ddelta" type="button">DDelta 极速差分</button>
+        </div>
+      </div>
+      <div id="ota-list" class="rel-grid">
+        <p style="color:var(--muted);margin:0;">正在加载本站增量包清单 <code>/ota/manifest.json</code>...</p>
+      </div>
+      <div id="ota-gh-fallback" style="margin-top:14px;"></div>
+    </section>
+  </main>
+  <script>
+  (function () {{
+    var listEl = document.getElementById("ota-list");
+    var fbEl = document.getElementById("ota-gh-fallback");
+    var tabsEl = document.getElementById("ota-mode-tabs");
+    var allPkgs = [];
+    var currentMode = "";
+
+    function esc(s) {{
+      return String(s || "").replace(/[&<>"]/g, function (c) {{
+        return {{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}}[c];
+      }});
+    }}
+    function fmtMb(bytes) {{
+      return (Number(bytes || 0) / (1024 * 1024)).toFixed(2) + " MiB";
+    }}
+    function friendlyName(name) {{
+      if (name.indexOf("debloat_canopus_gnss_clean_mod") >= 0) return "稳妥日常版（首选）";
+      if (name.indexOf("debloat_canopus_clean_mod") >= 0) return "日常稳定版（无 GNSS）";
+      if (name.indexOf("hrv_debloat_canopus_gnss_mod-private") >= 0) return "Private 个人定制版";
+      if (name.indexOf("hrv_debloat_canopus_gnss_mod") >= 0) return "全功能 HRV 极客版";
+      if (name.indexOf("debloat_canopus_gnss_mod") >= 0) return "极客纯净版（500MHz）";
+      if (name.indexOf("hrv_canopus_gnss_mod") >= 0) return "全功能 HRV（保留预装）";
+      if (name.indexOf("hrv_debloat_canopus_mod") >= 0) return "极客 HRV（无 GNSS）";
+      if (name.indexOf("hrv_debloat_debug_mod") >= 0) return "精简调试 HRV（无 Canopus）";
+      if (name.indexOf("debloat_mod") >= 0) return "精简升频版";
+      if (name.indexOf("base_mod") >= 0) return "基础补丁版";
+      return name;
+    }}
+    function render() {{
+      var items = allPkgs.filter(function (p) {{ return !currentMode || p.mode === currentMode; }});
+      if (!items.length) {{
+        listEl.innerHTML = '<p style="color:var(--muted);margin:0;">当前筛选下暂无增量包，可前往 <a href="{gh_latest}" target="_blank" rel="noopener">GitHub Releases</a> 查看。</p>';
+        return;
+      }}
+      listEl.innerHTML = items.map(function (p) {{
+        var badge = p.mode === "slim" ? "Slim · 本站直连" : "DDelta · 本站直连";
+        var shaShort = p.sha256 ? p.sha256.slice(0, 12) : "";
+        return (
+          '<div class="rel-item">' +
+            '<div>' +
+              '<span class="rel-tag">' + esc(badge) + '</span>' +
+              '<h3>' + esc(friendlyName(p.name)) + '</h3>' +
+              '<div class="rel-meta"><code>' + esc(p.name) + '</code><br>' +
+              '体积：<strong>' + esc(fmtMb(p.size)) + '</strong>' +
+              (shaShort ? ' · SHA-256: <code>' + esc(shaShort) + '…</code>' : '') + '</div>' +
+            '</div>' +
+            '<div class="rel-actions">' +
+              '<a class="rel-btn" href="' + esc(p.pages_url || ("/ota/" + p.name)) + '" download>本站直连下载</a>' +
+              (p.github_url ? '<a class="rel-btn-sec" href="' + esc(p.github_url) + '" target="_blank" rel="noopener">GitHub 备用</a>' : '') +
+            '</div>' +
+          '</div>'
+        );
+      }}).join("");
+    }}
+
+    tabsEl.addEventListener("click", function (e) {{
+      var btn = e.target.closest("button[data-mode]");
+      if (!btn) return;
+      currentMode = btn.getAttribute("data-mode") || "";
+      tabsEl.querySelectorAll("button").forEach(function (b) {{ b.classList.toggle("active", b === btn); }});
+      render();
+    }});
+
+    fetch("/ota/manifest.json", {{ cache: "no-store" }})
+      .then(function (r) {{ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }})
+      .then(function (data) {{
+        allPkgs = Array.isArray(data.packages) ? data.packages : [];
+        render();
+        var ghOnly = Array.isArray(data.github_only) ? data.github_only : [];
+        if (ghOnly.length) {{
+          fbEl.innerHTML =
+            '<p class="rel-meta" style="margin:0;">超过 25 MiB 体积上限的实验/杂交增量包仅托管于 GitHub Releases：' +
+            ghOnly.map(function (p) {{
+              return '<a href="' + esc(p.github_url) + '" target="_blank" rel="noopener"><code>' + esc(p.name) + '</code> (' + esc(fmtMb(p.size)) + ')</a>';
+            }}).join(" · ") + '</p>';
+        }}
+      }})
+      .catch(function () {{
+        listEl.innerHTML =
+          '<p style="color:var(--muted);margin:0;">当前版本尚未生成本站增量包清单（<code>/ota/manifest.json</code>），请先前往 <a href="{gh_latest}" target="_blank" rel="noopener">GitHub Releases</a> 下载。</p>';
+      }});
+  }})();
+  </script>"""
+
+
 def build_site(repo_root: Path, out_dir: Path, github_repo: str, version: str | None = None) -> None:
     ver = detect_version(repo_root, version)
     user_md = (repo_root / "docs/USER_GUIDE.md").read_text(encoding="utf-8")
@@ -895,7 +1074,7 @@ def build_site(repo_root: Path, out_dir: Path, github_repo: str, version: str | 
     roadmap_md = (repo_root / "docs/ROADMAP.md").read_text(encoding="utf-8")
     agent_md = (repo_root / "docs/CODING_AGENT_GUIDE.md").read_text(encoding="utf-8")
 
-    for sub in ("assets", "user", "dev", "agent", "roadmap", "feedback"):
+    for sub in ("assets", "user", "dev", "agent", "roadmap", "releases", "feedback"):
         (out_dir / sub).mkdir(parents=True, exist_ok=True)
 
     (out_dir / "assets/site.css").write_text(SITE_CSS, encoding="utf-8")
@@ -978,7 +1157,7 @@ def build_site(repo_root: Path, out_dir: Path, github_repo: str, version: str | 
       </a>
     </section>
     <section class="quick-bar">
-      <a class="quick-link" href="https://github.com/{html.escape(github_repo)}/releases/latest" target="_blank" rel="noopener">📦 最新固件与 RPK 下载</a>
+      <a class="quick-link" href="/releases/">📦 全量固件与增量包下载</a>
       <a class="quick-link" href="/manifest.json">🧩 Canopus Store 清单 (manifest.json)</a>
       <a class="quick-link" href="https://github.com/{html.escape(github_repo)}/blob/main/docs/CANOPUS_O65M_MODULE_DEV_GUIDE.md" target="_blank" rel="noopener">🛠 Canopus 模块开发手册</a>
       <a class="quick-link" href="https://github.com/{html.escape(github_repo)}/tree/main/analysis" target="_blank" rel="noopener">🔬 逆向分析档案 (analysis/)</a>
@@ -1014,6 +1193,17 @@ def build_site(repo_root: Path, out_dir: Path, github_repo: str, version: str | 
             render_shell(page_title, slug, ver, doc_body, github_repo),
             encoding="utf-8",
         )
+
+    (out_dir / "releases/index.html").write_text(
+        render_shell(
+            "固件与增量包下载 · REDMI Watch 5 eSIM (o65m)",
+            "releases",
+            ver,
+            render_releases_page(github_repo, ver),
+            github_repo,
+        ),
+        encoding="utf-8",
+    )
 
     (out_dir / "feedback/index.html").write_text(
         render_shell(
