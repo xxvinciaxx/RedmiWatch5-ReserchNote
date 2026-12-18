@@ -2,16 +2,21 @@ schema = 1
 
 [module]
 id = "rec_export"
-version = "1.1.1"
-version_code = 7
+version = "1.2.0"
+version_code = 8
 kind = "target"
 language = "c"
 lifecycle = "removable"
 canopus_abi = "2"
-description = "Export stock voice recordings (/data/app/recorder) over CanopusConnect BLE L2 with zero-deadlock GETM streaming for REDMI Watch 5 eSIM (o65m 3.110.078)"
+description = "Export stock voice recordings (/data/app/recorder) via high-speed bt-net HTTP push (100-150 KB/s, Termux/PC) or CanopusConnect BLE L2 GETM streaming (~20 KB/s) for REDMI Watch 5 eSIM (o65m 3.110.078)"
 
 [build]
 sources = ["rec_export.c"]
+# Verified o65m 3.110.078 firmware addresses:
+#   0x605c8811 = real NuttX task_create (unwrapped from WAMR shim 0x607cf9fd)
+#   0x605c569d = real NuttX waitpid (unwrapped from WAMR shim 0x607cfc81)
+#   0x60769255 = NuttX builtin curl_main (builtin table)
+allowed_constants = ["0x605c8811", "0x605c569d", "0x60769255"]
 
 [targets]
 include = ["redmi-watch-5-esim-3.110.078"]

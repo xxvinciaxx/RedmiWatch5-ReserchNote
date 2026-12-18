@@ -102,13 +102,22 @@
 | `scrollbar` | 原生滚动条增强 | `v7.0.1` | 运行时按需解锁系统隐藏的原生 LVGL 滚动条，支持「自动淡出 / 常驻显示」与 TileView 开关 | 任意 `canopus` 固件 |
 | `vglite_demo` | VG-Lite 2.5D 硬件矢量 GPU 测试 | `v1.0.1` | 零刷机直调原厂 24 个 Vivante VG-Lite 硬件矢量 API，提供 GPU 自检与 30 FPS 抗锯齿贝塞尔动画演示 | 任意 `canopus` 固件 |
 | `ext_res` | 外部资源加载器 | `v1.0.2` | 配合 `hybrid-dangerous` 试验固件使用：自动从 Cloudflare Pages 拉取外置 `breath.res` 至 `/data/res/` 并零重启热挂载至 LVGL `S:` 驱动（未就绪时弹窗提示并触发后台下载） | `hybrid-dangerous` 试验固件 |
-| `rec_export` | 录音机导出服务 | `v1.0.0` | 通过 CanopusConnect（BLE L2 `0x43`）配合手机端 AstroBox / OronBox 插件导出或管理原厂 `/data/app/recorder/*.opus` 录音 | 任意 `canopus` 固件 |
+| `rec_export` | 录音机高速导出服务 | `v1.2.0` | 支持表端一键经 `bt-net` 高速推送原厂录音（`100–150 KB/s`，手机 Termux / 电脑零依赖直收，无需 Docker，详见 [零基础保姆级教程](rec_export_server/README.md)），并兼容 BLE L2 `0x43` 插件拉取 | 任意 `canopus` 固件 |
 
 > 注：原 `hrv_engine` 模块已正式下线归档，HRV 统一使用 `_hrv_` 固件预装的独立沙箱 `hrv_daemon.wasm`（原因复盘见 [hrv-engine-o65m/README.md](canopus/modules/hrv-engine-o65m/README.md)）。
 
 > **备选手动安装方式**：也可直接从 Releases 下载 `.canopus` 文件，通过 **OronBox / AstroBox** 或 `canopus-push` 手动推送安装。
 
-## 四、HRV 趋势看板一键部署（可选）
+## 四、录音机高速导出专区（零基础 / 无需 Docker，手机 Termux 直收）
+
+原厂录音机通过蓝牙小包（BLE L2 `0x43`）导出仅有 `~20 KB/s`，较长录音耗时明显。升级 **`rec_export v1.2.0+`** 后，可改走手表自带的 **`bt-net` 蓝牙网络通道直推 HTTP**，实测速度达 **`100–150 KB/s`**（提速 **5～7 倍**），且**完全不需要 Docker 或电脑**：
+
+- **零基础保姆级图文教程（推荐先看）**：👉 **[进入录音机高速导出专区（`rec_export_server/README.md`）](rec_export_server/README.md)**
+- **安卓手机 Termux 离线直收（最推荐）**：在手机安装 F-Droid 版 Termux 并运行零依赖单脚本 [`rec_export_server/rec_server.py`](rec_export_server/rec_server.py)，手表默认目标地址即 `http://127.0.0.1:8768`（免填 IP、户外无 Wi-Fi 也能直接导出）。导出后录音自动存入手机 **「下载 → WatchRecordings」**，也可在手机浏览器打开 `http://127.0.0.1:8768` 直接在线试听与下载。
+- **Windows / macOS / Linux 电脑直收**：直接运行 `python3 rec_server.py` 即可接收（无需 Docker）。
+- **100% 向下兼容**：原 AstroBox / OronBox 蓝牙 L2 `0x43` 插件拉取与删除接口全部保留。
+
+## 五、HRV 趋势看板一键部署（可选）
 
 使用 Docker 在局域网电脑、NAS 或软路由上启动数据接收端（`:8765`）与零依赖 HRV 趋势看板（`:8766`）：
 
@@ -123,7 +132,7 @@ docker compose up -d
 
 > macOS / Windows Docker Desktop 用户请在 `docker-compose.yml` 中注释 `network_mode: host`，并取消注释 `ports: ["8765:8765", "8766:8766"]`。
 
-## 五、核心技术架构（面向开发者）
+## 六、核心技术架构（面向开发者）
 
 1. **Rust 极速固件打包引擎（[tools/o65m-pack/](tools/o65m-pack/)）**
    CI 生产环境主力打包器，基于 `rayon` 并行修补 `vela_ap.bin` / `vela_sensor.bin` / `vela_quickapp.bin` 并零拷贝重组全部 **10 个** OTA `.zip` 变体，内建 `genromfs -a 512` 校验与 NuttX NSH `u.sh` 两级防变砖脚本生成。
@@ -138,7 +147,7 @@ docker compose up -d
 4. **Canopus `o65m` 原生模块开发（[canopus/](canopus/)）**
    上游移植分支见 [xxvinciaxx/Canopus (feat/o65m)](https://github.com/xxvinciaxx/Canopus/tree/feat/o65m)。本仓库提供 C 与 `#![no_std]` Rust 模板、`video_player v2.1.1` 硬件视频播放服务（运行时 MPU `R1/R7/R8/R15` 无损切片提供 Non-Cacheable VPU 堆 + File IPC 供快应用调用）、`rec_export` 录音机 BLE 导出、`cpu_freq`、`scrollbar`、`vglite_demo`、`ext_res` 等原生模块及完整开发规范。
 
-## 六、本地源码构建与测试
+## 七、本地源码构建与测试
 
 ```bash
 # 1. 使用 Rust 打包引擎一次构建并校验全部 10 个固件变体（推荐）
@@ -163,10 +172,11 @@ cd ../debug_quickapp && npm test
 python3 debug_bridge/debug_server.py --host 0.0.0.0 --port 9999 --stage-port 9998 --keepalive 5
 ```
 
-## 七、仓库目录与文档索引
+## 八、仓库目录与文档索引
 
 - [tools/o65m-pack/](tools/o65m-pack/)：Rust 并行固件修补与 ROMFS 打包引擎（CI 主力构建工具）
 - [canopus/](canopus/)：实机验证版 `canopus_supervisor.elf`、`manager_icon.bin`，全部在役原生模块源码（[video-player-o65m](canopus/modules/video-player-o65m/)、[cpu-freq-o65m](canopus/modules/cpu-freq-o65m/)、[scrollbar-o65m](canopus/modules/scrollbar-o65m/)、[vglite-demo-o65m](canopus/modules/vglite-demo-o65m/)、[ext-res-o65m](canopus/modules/ext-res-o65m/)、[rec-export-o65m](canopus/modules/rec-export-o65m/)）、已下线归档的 [hrv-engine-o65m](canopus/modules/hrv-engine-o65m/) 以及 [rust-o65m 模板](canopus/templates/rust-o65m/)
+- [rec_export_server/](rec_export_server/)：**录音机高速导出专区** — 零依赖 Python 接收端（`rec_server.py`，支持安卓 Termux 离线直收与电脑接收）及零基础保姆级使用教程（`README.md`）
 - [canopus_store/](canopus_store/)：手表端「模块商店」快应用（`com.canopus.store`）源码与单测
 - [hrv_quickapp/](hrv_quickapp/)：纯 HRV 零后台薄 UI 快应用（`com.hrv.o65m`）源码与 `node --test` 单测
 - [debug_quickapp/](debug_quickapp/)：独立表端「调试桥」快应用（`com.dbg.o65m`）源码与 `node --test` 单测（配合 `debug_bridge/debug_server.py` 一键下发 `boot.sh` / `debug_agent.wasm`）

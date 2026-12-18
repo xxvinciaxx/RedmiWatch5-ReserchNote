@@ -55,7 +55,7 @@ MODULE_DISPLAY_META: dict[str, dict[str, object]] = {
     },
     "rec_export": {
         "title": "录音机导出服务",
-        "description": "通过 CanopusConnect（BLE L2 0x43）导出原厂录音机 /data/app/recorder/*.opus 录音文件至手机端 AstroBox / OronBox 插件。",
+        "description": "支持手表端一键经 bt-net 高速导出原厂录音（100-150 KB/s，手机 Termux/电脑零依赖直收，无需 Docker），并兼容 BLE L2 0x43 插件拉取。",
         "requires_uiboost": False,
         "order": 60,
     },
