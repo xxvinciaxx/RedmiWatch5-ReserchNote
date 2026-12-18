@@ -19,7 +19,7 @@
 | 你的身份 | 推荐入口 | 核心内容 |
 | :--- | :--- | :--- |
 | **普通用户 / 刷机玩家** | 👉 **[普通用户指南 (`docs/USER_GUIDE.md`)](docs/USER_GUIDE.md)** | 30 秒选固件、模块商店教程、录音高速导出（Termux 零依赖）、HRV 趋势看板、防变砖安全模式与紧急开关 |
-| **固件 / 插件开发者** | 👉 **[开发者文档 (`docs/DEVELOPER_GUIDE.md`)](docs/DEVELOPER_GUIDE.md)** | `o65m` 硬件约束、AP/Sensor/ROMFS 补丁地址表、WAMR 调试桥、Canopus ABI 2 原生模块开发、CI/CD 与 Cloudflare Pages 文档同步规范 |
+| **固件 / 插件开发者** | 👉 **[开发者文档 (`docs/DEVELOPER_GUIDE.md`)](docs/DEVELOPER_GUIDE.md)** | `o65m` 硬件约束、AP/Sensor/ROMFS 补丁地址表、WAMR 调试桥、Canopus ABI 2 原生模块开发与逆向分析索引 |
 
 ## 核心特性速览（`v1.2.13`）
 

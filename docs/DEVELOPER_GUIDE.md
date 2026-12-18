@@ -82,35 +82,7 @@ cargo run -p canopus-cli -- package --manifest modules/sleep-h4-o65m/Canopus.tom
 - 严禁通过 `debug_agent` 执行 `uorb_listener -l`。
 - NSH `mw` 会先读后写，**严禁**对 Cortex-M55 Write-Only 缓存寄存器（`0xe000ef70` / `0xe000ef50`）调用 `mw`（会直接触发 BusFault）。
 
-## 四、CI/CD 与 Cloudflare Pages 文档站同步规范
-
-本项目通过 GitHub Actions 实现**固件 + 模块商店 + 双端文档站**一体化发布：
-
-1. **发版联动部署（[`.github/workflows/build-release.yml`](../.github/workflows/build-release.yml)）**：
-   - 打 `v*` 标签或手动触发发布时，在生成 `pages_dist/`（含 `/manifest.json`、`/modules/*.canopus`、`/external_res/*`）后，自动运行 `python3 scripts/build_docs_site.py --repo-root . --out-dir pages_dist`，把双端文档站（`/`、`/user/`、`/dev/`）与模块商店目录一并原子部署到 **Cloudflare Pages（`canopus-store-o65m.pages.dev`）**，保证国内快速访问且不互相覆盖。
-2. **纯文档极速部署（[`.github/workflows/deploy-docs.yml`](../.github/workflows/deploy-docs.yml)）**：
-   - 当 `main` 分支修改 `README.md`、`docs/**` 或 `scripts/build_docs_site.py` 时，可自动单独构建并部署至独立文档项目（`vars.CLOUDFLARE_DOCS_PROJECT || 'o65m-docs'`），无需等待整套固件重编。
-3. **每次发布的文档同步硬约束**：
-   - 任何新模块上架、固件变体增减、补丁地址变更或使用方式调整，**必须同步更新 `docs/USER_GUIDE.md` 与 `docs/DEVELOPER_GUIDE.md`**，并运行 `python3 scripts/build_docs_site.py` 验证站点生成通过后再提交发布。
-
-### Cloudflare D1 反馈与许愿池一次性配置（免费额度）
-
-`/feedback/` 页面与 `_worker.js` 使用 Cloudflare 原生 **D1 SQLite 数据库**（免费额度：500 万次读/天、10 万次写/天、5 GB 存储），配置仅需 3 步：
-
-1. 在 Cloudflare 控制台 **Workers & Pages → D1 SQL Database** 新建数据库 `o65m-feedback`（或运行 `npx wrangler d1 create o65m-feedback`）。
-2. 初始化表结构：`npx wrangler d1 execute o65m-feedback --remote --file=deploy/cf-feedback/schema.sql`（`_worker.js` 首次访问也会自动兜底建表）。
-3. 进入 Cloudflare Pages 项目（`canopus-store-o65m` 与/或 `o65m-docs`）的 **Settings → Functions → D1 database bindings**，添加变量名 **`FEEDBACK_DB`** 指向 `o65m-feedback`；如需管理员回复/改状态，再在 **Environment variables** 中添加一个自定义密码变量 **`ADMIN_TOKEN`**。
-
-管理员更新反馈状态或官方回复示例：
-
-```bash
-curl -X PATCH https://canopus-store-o65m.pages.dev/api/feedback/1 \
-  -H "Authorization: Bearer <你的ADMIN_TOKEN>" \
-  -H "Content-Type: application/json" \
-  -d '{"status":"in_progress","admin_reply":"已复现，计划在下个版本修复"}'
-```
-
-## 五、仓库目录与逆向分析索引
+## 四、仓库目录与逆向分析索引
 
 - [`tools/o65m-pack/`](../tools/o65m-pack/)：Rust 并行固件修补与 ROMFS 打包引擎
 - [`canopus/`](../canopus/)：实机验证版 Supervisor、在役原生模块与 Rust 模板
