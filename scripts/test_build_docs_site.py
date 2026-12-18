@@ -43,6 +43,8 @@ class TestBuildDocsSite(unittest.TestCase):
             self.assertIn("/api/feedback", fb_html)
             self.assertIn("FEEDBACK_DB", worker_js)
             self.assertIn("env.ASSETS.fetch", worker_js)
+            self.assertNotIn("db.exec(", worker_js)
+            self.assertIn("db.prepare(SCHEMA_SQL).run()", worker_js)
 
 
 if __name__ == "__main__":

@@ -340,7 +340,7 @@ async function sha256Hex(text) {
 }
 
 async function ensureSchema(db) {
-  await db.exec(SCHEMA_SQL);
+  await db.prepare(SCHEMA_SQL).run();
 }
 
 export default {
