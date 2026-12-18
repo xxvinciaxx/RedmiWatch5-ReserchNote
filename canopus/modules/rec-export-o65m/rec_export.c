@@ -746,24 +746,10 @@ static void rec_on_curl_poll(const struct canopus_context_v1 *ctx,
 
 static void rec_start_next_push(void)
 {
-    static char arg_s[]   = "-s";
-    static char arg_f[]   = "-f";
-    static char arg_ct[]  = "--connect-timeout";
-    static char arg_ctv[] = "15";
-    static char arg_mt[]  = "--max-time";
-    static char arg_mtv[] = "300";
-    static char arg_lr[]  = "--limit-rate";
-    static char arg_lrv[] = "120k";
-    static char arg_T[]   = "-T";
-    static char *argv_curl[] = {
-        arg_s, arg_f,
-        arg_ct, arg_ctv,
-        arg_mt, arg_mtv,
-        arg_lr, arg_lrv,
-        arg_T, g_rec.curl_src_path,
-        g_rec.curl_dst_url,
-        0
-    };
+    /* Populate argv from SHF_STRINGS literals (.rodata.str1.1) so ASCII flag
+     * bytes such as "t-ra" (0x61722d74) or "--ma" (0x616d2d2d) never land in
+     * .data and trigger Canopus elf-verifier's firmware-range scan. */
+    static char *argv_curl[12];
     const char *fname;
     uint32_t pos = 0u;
     int pid;
@@ -782,6 +768,19 @@ static void rec_start_next_push(void)
                              "/upload/");
         (void)rec_append_str(g_rec.curl_dst_url, pos, (uint32_t)sizeof(g_rec.curl_dst_url),
                              fname);
+
+        argv_curl[0]  = (char *)(uintptr_t)"-s";
+        argv_curl[1]  = (char *)(uintptr_t)"-f";
+        argv_curl[2]  = (char *)(uintptr_t)"--connect-timeout";
+        argv_curl[3]  = (char *)(uintptr_t)"15";
+        argv_curl[4]  = (char *)(uintptr_t)"--max-time";
+        argv_curl[5]  = (char *)(uintptr_t)"300";
+        argv_curl[6]  = (char *)(uintptr_t)"--limit-rate";
+        argv_curl[7]  = (char *)(uintptr_t)"120k";
+        argv_curl[8]  = (char *)(uintptr_t)"-T";
+        argv_curl[9]  = g_rec.curl_src_path;
+        argv_curl[10] = g_rec.curl_dst_url;
+        argv_curl[11] = 0;
 
         pid = CALL_FW(fn_task_create_t, FW_TASK_CREATE)(
             "rec_push",
