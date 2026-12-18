@@ -47,12 +47,6 @@ MODULE_DISPLAY_META: dict[str, dict[str, object]] = {
         "requires_uiboost": False,
         "order": 30,
     },
-    "hrv_engine": {
-        "title": "HRV 监测引擎",
-        "description": "原生双通道 PPG 心率变异性与恢复力引擎，兼容无内置 HRV 的固件，自动联动 HRV 快应用且不与内置引擎冲突。",
-        "requires_uiboost": False,
-        "order": 40,
-    },
     "ext_res": {
         "title": "外部资源加载器",
         "description": "自动从 Cloudflare Pages 拉取外置 breath.res 到 /data/res/ 并零重启热挂载，配合混合固件释放 19.66 MB 分区空间用于全量解压缩小部件。",
@@ -66,6 +60,9 @@ MODULE_DISPLAY_META: dict[str, dict[str, object]] = {
         "order": 60,
     },
 }
+
+# Retired modules kept in-repo for archival reference only (never published to store).
+DEPRECATED_MODULE_IDS: set[str] = {"hrv_engine"}
 
 
 def parse_toml_fallback(path: Path) -> dict:
@@ -139,6 +136,8 @@ def build_manifest(
         version_code = int(mod.get("version_code", 0) or 0)
         raw_desc = str(mod.get("description", "")).strip()
         if not mod_id or not version:
+            continue
+        if mod_id in DEPRECATED_MODULE_IDS:
             continue
 
         binary = find_module_binary(modules_dir, mod_id, version)

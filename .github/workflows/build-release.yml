@@ -217,8 +217,6 @@ jobs:
           test -f "release_assets/video_player-${VIDEO_PLAYER_VER}.canopus"
           SCROLLBAR_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/scrollbar-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/scrollbar-${SCROLLBAR_VER}.canopus"
-          HRV_ENGINE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/hrv-engine-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          test -f "release_assets/hrv_engine-${HRV_ENGINE_VER}.canopus"
           VGLITE_DEMO_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/vglite-demo-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/vglite_demo-${VGLITE_DEMO_VER}.canopus"
           EXT_RES_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/ext-res-o65m/Canopus.toml", "rb"))["module"]["version"])')
@@ -295,19 +293,19 @@ jobs:
 
           ### 中文下载指南（不知道下哪个？看这里）
 
-          - **绝大多数用户推荐（最稳 / 省心日常版，无内置 HRV）**：下载 `3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip`（精简 + Canopus 插件框架 + 完整 GPS/GNSS 修复，100% 保留原厂 CPU 调频、无调试后门、**未预装 `hrv_daemon` 后台引擎与 HRV 快应用**，eSIM 与续航最稳，需要 HRV 时可直接在模块商店一键安装 `hrv_engine`）。
-          - **折腾 / 追求流畅但不预置 HRV（极客纯净版）**：下载 `3.110.078_o65m_debloat_canopus_gnss_mod.zip`（精简 + Canopus + 完整 GPS/GNSS 修复 + `ui_boost` 500MHz 动态升频 + `boot.sh` 调试钩子，未内置 HRV）。
-          - **折腾 / 全功能一步到位（极客版，含内置 HRV）**：下载 `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip`（在极客纯净版基础上额外**预装 `hrv_daemon.wasm` 后台引擎与 `HRV监测` 快应用**）。
-          - **文件名识别规则**：**文件名包含 `_hrv_` 的 5 个版本**已预装 `hrv_daemon.wasm` 后台引擎与 `HRV监测` 快应用；**文件名不含 `_hrv_` 的 5 个版本**未安装 `hrv_daemon` 与 HRV 快应用（更纯净省电，可直接在 Canopus 模块商店按需安装 `hrv_engine`）。
+          - **绝大多数用户推荐（最稳 / 省心日常版，不含 HRV）**：下载 `3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip`（精简 + Canopus 插件框架 + 完整 GPS/GNSS 修复，100% 保留原厂 CPU 调频、无调试后门、**未预装 HRV 后台与快应用**，eSIM 与续航最稳）。
+          - **折腾 / 追求流畅但不需要 HRV（极客纯净版）**：下载 `3.110.078_o65m_debloat_canopus_gnss_mod.zip`（精简 + Canopus + 完整 GPS/GNSS 修复 + `ui_boost` 500MHz 动态升频 + `boot.sh` 调试钩子，不含 HRV）。
+          - **需要 HRV 监测（一步到位预装版）**：下载 `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip`（在极客纯净版基础上**预装独立沙箱 `hrv_daemon.wasm` 后台引擎与 `HRV监测` 快应用**；不再提供 Canopus 后装版 `hrv_engine`）。
+          - **HRV 选包与架构说明**：HRV 后台已统一收口至固件预装的独立 `iwasm` 沙箱守护进程 `hrv_daemon.wasm`（原 Canopus `hrv_engine` 模块因共享 LVGL 主线程与栈、故障域无隔离且双引擎维护成本过高，现已正式下线归档，详见 `canopus/modules/hrv-engine-o65m/README.md`）。**需要 HRV 请直接刷文件名含 `_hrv_` 的版本；不需要 HRV 请直接刷不含 `_hrv_` 的版本**（含 `_hrv_` 版本也可通过放置 `/data/no_hrv` 随时关闭）。
           - **GNSS / 快应用 GPS 修复说明**：所有含 `_gnss_` 的变体均内置 `vela_ap.bin` **快应用 `system.geolocation` 零值过滤修复**（解决静止 `speed=0` 或无 GST `hacc/vacc=0` 时快应用永不定位的问题）+ **海拔实时刷新修复**，以及 `vela_sensor.bin` **EPO 辅助定位与 FD 泄漏修复**。
 
           #### 1. 固件包对照表（按需任选一个 `.zip` 刷入即可）
 
           | 文件名 | 预装 HRV (`hrv_daemon`) | 精简预装 | Canopus 插件 | GNSS / GPS 修复 | UI 升频 / 调试钩子 | 适合人群 |
           | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-          | `3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip` | **否**（未装） | 是 | 是 | 是 | 原厂调频 / 无调试 | **首选日常版**：最稳、支持插件与快应用 GPS 修复（可商店按需装 HRV） |
+          | `3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip` | **否**（未装） | 是 | 是 | 是 | 原厂调频 / 无调试 | **首选日常版**：最稳、支持插件与快应用 GPS 修复（不需要 HRV 时首选） |
           | `3.110.078_o65m_debloat_canopus_clean_mod.zip` | **否**（未装） | 是 | 是 | 否 | 原厂调频 / 无调试 | 同上，不需要 GNSS 补丁的稳定版（不含 HRV 后台） |
-          | `3.110.078_o65m_debloat_canopus_gnss_mod.zip` | **否**（未装） | 是 | 是 | 是 | 500MHz 动态升频 + 调试钩子 | **极客纯净版**：精简 + Canopus + GPS 修复 + 升频/调试，不含内置 HRV（可商店按需装） |
+          | `3.110.078_o65m_debloat_canopus_gnss_mod.zip` | **否**（未装） | 是 | 是 | 是 | 500MHz 动态升频 + 调试钩子 | **极客纯净版**：精简 + Canopus + GPS 修复 + 升频/调试，不含 HRV |
           | `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip` | **是**（已预装） | 是 | 是 | 是 | 500MHz 动态升频 + 调试钩子 | **全功能极客版**：需调频、调试、GPS 修复与内置 HRV 后台 |
           | `3.110.078_o65m_hrv_canopus_gnss_mod.zip` | **是**（已预装） | 否 | 是 | 是 | 500MHz 动态升频 + 调试钩子 | **全功能保留原厂版**：需调频、调试、Canopus、GPS 修复与内置 HRV，但保留全部原厂预装 |
           | `3.110.078_o65m_hrv_debloat_canopus_mod.zip` | **是**（已预装） | 是 | 是 | 否 | 500MHz 动态升频 + 调试钩子 | 极客版（不含 GNSS 补丁，已预装 HRV 后台） |
@@ -328,7 +326,6 @@ jobs:
 
           #### 3. 可选 Canopus 原生插件（推荐在手表「模块商店」一键安装，也可通过 AstroBox / `canopus-push` 手动安装）
 
-          - `hrv_engine-__HRV_ENGINE_VER__.canopus`：**HRV 多传感器引擎** — 原生双通道 PPG + 腕温差 + RSA 呼吸率 + 加速度/陀螺仪 + 气压计 HRV & Readiness 采集引擎，适合无内置 HRV 固件在商店一键按需安装，自动兼容 `com.hrv.o65m` 快应用并与内置引擎互斥防冲突。
           - `video_player-__VIDEO_PLAYER_VER__.canopus`：**硬件视频播放器与快应用播放服务** — 调用手表 Hantro x170 硬解与 VG-Lite 播放 H.264/AAC 视频，同时通过 File IPC 向第三方快应用开放全屏/嵌入式 `(x,y,w,h)` 硬件播放、Seek/音量/HUD 与看门狗能力（支持 `iptv_quickapp` 直播与 `serve_video.py` 拉流）。
           - `cpu_freq-__CPU_FREQ_VER__.canopus`：**CPU 频率控制** — 手表端切换 `200 / 250 / 333.3 / 500 MHz` 与 `动态 / 常驻` 策略（息屏/AOD 即时释放 QoS 投票防漏电；需刷入含 `ui_boost` 的固件，默认 `500 动态` 兼顾流畅与 eSIM 稳定）。
           - `scrollbar-__SCROLLBAR_VER__.canopus`：**原生滚动条增强** — 解锁系统隐藏的原生 LVGL 滚动条，支持“自动淡出 / 常驻显示”和 TileView 开关。
@@ -338,10 +335,10 @@ jobs:
 
           #### 4. 其他配套文件与 Docker 面板
 
-          - `com.hrv.o65m.release.*.rpk`：独立 HRV 监测快应用前端（仅负责 HRV 实时查看、历史记录与局域网导出，已与调试桥彻底解耦；仅文件名含 `_hrv_` 的 5 个固件预装，其余不含 `_hrv_` 版本可配合商店版 `hrv_engine` 手动安装）。
+          - `com.hrv.o65m.release.*.rpk`：独立 HRV 监测快应用前端（仅负责 HRV 实时查看、历史记录与局域网导出，已与调试桥彻底解耦；已随文件名含 `_hrv_` 的固件一并预装，配合内置 `hrv_daemon.wasm` 使用）。
           - `com.dbg.o65m.release.*.rpk` & `debug_agent.wasm`：独立「调试桥」快应用（配合含 `--enable-boot-hook` 固件与宿主机 `debug_bridge/debug_server.py` 一键下发 `boot.sh`、`debug_target.txt` 与反向 TCP 终端 `debug_agent.wasm` 至 `/data/quickapp/files/com.dbg.o65m/`，支持查看 `boot.log` 与一键停用）。
           - `com.canopus.store.release.*.rpk`、`canopus_store_bridge.wasm` & `canopus_manifest.json`：Canopus 轻量模块商店快应用（Cloudflare Pages 主源 + GitHub Releases 备用源，内置 SHA-256 校验）及原生零待机唤醒桥接守护进程（全部 `canopus` 固件已预内置 `/quickapp/canopus_store_bridge.wasm` 开机自启，装好商店快应用即可一键下载安装激活模块）。
-          - `hrv_daemon.wasm` & `boot.sh.example`：HRV 后台采集引擎（仅文件名含 `_hrv_` 的 5 个版本内置 `/quickapp/hrv_daemon.wasm`；日常 `clean` / 非 `_hrv_` 版本未预置，推荐通过 Canopus 模块商店按需安装 `hrv_engine`）与开机脚本示例。
+          - `hrv_daemon.wasm` & `boot.sh.example`：唯一官方 HRV 后台采集引擎（独立 WAMR `iwasm` 沙箱，所有文件名含 `_hrv_` 的固件已内置 `/quickapp/hrv_daemon.wasm`；不需要 HRV 的用户直接选无 `_hrv_` 固件即可，原 Canopus `hrv_engine` 模块已下线）与开机脚本示例。
           - `vital_flow_cycling_hr_120917345996.bin`：活力骑行快捷表盘（指南针位一键开启心率广播并进入户外骑行）。
           - `ui_boost.wasm` / `cpc_boot_init.wasm` / `canopus_supervisor.elf` / `manager_icon.bin`：独立组件产物（精简/Canopus 固件已内置，普通用户无需单独下载）。
           - `SHA256SUMS.txt`：全部文件 SHA-256 校验值。
@@ -363,13 +360,12 @@ jobs:
           - **Modded + Debloated + UI Boost + Debug + Canopus + Pre-baked HRV Firmware**: `3.110.078_o65m_hrv_debloat_canopus_mod.zip` (same as debug+HRV build above + `--enable-canopus` + Canopus Supervisor, `manager_icon.bin`, `cpc_boot_init.wasm`, and `canopus_store_bridge.wasm` pre-baked into `/quickapp/`)
           - **Modded + Debloated + UI Boost + Debug + Canopus + GNSS Fix + Pre-baked HRV Firmware**: `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip` (full Canopus+HRV build above + `--fix-gnss-altitude` [QuickApp `system.geolocation` `isnormal()` zero-filter fix + live altitude refresh in `vela_ap.bin`] & `--fix-gnss-epo` [EPO reopen/FD-leak fix in `vela_sensor.bin`]; personalized HR Broadcast patches remain disabled)
           - **Modded + UI Boost + Debug + Canopus + GNSS Fix + Pre-baked HRV Firmware (Stock Apps Kept / No Debloat)**: `3.110.078_o65m_hrv_canopus_gnss_mod.zip` (same full Canopus+GNSS+HRV build above with `debloat: false`, preserving all stock preinstalled apps)
-          - **Modded + Debloated + UI Boost + Debug + Canopus + GNSS Fix Firmware (No Built-in HRV)**: `3.110.078_o65m_debloat_canopus_gnss_mod.zip` (full debloat + UI Boost + `--enable-boot-hook` debug bridge + Canopus + GNSS/QuickApp GPS fix build without pre-baked `hrv_daemon.wasm` or `com.hrv.o65m`; install `hrv_engine` on demand via Canopus Store)
+          - **Modded + Debloated + UI Boost + Debug + Canopus + GNSS Fix Firmware (No Built-in HRV)**: `3.110.078_o65m_debloat_canopus_gnss_mod.zip` (full debloat + UI Boost + `--enable-boot-hook` debug bridge + Canopus + GNSS/QuickApp GPS fix build without HRV; choose an `_hrv_` variant if you want HRV monitoring)
           - **Modded + Debloated + Canopus Firmware (No Debug / No Built-in HRV / Stock CPU, eSIM-Safe)**: `3.110.078_o65m_debloat_canopus_clean_mod.zip` (Canopus + Canopus Store bridge without `--enable-boot-hook` debug bridge, without `ui_boost.wasm`, and **without `hrv_daemon` or `com.hrv.o65m`**; 100% stock CPU DVFS for cellular/eSIM stability)
           - **Modded + Debloated + Canopus + GNSS Fix Firmware (No Debug / No Built-in HRV / Stock CPU, eSIM-Safe)**: `3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip` (same clean Canopus build above + `--fix-gnss-altitude` [QuickApp GPS zero-filter + live altitude refresh] & `--fix-gnss-epo` patches; no debug bridge, **no built-in HRV**, 100% stock CPU/DVFS)
           - **Author's Personal Custom Build**: `3.110.078_o65m_hrv_debloat_canopus_gnss_mod-private.zip` (tailored to the author's personal workflow with custom Heart Rate Broadcast patches—Settings top entry, skip confirm popup, persistent background BLE HRS, and Watchface Compass → HR Broadcast + Outdoor Cycling; not necessarily suited for everyone)
           - **Author's Hybrid HyperOS 4 Custom Build**: `3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-private.zip` (all `private` patches above + Xiaomi Watch 5 eSIM HyperOS 4 MCU assets: 16 remastered sounds, MiSans v4.009 + SportVF/MiClockCondensed fonts, 57-frame 464×464 RLE-I8 charging animation, 51 in-place EGMI icons, and `--uncompress-hot-ui` zero-CPU-decompression optimization for 66 hot UI icons)
           - **⚠️ EXTREME RISK / Aggressive Experimental Build (Author Self-Test Only — DO NOT FLASH FOR DAILY USE)**: `3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-dangerous.zip` (all `hybrid-private` patches above + aggressive unverified experiments: `power_log` / `OFONO_RIL_TRACE` / 9 `event_track_*` & `log_uploader_*` telemetry removal, 8 ms touch polling, 255 KB / 32-size FreeType glyph cache, `tileview_page_change_opa` skip, externalized `breath.res` paired with `ext_res` module + 829 uncompressed widget/hot-UI assets; will only be merged into standard variants after author hardware soak-testing)
-          - **Optional Canopus Module — Native Multi-Sensor HRV Engine**: `hrv_engine-__HRV_ENGINE_VER__.canopus` (CI-built from `canopus/modules/hrv-engine-o65m/`; installable via Canopus Store, AstroBox, or `canopus-push` on non-HRV firmwares; dual-channel PPG, skin temp delta, RSA resp rate, accel+gyro, and baro HRV & Readiness engine with `com.hrv.o65m` QuickApp IPC compatibility and automatic coexistence guard against pre-baked `hrv_daemon.wasm`)
           - **Optional Canopus Module — H.264/AAC Video Player & QuickApp Capability Service**: `video_player-__VIDEO_PLAYER_VER__.canopus` (CI-built from `canopus/modules/video-player-o65m/`; hardware Hantro x170 VPU + VG-Lite GPU + AAC playback with runtime Non-Cacheable MPU heap slicing, File IPC fullscreen/embedded `(x,y,w,h)` overlay service for QuickApps such as `iptv_quickapp`, seek/volume/HUD, watchdog, and `bt-net` HTTP pull via `serve_video.py`)
           - **Optional Canopus Module — CPU Frequency Control**: `cpu_freq-__CPU_FREQ_VER__.canopus` (CI-built from `canopus/modules/cpu-freq-o65m/`; native on-watch UI to switch **200 / 250 / 333.3 / 500 MHz** and `dynamic` / `always` policies with immediate screen-off/AOD QoS release + `ui_boost.wasm` v2.4)
           - **Optional Canopus Module — Native Scrollbar Enhancer**: `scrollbar-__SCROLLBAR_VER__.canopus` (CI-built from `canopus/modules/scrollbar-o65m/`; restores hidden native Vela scrollbars across system pages with AUTO/ALWAYS-ON and TileView toggles)
@@ -378,7 +374,7 @@ jobs:
           - **Optional Canopus Module — Stock Voice Recording Exporter**: `rec_export-__REC_EXPORT_VER__.canopus` (CI-built from `canopus/modules/rec-export-o65m/`; exports unencrypted stock `/data/app/recorder/*.opus` recordings over CanopusConnect BLE L2 `0x43` with per-chunk CRC-16 verification to the companion AstroBox / OronBox plugin in `canopus/plugins/rec-export-plugin/`)
           - **Cycling Shortcut Watchface**: `vital_flow_cycling_hr_120917345996.bin` (活力骑行，指南针位一键开启心率广播并直达户外骑行)
           - **Canopus Store QuickApp & Native Bridge**: `com.canopus.store.release.*.rpk`, `canopus_store_bridge.wasm` & `canopus_manifest.json` (on-watch lightweight module store with SHA-256 verification, Cloudflare Pages primary catalog `https://canopus-store-o65m.pages.dev/manifest.json` + GitHub Releases fallback; `canopus_store_bridge.wasm` is pre-baked into all `canopus` firmwares with zero screen-off wakeups to auto-install/activate modules via `/dev/canopus`)
-          - **HRV QuickApp**: `com.hrv.o65m.release.*.rpk` (Zero-BG Thin UI v1.0.2: dedicated HRV-only UI decoupled from the debug bridge; communicates with native `hrv_daemon.wasm` or `hrv_engine` via `hrv_live.json` / `hrv_history.jsonl` / `hrv_cmd.txt`, supports history review & LAN/bt-net export)
+          - **HRV QuickApp**: `com.hrv.o65m.release.*.rpk` (Zero-BG Thin UI: dedicated HRV-only UI decoupled from the debug bridge; pre-baked into `_hrv_` firmwares alongside `hrv_daemon.wasm` via `hrv_live.json` / `hrv_history.jsonl` / `hrv_cmd.txt`, supports history review & LAN/bt-net export; the `hrv_engine` Canopus module has been retired in favor of pre-baked `hrv_daemon.wasm`)
           - **Standalone Debug Bridge QuickApp & Agent**: `com.dbg.o65m.release.*.rpk` & `debug_agent.wasm` (dedicated on-watch debug bridge installer for `--enable-boot-hook` firmwares; fetches `boot.sh`, `debug_target.txt`, and `debug_agent.wasm` from `debug_bridge/debug_server.py` into `/data/quickapp/files/com.dbg.o65m/`, with `boot.log` viewer and one-tap disable)
           - **Native HRV Background Daemon**: `hrv_daemon.wasm` (WAMR `iwasm` dual-channel `ppgd1+ppgd2` 25 Hz uORB engine, coherent phase-aligned fusion `ch:12`, movement backoff aligned with official HR cadence `8m sleep / 20m awake`, `/data/no_hrv` kill-switch)
           - **Standalone UI Boost Daemon**: `ui_boost.wasm` (v2.4 selectable **200 / 250 / 333.3 / 500 MHz** UI DVFS booster with `dynamic` / `always` policy, default `500 dynamic`, eSIM/Modem-safe 250/500 MHz wake pre-boost, true zero-wakeup screen-off `poll(-1)`, also pre-baked into `debloat` firmwares)
@@ -391,11 +387,10 @@ jobs:
           CPU_FREQ_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/cpu-freq-o65m/Canopus.toml", "rb"))["module"]["version"])')
           VIDEO_PLAYER_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/video-player-o65m/Canopus.toml", "rb"))["module"]["version"])')
           SCROLLBAR_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/scrollbar-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          HRV_ENGINE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/hrv-engine-o65m/Canopus.toml", "rb"))["module"]["version"])')
           VGLITE_DEMO_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/vglite-demo-o65m/Canopus.toml", "rb"))["module"]["version"])')
           EXT_RES_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/ext-res-o65m/Canopus.toml", "rb"))["module"]["version"])')
           REC_EXPORT_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/rec-export-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          sed -i "s/__TAG__/${TAG}/g; s/__CPU_FREQ_VER__/${CPU_FREQ_VER}/g; s/__VIDEO_PLAYER_VER__/${VIDEO_PLAYER_VER}/g; s/__SCROLLBAR_VER__/${SCROLLBAR_VER}/g; s/__HRV_ENGINE_VER__/${HRV_ENGINE_VER}/g; s/__VGLITE_DEMO_VER__/${VGLITE_DEMO_VER}/g; s/__EXT_RES_VER__/${EXT_RES_VER}/g; s/__REC_EXPORT_VER__/${REC_EXPORT_VER}/g" release_notes.md
+          sed -i "s/__TAG__/${TAG}/g; s/__CPU_FREQ_VER__/${CPU_FREQ_VER}/g; s/__VIDEO_PLAYER_VER__/${VIDEO_PLAYER_VER}/g; s/__SCROLLBAR_VER__/${SCROLLBAR_VER}/g; s/__VGLITE_DEMO_VER__/${VGLITE_DEMO_VER}/g; s/__EXT_RES_VER__/${EXT_RES_VER}/g; s/__REC_EXPORT_VER__/${REC_EXPORT_VER}/g" release_notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release_assets/* --clobber
             gh release edit "$TAG" -F release_notes.md
@@ -636,10 +631,6 @@ jobs:
           "$CANOPUS_BIN" build --manifest canopus/modules/scrollbar-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/scrollbar-o65m/Canopus.toml \
             --output "out_canopus/scrollbar-${SCROLL_VER}.canopus"
-          HRV_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/hrv-engine-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          "$CANOPUS_BIN" build --manifest canopus/modules/hrv-engine-o65m/Canopus.toml
-          "$CANOPUS_BIN" package --manifest canopus/modules/hrv-engine-o65m/Canopus.toml \
-            --output "out_canopus/hrv_engine-${HRV_VER}.canopus"
           VGLITE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/vglite-demo-o65m/Canopus.toml", "rb"))["module"]["version"])')
           "$CANOPUS_BIN" build --manifest canopus/modules/vglite-demo-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/vglite-demo-o65m/Canopus.toml \
