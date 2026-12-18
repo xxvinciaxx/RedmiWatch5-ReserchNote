@@ -1,7 +1,7 @@
 {
   "name": "Watch Recorder Export",
   "icon": "icon.png",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Export voice recordings (.opus) from REDMI Watch 5 eSIM over CanopusConnect",
   "author": "o65m-community",
   "website": "https://github.com/xxvinciaxx/RedmiWatch5-ReserchNote",

@@ -3,19 +3,16 @@
  *
  * Target: miwear.watch.o65m FW 3.110.078 (XRING T1 Cortex-M55 / NuttX FLAT)
  *
- * Exports stock recorder audio files from /data/app/recorder (.opus, 16 kHz mono)
- * to a phone-side AstroBox / OronBox plugin over CanopusConnect (L2 channel 0x43).
+ * Exports stock recorder audio files from /data/app/recorder (Ogg Opus, 16 kHz mono,
+ * named %lld / %lld-%02d with no extension) to an AstroBox / OronBox API Level 4
+ * plugin over CanopusConnect (L2 channel 0x43).
  *
- * Protocol (strict 1-request = 1-response, fits 2-slot Supervisor TX queue):
- *   Phone -> Watch (TEXT):
- *     PING                  -> TEXT   "PONG rec_export 1.0.0"
- *     LIST [start]          -> TEXT   "LIST <total> <start> <returned>\n<idx> <size> <name>\n..."
- *     OPEN <filename>       -> TEXT   "OK <size> <filename>" | "ERR <reason>"
- *     GET <offset> <len>    -> BINARY 12B LE header + up to 464B payload (<= 476B <= 480B)
- *                              hdr: [0..1]='R','E'  [2..3]=flags(bit0=EOF)
- *                                   [4..7]=offset   [8..9]=data_len  [10..11]=crc16_ccitt
- *     CLOSE                 -> TEXT   "OK CLOSED"
- *     DEL <filename>        -> TEXT   "OK DEL <filename>" | "ERR <reason>"
+ * v1.1.1:
+ *   - Zero-deadlock GETM burst pump: if ctx->connect->send() returns BUSY,
+ *     remaining chunks are retained and drained every 10 ms via a background
+ *     ctx->time timer (works even with screen off, and never drops a chunk).
+ *   - Contiguous pipelined GETM requests seamlessly extend pump_rem without
+ *     overwriting in-flight pending chunks.
  */
 
 #include "canopus_module_entry.h"
@@ -24,15 +21,19 @@
 #include <stdint.h>
 
 #define REC_MODULE_ID        "rec_export"
-#define REC_MODULE_VERSION   "1.0.0"
+#define REC_MODULE_VERSION   "1.1.1"
 #define REC_DIR_PATH         "/data/app/recorder"
 
 #define REC_MAX_CHUNK_DATA   464u
 #define REC_HDR_SIZE         12u
 #define REC_FLAG_EOF         0x0001u
+#define REC_MAX_BURST_CHUNKS 6u
+#define REC_MAX_PUMP_REM     24u
+#define REC_PUMP_INTERVAL_MS 10u
 #define REC_NAME_MAX         96u
 #define REC_PATH_MAX         160u
 #define REC_TEXT_RESP_MAX    472u
+#define REC_LINES_BUF_MAX    416u
 
 /* Verified o65m 3.110.078 NuttX VFS Thumb-2 entry points */
 #ifndef FW_NUTTX_OPEN
@@ -66,7 +67,8 @@
 
 typedef int      (*nuttx_open_fn)(const char *path, int oflags, ...);
 typedef int32_t  (*nuttx_read_fn)(int fd, void *buf, uint32_t nbytes);
-typedef int32_t  (*nuttx_lseek_fn)(int fd, int32_t offset, int whence);
+/* o65m NuttX off_t is 64-bit (CONFIG_FS_LARGEFILE=y); under AAPCS32 offset passes in r2:r3 */
+typedef int64_t  (*nuttx_lseek_fn)(int fd, int64_t offset, int whence);
 typedef int      (*nuttx_close_fn)(int fd);
 typedef int      (*nuttx_unlink_fn)(const char *pathname);
 typedef void    *(*nuttx_opendir_fn)(const char *name);
@@ -79,13 +81,23 @@ struct o65m_dirent {
     char    d_name[1];
 };
 
+/*
+ * All medium/large scratch buffers live in static .bss (~1.65 KB total) instead
+ * of the UI owner task stack so every handler stays under ~200 B of stack.
+ */
 struct rec_state {
     uint8_t  inited;
+    uint8_t  pump_active;
     int      open_fd;
     uint32_t open_size;
+    int32_t  pump_timer_id;
+    uint32_t pump_offset;
+    uint32_t pump_rem;
     char     open_name[REC_NAME_MAX];
+    char     path_buf[REC_PATH_MAX];
     uint8_t  tx_buf[REC_HDR_SIZE + REC_MAX_CHUNK_DATA];
     char     text_buf[REC_TEXT_RESP_MAX + 1u];
+    char     lines_buf[REC_LINES_BUF_MAX];
 };
 
 static struct rec_state g_rec;
@@ -132,19 +144,6 @@ static int rec_starts_with(const char *s, const char *prefix)
         i++;
     }
     return 1;
-}
-
-static int rec_ends_with_opus(const char *name)
-{
-    uint32_t len = rec_strlen(name);
-    if (len < 6u) {
-        return 0;
-    }
-    return name[len - 5u] == '.' &&
-           (name[len - 4u] == 'o' || name[len - 4u] == 'O') &&
-           (name[len - 3u] == 'p' || name[len - 3u] == 'P') &&
-           (name[len - 2u] == 'u' || name[len - 2u] == 'U') &&
-           (name[len - 1u] == 's' || name[len - 1u] == 'S');
 }
 
 static void rec_copy_str(char *dst, uint32_t cap, const char *src)
@@ -250,6 +249,14 @@ static void rec_put_u32_le(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)((v >> 24u) & 0xFFu);
 }
 
+static uint32_t rec_get_u32_le(const uint8_t *p)
+{
+    return (uint32_t)p[0] |
+           ((uint32_t)p[1] << 8u) |
+           ((uint32_t)p[2] << 16u) |
+           ((uint32_t)p[3] << 24u);
+}
+
 /* ---- NuttX VFS wrappers ---- */
 
 static int vfs_open_ro(const char *path)
@@ -264,7 +271,7 @@ static int32_t vfs_read(int fd, void *buf, uint32_t nbytes)
     return fn(fd, buf, nbytes);
 }
 
-static int32_t vfs_lseek(int fd, int32_t offset, int whence)
+static int64_t vfs_lseek(int fd, int64_t offset, int whence)
 {
     nuttx_lseek_fn fn = (nuttx_lseek_fn)(uintptr_t)FW_NUTTX_LSEEK;
     return fn(fd, offset, whence);
@@ -308,13 +315,38 @@ static void rec_ensure_init(void)
         g_rec.open_fd = -1;
         g_rec.open_size = 0u;
         g_rec.open_name[0] = '\0';
+        g_rec.pump_timer_id = -1;
+        g_rec.pump_active = 0u;
+        g_rec.pump_offset = 0u;
+        g_rec.pump_rem = 0u;
         g_rec.inited = 1u;
     }
 }
 
-static void rec_close_active(void)
+static void rec_pump_stop(const struct canopus_context_v1 *ctx)
+{
+    g_rec.pump_active = 0u;
+    g_rec.pump_rem = 0u;
+    if (g_rec.pump_timer_id >= 0 && ctx != 0 && ctx->time != 0 &&
+        ctx->time->timer_stop != 0) {
+        (void)ctx->time->timer_stop(ctx, g_rec.pump_timer_id);
+    }
+}
+
+static void rec_pump_destroy(const struct canopus_context_v1 *ctx)
+{
+    rec_pump_stop(ctx);
+    if (g_rec.pump_timer_id >= 0 && ctx != 0 && ctx->time != 0 &&
+        ctx->time->timer_destroy != 0) {
+        (void)ctx->time->timer_destroy(ctx, g_rec.pump_timer_id);
+        g_rec.pump_timer_id = -1;
+    }
+}
+
+static void rec_close_active(const struct canopus_context_v1 *ctx)
 {
     rec_ensure_init();
+    rec_pump_stop(ctx);
     if (g_rec.open_fd >= 0) {
         (void)vfs_close(g_rec.open_fd);
         g_rec.open_fd = -1;
@@ -323,6 +355,10 @@ static void rec_close_active(void)
     g_rec.open_name[0] = '\0';
 }
 
+/*
+ * Stock o65m recorder names files "%lld" or "%lld-%02d" (no extension) and
+ * skips ".", "..", "flag.bin", and "flagtmp.bin".
+ */
 static int rec_is_safe_name(const char *name, int allow_flag_bin)
 {
     uint32_t i = 0u;
@@ -339,13 +375,13 @@ static int rec_is_safe_name(const char *name, int allow_flag_bin)
         }
         i++;
     }
-    if (rec_ends_with_opus(name)) {
-        return 1;
+    if (rec_streq(name, "flag.bin")) {
+        return allow_flag_bin ? 1 : 0;
     }
-    if (allow_flag_bin && rec_streq(name, "flag.bin")) {
-        return 1;
+    if (rec_streq(name, "flagtmp.bin")) {
+        return 0;
     }
-    return 0;
+    return 1;
 }
 
 static int rec_build_path(char *out, uint32_t cap, const char *name)
@@ -357,16 +393,77 @@ static int rec_build_path(char *out, uint32_t cap, const char *name)
     return pos + 1u < cap;
 }
 
-static uint32_t rec_file_size(const char *path)
+/*
+ * Pure 32-bit Ogg/Opus duration parser (zero 64-bit division / zero __aeabi_uldivmod).
+ * Reuses g_rec.tx_buf (476 B) so stack usage is near zero.
+ * Ogg Opus always uses a 48 kHz granule clock regardless of input sample rate.
+ */
+static uint32_t rec_parse_ogg_duration_sec(int fd, uint32_t file_size)
 {
-    int fd = vfs_open_ro(path);
-    int32_t sz;
-    if (fd < 0) {
+    uint32_t tail_len;
+    int64_t seek_pos;
+    int32_t n;
+    uint32_t i;
+    const uint8_t *buf = g_rec.tx_buf;
+
+    if (file_size < 27u) {
         return 0u;
     }
+    tail_len = (uint32_t)sizeof(g_rec.tx_buf);
+    if (tail_len > file_size) {
+        tail_len = file_size;
+    }
+    seek_pos = (int64_t)(file_size - tail_len);
+    if (vfs_lseek(fd, seek_pos, NUTTX_SEEK_SET) < 0) {
+        return 0u;
+    }
+    n = vfs_read(fd, g_rec.tx_buf, tail_len);
+    if (n < 14) {
+        return 0u;
+    }
+
+    for (i = (uint32_t)n - 14u;; i--) {
+        if (buf[i] == (uint8_t)'O' &&
+            buf[i + 1u] == (uint8_t)'g' &&
+            buf[i + 2u] == (uint8_t)'g' &&
+            buf[i + 3u] == (uint8_t)'S') {
+            uint32_t gp_lo = rec_get_u32_le(&buf[i + 6u]);
+            uint32_t gp_hi = rec_get_u32_le(&buf[i + 10u]);
+            if (!(gp_lo == 0xFFFFFFFFu && gp_hi == 0xFFFFFFFFu) &&
+                (gp_lo != 0u || gp_hi != 0u)) {
+                uint32_t sec_lo = (gp_lo <= 0xFFFFFFFFu - 24000u)
+                    ? ((gp_lo + 24000u) / 48000u)
+                    : (gp_lo / 48000u);
+                uint32_t sec = sec_lo + gp_hi * 89478u;
+                return sec > 0u ? sec : 1u;
+            }
+        }
+        if (i == 0u) {
+            break;
+        }
+    }
+    return 0u;
+}
+
+static void rec_file_info(const char *path, uint32_t *size_out, uint32_t *dur_out)
+{
+    int fd;
+    int64_t sz;
+    uint32_t fsz;
+
+    *size_out = 0u;
+    *dur_out = 0u;
+    fd = vfs_open_ro(path);
+    if (fd < 0) {
+        return;
+    }
     sz = vfs_lseek(fd, 0, NUTTX_SEEK_END);
+    if (sz > 0) {
+        fsz = (uint32_t)sz;
+        *size_out = fsz;
+        *dur_out = rec_parse_ogg_duration_sec(fd, fsz);
+    }
     (void)vfs_close(fd);
-    return sz > 0 ? (uint32_t)sz : 0u;
 }
 
 static void rec_send_text(const struct canopus_context_v1 *ctx, const char *msg)
@@ -382,6 +479,132 @@ static void rec_send_text(const struct canopus_context_v1 *ctx, const char *msg)
     (void)ctx->connect->send(ctx, CANOPUS_CONNECT_TEXT, msg, len);
 }
 
+static int32_t rec_send_chunk_frame(const struct canopus_context_v1 *ctx,
+                                    uint32_t offset,
+                                    uint32_t got,
+                                    uint16_t flags)
+{
+    uint16_t crc = rec_crc16_ccitt(&g_rec.tx_buf[REC_HDR_SIZE], got);
+    g_rec.tx_buf[0] = (uint8_t)'R';
+    g_rec.tx_buf[1] = (uint8_t)'E';
+    rec_put_u16_le(&g_rec.tx_buf[2], flags);
+    rec_put_u32_le(&g_rec.tx_buf[4], offset);
+    rec_put_u16_le(&g_rec.tx_buf[8], (uint16_t)got);
+    rec_put_u16_le(&g_rec.tx_buf[10], crc);
+    return ctx->connect->send(ctx, CANOPUS_CONNECT_BINARY, g_rec.tx_buf, REC_HDR_SIZE + got);
+}
+
+/* ---- Background-safe GETM burst pump (zero BUSY deadlock) ---- */
+
+static void rec_pump_step(const struct canopus_context_v1 *ctx);
+
+static void rec_pump_tick(const struct canopus_context_v1 *ctx, int32_t timer_id, void *user_data)
+{
+    (void)timer_id;
+    (void)user_data;
+    if (!g_rec.pump_active || g_rec.pump_rem == 0u) {
+        rec_pump_stop(ctx);
+        return;
+    }
+    rec_pump_step(ctx);
+}
+
+static void rec_pump_schedule(const struct canopus_context_v1 *ctx)
+{
+    if (ctx == 0 || ctx->time == 0 || ctx->time->timer_create == 0 ||
+        ctx->time->timer_start == 0) {
+        rec_pump_stop(ctx);
+        return;
+    }
+    if (g_rec.pump_timer_id < 0) {
+        int32_t tid = ctx->time->timer_create(ctx, REC_PUMP_INTERVAL_MS, 1, rec_pump_tick, 0);
+        if (tid < 0) {
+            rec_pump_stop(ctx);
+            return;
+        }
+        g_rec.pump_timer_id = tid;
+        if (canopus_services_has(ctx, CANOPUS_SVC_TIME, 2u) &&
+            ctx->time->timer_set_background != 0) {
+            (void)ctx->time->timer_set_background(ctx, tid, 1);
+        }
+    }
+    g_rec.pump_active = 1u;
+    (void)ctx->time->timer_start(ctx, g_rec.pump_timer_id);
+}
+
+static void rec_pump_step(const struct canopus_context_v1 *ctx)
+{
+    uint32_t sent_this_call = 0u;
+
+    if (ctx == 0 || ctx->connect == 0 || ctx->connect->send == 0 || g_rec.open_fd < 0) {
+        rec_pump_stop(ctx);
+        return;
+    }
+    if (g_rec.pump_rem == 0u) {
+        rec_pump_stop(ctx);
+        return;
+    }
+
+    if (g_rec.pump_offset < g_rec.open_size) {
+        if (vfs_lseek(g_rec.open_fd, (int64_t)g_rec.pump_offset, NUTTX_SEEK_SET) < 0) {
+            rec_pump_stop(ctx);
+            rec_send_text(ctx, "ERR SEEK");
+            return;
+        }
+    }
+
+    while (g_rec.pump_rem > 0u && sent_this_call < REC_MAX_BURST_CHUNKS) {
+        uint32_t cur = g_rec.pump_offset;
+        uint32_t got = 0u;
+        uint16_t flags = 0u;
+        int32_t rc;
+
+        if (cur >= g_rec.open_size) {
+            flags |= REC_FLAG_EOF;
+        } else {
+            uint32_t avail = g_rec.open_size - cur;
+            uint32_t want = avail > REC_MAX_CHUNK_DATA ? REC_MAX_CHUNK_DATA : avail;
+            int32_t n = vfs_read(g_rec.open_fd, &g_rec.tx_buf[REC_HDR_SIZE], want);
+            if (n < 0) {
+                rec_pump_stop(ctx);
+                rec_send_text(ctx, "ERR READ");
+                return;
+            }
+            got = (uint32_t)n;
+            if (got == 0u || cur + got >= g_rec.open_size) {
+                flags |= REC_FLAG_EOF;
+            }
+        }
+
+        rc = rec_send_chunk_frame(ctx, cur, got, flags);
+        if (rc == CANOPUS_SVC_ERR_BUSY) {
+            /* Event ring is momentarily full: retry on the next 10 ms tick without dropping. */
+            rec_pump_schedule(ctx);
+            return;
+        }
+        if (rc != 0) {
+            /* Listener gone or disconnected. */
+            rec_pump_stop(ctx);
+            return;
+        }
+
+        g_rec.pump_offset = cur + got;
+        g_rec.pump_rem--;
+        sent_this_call++;
+
+        if ((flags & REC_FLAG_EOF) != 0u) {
+            rec_pump_stop(ctx);
+            return;
+        }
+    }
+
+    if (g_rec.pump_rem > 0u) {
+        rec_pump_schedule(ctx);
+    } else {
+        rec_pump_stop(ctx);
+    }
+}
+
 /* ---- Command handlers ---- */
 
 static void rec_handle_list(const struct canopus_context_v1 *ctx, uint32_t start)
@@ -390,11 +613,11 @@ static void rec_handle_list(const struct canopus_context_v1 *ctx, uint32_t start
     struct o65m_dirent *de;
     uint32_t total = 0u;
     uint32_t returned = 0u;
-    char lines[416];
     uint32_t lpos = 0u;
     uint32_t hpos = 0u;
 
-    lines[0] = '\0';
+    rec_pump_stop(ctx);
+    g_rec.lines_buf[0] = '\0';
     dirp = vfs_opendir(REC_DIR_PATH);
     if (dirp == 0) {
         rec_send_text(ctx, "LIST 0 0 0");
@@ -407,19 +630,21 @@ static void rec_handle_list(const struct canopus_context_v1 *ctx, uint32_t start
             continue;
         }
         if (total >= start && returned < 8u) {
-            char full_path[REC_PATH_MAX];
             uint32_t sz = 0u;
-            uint32_t est_len = rec_strlen(name) + 24u;
-            if (lpos + est_len < (uint32_t)sizeof(lines)) {
-                if (rec_build_path(full_path, (uint32_t)sizeof(full_path), name)) {
-                    sz = rec_file_size(full_path);
+            uint32_t dur = 0u;
+            uint32_t est_len = rec_strlen(name) + 32u;
+            if (lpos + est_len < REC_LINES_BUF_MAX) {
+                if (rec_build_path(g_rec.path_buf, REC_PATH_MAX, name)) {
+                    rec_file_info(g_rec.path_buf, &sz, &dur);
                 }
-                lpos = rec_append_str(lines, lpos, (uint32_t)sizeof(lines), "\n");
-                lpos = rec_append_u32(lines, lpos, (uint32_t)sizeof(lines), total);
-                lpos = rec_append_str(lines, lpos, (uint32_t)sizeof(lines), " ");
-                lpos = rec_append_u32(lines, lpos, (uint32_t)sizeof(lines), sz);
-                lpos = rec_append_str(lines, lpos, (uint32_t)sizeof(lines), " ");
-                lpos = rec_append_str(lines, lpos, (uint32_t)sizeof(lines), name);
+                lpos = rec_append_str(g_rec.lines_buf, lpos, REC_LINES_BUF_MAX, "\n");
+                lpos = rec_append_u32(g_rec.lines_buf, lpos, REC_LINES_BUF_MAX, total);
+                lpos = rec_append_str(g_rec.lines_buf, lpos, REC_LINES_BUF_MAX, " ");
+                lpos = rec_append_u32(g_rec.lines_buf, lpos, REC_LINES_BUF_MAX, sz);
+                lpos = rec_append_str(g_rec.lines_buf, lpos, REC_LINES_BUF_MAX, " ");
+                lpos = rec_append_u32(g_rec.lines_buf, lpos, REC_LINES_BUF_MAX, dur);
+                lpos = rec_append_str(g_rec.lines_buf, lpos, REC_LINES_BUF_MAX, " ");
+                lpos = rec_append_str(g_rec.lines_buf, lpos, REC_LINES_BUF_MAX, name);
                 returned++;
             }
         }
@@ -434,29 +659,28 @@ static void rec_handle_list(const struct canopus_context_v1 *ctx, uint32_t start
     hpos = rec_append_u32(g_rec.text_buf, hpos, REC_TEXT_RESP_MAX, start);
     hpos = rec_append_str(g_rec.text_buf, hpos, REC_TEXT_RESP_MAX, " ");
     hpos = rec_append_u32(g_rec.text_buf, hpos, REC_TEXT_RESP_MAX, returned);
-    hpos = rec_append_str(g_rec.text_buf, hpos, REC_TEXT_RESP_MAX, lines);
+    hpos = rec_append_str(g_rec.text_buf, hpos, REC_TEXT_RESP_MAX, g_rec.lines_buf);
     (void)hpos;
     rec_send_text(ctx, g_rec.text_buf);
 }
 
 static void rec_handle_open(const struct canopus_context_v1 *ctx, const char *name)
 {
-    char full_path[REC_PATH_MAX];
     int fd;
-    int32_t sz;
+    int64_t sz;
     uint32_t pos = 0u;
 
     if (!rec_is_safe_name(name, 1)) {
         rec_send_text(ctx, "ERR BAD_NAME");
         return;
     }
-    if (!rec_build_path(full_path, (uint32_t)sizeof(full_path), name)) {
+    if (!rec_build_path(g_rec.path_buf, REC_PATH_MAX, name)) {
         rec_send_text(ctx, "ERR PATH_TOO_LONG");
         return;
     }
 
-    rec_close_active();
-    fd = vfs_open_ro(full_path);
+    rec_close_active(ctx);
+    fd = vfs_open_ro(g_rec.path_buf);
     if (fd < 0) {
         rec_send_text(ctx, "ERR NOT_FOUND");
         return;
@@ -472,7 +696,7 @@ static void rec_handle_open(const struct canopus_context_v1 *ctx, const char *na
 
     g_rec.open_fd = fd;
     g_rec.open_size = (uint32_t)sz;
-    rec_copy_str(g_rec.open_name, (uint32_t)sizeof(g_rec.open_name), name);
+    rec_copy_str(g_rec.open_name, REC_NAME_MAX, name);
 
     g_rec.text_buf[0] = '\0';
     pos = rec_append_str(g_rec.text_buf, pos, REC_TEXT_RESP_MAX, "OK ");
@@ -488,8 +712,8 @@ static void rec_handle_get(const struct canopus_context_v1 *ctx, uint32_t offset
     uint32_t want;
     uint32_t got = 0u;
     uint16_t flags = 0u;
-    uint16_t crc;
 
+    rec_pump_stop(ctx);
     if (ctx == 0 || ctx->connect == 0 || ctx->connect->send == 0) {
         return;
     }
@@ -512,7 +736,7 @@ static void rec_handle_get(const struct canopus_context_v1 *ctx, uint32_t offset
         if (want > avail) {
             want = avail;
         }
-        if (vfs_lseek(g_rec.open_fd, (int32_t)offset, NUTTX_SEEK_SET) < 0) {
+        if (vfs_lseek(g_rec.open_fd, (int64_t)offset, NUTTX_SEEK_SET) < 0) {
             rec_send_text(ctx, "ERR SEEK");
             return;
         }
@@ -527,34 +751,54 @@ static void rec_handle_get(const struct canopus_context_v1 *ctx, uint32_t offset
         }
     }
 
-    crc = rec_crc16_ccitt(&g_rec.tx_buf[REC_HDR_SIZE], got);
-    g_rec.tx_buf[0] = (uint8_t)'R';
-    g_rec.tx_buf[1] = (uint8_t)'E';
-    rec_put_u16_le(&g_rec.tx_buf[2], flags);
-    rec_put_u32_le(&g_rec.tx_buf[4], offset);
-    rec_put_u16_le(&g_rec.tx_buf[8], (uint16_t)got);
-    rec_put_u16_le(&g_rec.tx_buf[10], crc);
+    (void)rec_send_chunk_frame(ctx, offset, got, flags);
+}
 
-    (void)ctx->connect->send(ctx, CANOPUS_CONNECT_BINARY, g_rec.tx_buf, REC_HDR_SIZE + got);
+static void rec_handle_getm(const struct canopus_context_v1 *ctx, uint32_t offset, uint32_t count)
+{
+    if (ctx == 0 || ctx->connect == 0 || ctx->connect->send == 0) {
+        return;
+    }
+    if (g_rec.open_fd < 0) {
+        rec_send_text(ctx, "ERR NOT_OPEN");
+        return;
+    }
+    if (count == 0u) {
+        count = 1u;
+    }
+    if (count > REC_MAX_BURST_CHUNKS) {
+        count = REC_MAX_BURST_CHUNKS;
+    }
+
+    /* If a prior GETM still has pending chunks queued for the 10 ms pump and this
+     * request is contiguous, extend pump_rem in-order instead of overwriting. */
+    if (g_rec.pump_active && g_rec.pump_rem > 0u &&
+        offset == g_rec.pump_offset + g_rec.pump_rem * REC_MAX_CHUNK_DATA) {
+        uint32_t next_rem = g_rec.pump_rem + count;
+        g_rec.pump_rem = next_rem > REC_MAX_PUMP_REM ? REC_MAX_PUMP_REM : next_rem;
+    } else {
+        g_rec.pump_offset = offset;
+        g_rec.pump_rem = count;
+    }
+    rec_pump_step(ctx);
 }
 
 static void rec_handle_del(const struct canopus_context_v1 *ctx, const char *name)
 {
-    char full_path[REC_PATH_MAX];
     uint32_t pos = 0u;
 
     if (!rec_is_safe_name(name, 0)) {
         rec_send_text(ctx, "ERR BAD_NAME");
         return;
     }
-    if (!rec_build_path(full_path, (uint32_t)sizeof(full_path), name)) {
+    if (!rec_build_path(g_rec.path_buf, REC_PATH_MAX, name)) {
         rec_send_text(ctx, "ERR PATH_TOO_LONG");
         return;
     }
     if (g_rec.open_fd >= 0 && rec_streq(g_rec.open_name, name)) {
-        rec_close_active();
+        rec_close_active(ctx);
     }
-    if (vfs_unlink(full_path) != 0) {
+    if (vfs_unlink(g_rec.path_buf) != 0) {
         rec_send_text(ctx, "ERR UNLINK");
         return;
     }
@@ -572,7 +816,7 @@ static void rec_on_connect_msg(const struct canopus_context_v1 *ctx,
                                uint32_t len,
                                void *user_data)
 {
-    char cmd[160];
+    char cmd[128];
     uint32_t i = 0u;
     const char *src;
 
@@ -609,13 +853,18 @@ static void rec_on_connect_msg(const struct canopus_context_v1 *ctx,
             arg++;
         }
         rec_handle_open(ctx, arg);
+    } else if (rec_starts_with(cmd, "GETM ")) {
+        const char *next = 0;
+        uint32_t offset = rec_parse_u32(cmd + 5u, &next);
+        uint32_t count = rec_parse_u32(next, 0);
+        rec_handle_getm(ctx, offset, count);
     } else if (rec_starts_with(cmd, "GET ")) {
         const char *next = 0;
         uint32_t offset = rec_parse_u32(cmd + 4u, &next);
         uint32_t req_len = rec_parse_u32(next, 0);
         rec_handle_get(ctx, offset, req_len);
     } else if (rec_streq(cmd, "CLOSE")) {
-        rec_close_active();
+        rec_close_active(ctx);
         rec_send_text(ctx, "OK CLOSED");
     } else if (rec_starts_with(cmd, "DEL ")) {
         const char *arg = cmd + 4u;
@@ -651,7 +900,8 @@ static int32_t rec_deactivate(const struct canopus_context_v1 *ctx)
     if (ctx != 0 && ctx->connect != 0 && ctx->connect->listen != 0) {
         (void)ctx->connect->listen(ctx, 0, 0);
     }
-    rec_close_active();
+    rec_close_active(ctx);
+    rec_pump_destroy(ctx);
     return 0;
 }
 

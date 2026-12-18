@@ -3,8 +3,10 @@ mod protocol;
 use std::sync::{Mutex, OnceLock};
 
 use protocol::{
-    cmd_close, cmd_del, cmd_get, cmd_list, cmd_open, cmd_ping, format_size, parse_chunk_frame,
-    parse_text_response, RecordingEntry, TextResponse, MAX_CHUNK_LEN, MODULE_ID,
+    cmd_close, cmd_del, cmd_get, cmd_getm, cmd_list, cmd_open, cmd_ping, default_save_filename,
+    format_duration, format_recording_title, format_size, parse_chunk_frame, parse_text_response,
+    supports_getm, RecordingEntry, TextResponse, BURST_WINDOW_CHUNKS, MAX_CHUNK_LEN, MODULE_ID,
+    REFILL_BATCH_CHUNKS,
 };
 
 wit_bindgen::generate!({
@@ -23,15 +25,23 @@ use crate::exports::astrobox::psys_plugin_v4::canopusconnect as plugin_connect;
 use crate::exports::astrobox::psys_plugin_v4::event as plugin_event;
 use crate::exports::astrobox::psys_plugin_v4::lifecycle as plugin_lifecycle;
 
-const MAX_RETRIES: u8 = 3;
+const MAX_RETRIES: u8 = 4;
 const UI_PROGRESS_STEP_BYTES: u32 = 16 * 1024;
+const WRITE_BATCH_BYTES: usize = (MAX_CHUNK_LEN as usize) * 6;
 
 #[derive(Debug, Clone)]
 struct TransferState {
     session_id: u64,
     file_name: String,
+    display_name: String,
     total_size: u32,
     offset: u32,
+    next_req_offset: u32,
+    in_flight_chunks: u32,
+    use_burst: bool,
+    write_buf: Vec<u8>,
+    flushing: bool,
+    eof_received: bool,
     last_rendered_offset: u32,
     retries: u8,
 }
@@ -83,14 +93,18 @@ fn render_ui(element_id: &str) {
         .padding(16)
         .width_full();
 
-    // Header
     let title = Element::new(ElementType::P, Some("手表录音导出 (o65m CanopusConnect)"))
         .size(18)
         .margin_bottom(6);
 
     let dev_label = match (&guard.device_name, &guard.device_addr, &guard.module_version) {
         (Some(name), Some(addr), Some(ver)) => {
-            format!("已连接: {name} ({addr}) · rec_export v{ver}")
+            let mode = if supports_getm(Some(ver.as_str())) {
+                "高速流式"
+            } else {
+                "兼容模式"
+            };
+            format!("已连接: {name} ({addr}) · rec_export v{ver} ({mode})")
         }
         (Some(name), Some(addr), None) => format!("设备: {name} ({addr})"),
         _ => "未检测到已连接手表，请先在 AstroBox / OronBox 连接设备".to_string(),
@@ -100,7 +114,6 @@ fn render_ui(element_id: &str) {
         .text_color("#8892A0")
         .margin_bottom(10);
 
-    // Action bar
     let mut bar = Element::new(ElementType::Div, None)
         .flex()
         .flex_direction(FlexDirection::Row)
@@ -136,7 +149,6 @@ fn render_ui(element_id: &str) {
         bar = bar.child(cancel_btn);
     }
 
-    // Status banner
     let status_text = if let Some(tx) = &guard.transfer {
         let pct = if tx.total_size > 0 {
             ((tx.offset as u64) * 100 / (tx.total_size as u64)).min(100)
@@ -145,7 +157,7 @@ fn render_ui(element_id: &str) {
         };
         format!(
             "正在导出 {} · {} / {} ({}%)",
-            tx.file_name,
+            tx.display_name,
             format_size(tx.offset),
             format_size(tx.total_size),
             pct
@@ -171,7 +183,6 @@ fn render_ui(element_id: &str) {
         .child(bar)
         .child(status_box);
 
-    // Recordings list
     if guard.recordings.is_empty() {
         let empty = Element::new(
             ElementType::P,
@@ -183,14 +194,19 @@ fn render_ui(element_id: &str) {
     } else {
         let busy = guard.transfer.is_some();
         for (i, rec) in guard.recordings.iter().enumerate() {
-            let est_sec = (rec.size / 2000).max(1);
-            let meta = format!("{} · 约 {} 秒 (16kHz Opus)", format_size(rec.size), est_sec);
+            let rec_title = format_recording_title(&rec.name);
+            let meta = format!(
+                "{} · {} · {} (16kHz Opus)",
+                format_size(rec.size),
+                format_duration(rec.duration_sec, rec.size),
+                rec.name
+            );
 
             let info_col = Element::new(ElementType::Div, None)
                 .flex()
                 .flex_direction(FlexDirection::Column)
                 .child(
-                    Element::new(ElementType::P, Some(&rec.name))
+                    Element::new(ElementType::P, Some(&rec_title))
                         .size(14)
                         .text_color("#F2F5FA"),
                 )
@@ -296,7 +312,7 @@ async fn ensure_connected_and_refresh() {
 }
 
 async fn start_export(idx: usize) {
-    let (addr, entry) = {
+    let (addr, entry, use_burst) = {
         let g = state().lock().unwrap();
         if g.transfer.is_some() {
             return;
@@ -307,14 +323,18 @@ async fn start_export(idx: usize) {
         let Some(entry) = g.recordings.get(idx).cloned() else {
             return;
         };
-        (addr, entry)
+        let use_burst = supports_getm(g.module_version.as_deref());
+        (addr, entry, use_burst)
     };
+
+    let display_name = format_recording_title(&entry.name);
+    let save_name = default_save_filename(&entry.name);
 
     let session = match dialog::save_file_start(FilterConfig {
         multiple: false,
         extensions: vec!["opus".to_string()],
         default_directory: String::new(),
-        default_file_name: entry.name.clone(),
+        default_file_name: save_name,
     })
     .await
     {
@@ -331,12 +351,19 @@ async fn start_export(idx: usize) {
         g.transfer = Some(TransferState {
             session_id: session.session_id,
             file_name: entry.name.clone(),
+            display_name: display_name.clone(),
             total_size: entry.size,
             offset: 0,
+            next_req_offset: 0,
+            in_flight_chunks: 0,
+            use_burst,
+            write_buf: Vec::with_capacity(WRITE_BATCH_BYTES),
+            flushing: false,
+            eof_received: false,
             last_rendered_offset: 0,
             retries: 0,
         });
-        g.status = format!("正在打开 {} ...", entry.name);
+        g.status = format!("正在打开 {} ...", display_name);
     }
     rerender_current();
 
@@ -382,6 +409,7 @@ async fn confirm_and_delete(idx: usize) {
         (addr, entry)
     };
 
+    let display_name = format_recording_title(&entry.name);
     let res = dialog::show_dialog(
         DialogType::Alert,
         DialogStyle::Website,
@@ -389,7 +417,7 @@ async fn confirm_and_delete(idx: usize) {
             title: "删除手表录音".to_string(),
             content: format!(
                 "确定删除手表上的 {} ({}) 吗？此操作不可恢复。",
-                entry.name,
+                display_name,
                 format_size(entry.size)
             ),
             buttons: vec![
@@ -447,28 +475,41 @@ async fn handle_text_message(device_addr: &str, text: &str) {
             }
         }
         TextResponse::OkOpen { size, name } => {
-            let should_get = {
+            let first_cmd = {
                 let mut g = state().lock().unwrap();
                 if let Some(tx) = g.transfer.as_mut() {
                     tx.total_size = size;
                     tx.file_name = name;
                     tx.offset = 0;
                     tx.retries = 0;
-                    true
+                    tx.write_buf.clear();
+                    tx.flushing = false;
+                    tx.eof_received = false;
+                    if tx.use_burst && size > 0 {
+                        let total_chunks = size.div_ceil(MAX_CHUNK_LEN);
+                        let initial = total_chunks.min(BURST_WINDOW_CHUNKS);
+                        tx.next_req_offset = (initial * MAX_CHUNK_LEN).min(size);
+                        tx.in_flight_chunks = initial;
+                        Some(cmd_getm(0, initial))
+                    } else {
+                        tx.next_req_offset = MAX_CHUNK_LEN.min(size);
+                        tx.in_flight_chunks = 1;
+                        Some(cmd_get(0, MAX_CHUNK_LEN))
+                    }
                 } else {
-                    false
+                    None
                 }
             };
             rerender_current();
-            if should_get {
-                let _ = send_cmd(device_addr, cmd_get(0, MAX_CHUNK_LEN)).await;
+            if let Some(cmd) = first_cmd {
+                let _ = send_cmd(device_addr, cmd).await;
             }
         }
         TextResponse::OkDeleted { name } => {
             {
                 let mut g = state().lock().unwrap();
                 g.recordings.retain(|r| r.name != name);
-                g.status = format!("已删除手表录音: {name}");
+                g.status = format!("已删除手表录音: {}", format_recording_title(&name));
             }
             rerender_current();
         }
@@ -492,95 +533,245 @@ async fn handle_text_message(device_addr: &str, text: &str) {
     }
 }
 
-async fn handle_binary_message(device_addr: &str, bytes: &[u8]) {
-    let active = { state().lock().unwrap().transfer.clone() };
-    let Some(mut tx) = active else {
-        return;
-    };
-
-    let parsed = match parse_chunk_frame(bytes) {
-        Ok(frame) if frame.offset == tx.offset => frame,
-        Ok(frame) => {
-            if tx.retries < MAX_RETRIES {
-                tx.retries += 1;
-                state().lock().unwrap().transfer = Some(tx.clone());
-                let _ = send_cmd(device_addr, cmd_get(tx.offset, MAX_CHUNK_LEN)).await;
-            } else {
-                dialog::save_file_abort(tx.session_id).await;
-                {
-                    let mut g = state().lock().unwrap();
-                    g.transfer = None;
-                    g.status = format!(
-                        "偏移量不匹配（期望 {} 收到 {}），导出中止",
-                        tx.offset, frame.offset
-                    );
-                }
-                let _ = send_cmd(device_addr, cmd_close()).await;
-                rerender_current();
-            }
-            return;
+/// Serialized write/finish drain loop: guarantees strict FIFO `save_file_write_chunk`
+/// ordering even if the host dispatches `on_message` callbacks concurrently.
+async fn drain_write_queue(device_addr: &str) {
+    loop {
+        enum DrainOp {
+            Write { sid: u64, buf: Vec<u8> },
+            Finish { sid: u64, display_name: String, total_bytes: u32 },
+            Done,
         }
-        Err(err) => {
-            if tx.retries < MAX_RETRIES {
-                tx.retries += 1;
-                state().lock().unwrap().transfer = Some(tx.clone());
-                let _ = send_cmd(device_addr, cmd_get(tx.offset, MAX_CHUNK_LEN)).await;
-            } else {
-                dialog::save_file_abort(tx.session_id).await;
-                {
-                    let mut g = state().lock().unwrap();
-                    g.transfer = None;
-                    g.status = format!("校验失败超过重试上限: {err}");
-                }
-                let _ = send_cmd(device_addr, cmd_close()).await;
-                rerender_current();
-            }
-            return;
-        }
-    };
 
-    if !parsed.data.is_empty() {
-        if let Err(err) = dialog::save_file_write_chunk(tx.session_id, parsed.data.to_vec()).await {
-            dialog::save_file_abort(tx.session_id).await;
+        let op = {
+            let mut g = state().lock().unwrap();
+            let Some(tx) = g.transfer.as_mut() else {
+                return;
+            };
+            if !tx.write_buf.is_empty()
+                && (tx.eof_received || tx.write_buf.len() >= WRITE_BATCH_BYTES)
             {
-                let mut g = state().lock().unwrap();
-                g.transfer = None;
-                g.status = format!("写入本地文件失败: {err:?}");
+                DrainOp::Write {
+                    sid: tx.session_id,
+                    buf: std::mem::take(&mut tx.write_buf),
+                }
+            } else if tx.eof_received {
+                let finished = g.transfer.take().unwrap();
+                DrainOp::Finish {
+                    sid: finished.session_id,
+                    display_name: finished.display_name,
+                    total_bytes: finished.offset,
+                }
+            } else {
+                tx.flushing = false;
+                DrainOp::Done
             }
+        };
+
+        match op {
+            DrainOp::Write { sid, buf } => {
+                if let Err(err) = dialog::save_file_write_chunk(sid, buf).await {
+                    dialog::save_file_abort(sid).await;
+                    {
+                        let mut g = state().lock().unwrap();
+                        g.transfer = None;
+                        g.status = format!("写入本地文件失败: {err:?}");
+                    }
+                    let _ = send_cmd(device_addr, cmd_close()).await;
+                    rerender_current();
+                    return;
+                }
+            }
+            DrainOp::Finish {
+                sid,
+                display_name,
+                total_bytes,
+            } => {
+                let finish_res = dialog::save_file_finish(sid).await;
+                let _ = send_cmd(device_addr, cmd_close()).await;
+                {
+                    let mut g = state().lock().unwrap();
+                    g.status = match finish_res {
+                        Ok(()) => {
+                            format!("导出完成: {} ({})", display_name, format_size(total_bytes))
+                        }
+                        Err(e) => format!("保存收尾失败: {e:?}"),
+                    };
+                }
+                rerender_current();
+                return;
+            }
+            DrainOp::Done => return,
+        }
+    }
+}
+
+async fn handle_binary_message(device_addr: &str, bytes: &[u8]) {
+    let parsed = match parse_chunk_frame(bytes) {
+        Ok(frame) => frame,
+        Err(err) => {
+            let retry_cmd = {
+                let mut g = state().lock().unwrap();
+                let Some(tx) = g.transfer.as_mut() else {
+                    return;
+                };
+                if tx.retries < MAX_RETRIES {
+                    tx.retries += 1;
+                    tx.in_flight_chunks = 1;
+                    tx.next_req_offset = (tx.offset + MAX_CHUNK_LEN).min(tx.total_size);
+                    Ok(cmd_get(tx.offset, MAX_CHUNK_LEN))
+                } else {
+                    let aborted = g.transfer.take().unwrap();
+                    g.status = format!("校验失败超过重试上限: {err}");
+                    Err(aborted.session_id)
+                }
+            };
+            match retry_cmd {
+                Ok(cmd) => {
+                    let _ = send_cmd(device_addr, cmd).await;
+                }
+                Err(sid) => {
+                    dialog::save_file_abort(sid).await;
+                    let _ = send_cmd(device_addr, cmd_close()).await;
+                    rerender_current();
+                }
+            }
+            return;
+        }
+    };
+
+    enum StepAction {
+        Ignore,
+        Retry {
+            cmd: String,
+        },
+        Abort {
+            session_id: u64,
+        },
+        Continue {
+            next_cmd: Option<String>,
+            redraw: bool,
+            start_drain: bool,
+        },
+    }
+
+    let action = {
+        let mut g = state().lock().unwrap();
+        let Some(tx) = g.transfer.as_mut() else {
+            return;
+        };
+
+        if parsed.offset < tx.offset || tx.eof_received {
+            StepAction::Ignore
+        } else if parsed.offset > tx.offset {
+            if tx.retries < MAX_RETRIES {
+                tx.retries += 1;
+                tx.in_flight_chunks = 1;
+                tx.next_req_offset = (tx.offset + MAX_CHUNK_LEN).min(tx.total_size);
+                StepAction::Retry {
+                    cmd: cmd_get(tx.offset, MAX_CHUNK_LEN),
+                }
+            } else {
+                let aborted = g.transfer.take().unwrap();
+                g.status = format!(
+                    "偏移量不匹配（期望 {} 收到 {}），导出中止",
+                    aborted.offset, parsed.offset
+                );
+                StepAction::Abort {
+                    session_id: aborted.session_id,
+                }
+            }
+        } else {
+            if !parsed.data.is_empty() {
+                tx.write_buf.extend_from_slice(parsed.data);
+            }
+            tx.offset += parsed.data.len() as u32;
+            tx.retries = 0;
+            tx.in_flight_chunks = tx.in_flight_chunks.saturating_sub(1);
+
+            let is_eof = parsed.eof || tx.offset >= tx.total_size;
+            if is_eof {
+                tx.eof_received = true;
+            }
+
+            let next_cmd = if is_eof {
+                None
+            } else if tx.use_burst {
+                if tx.next_req_offset < tx.total_size
+                    && tx.in_flight_chunks <= BURST_WINDOW_CHUNKS - REFILL_BATCH_CHUNKS
+                {
+                    let rem = (tx.total_size - tx.next_req_offset).div_ceil(MAX_CHUNK_LEN);
+                    let want = rem.min(REFILL_BATCH_CHUNKS);
+                    let req_off = tx.next_req_offset;
+                    tx.next_req_offset =
+                        (tx.next_req_offset + want * MAX_CHUNK_LEN).min(tx.total_size);
+                    tx.in_flight_chunks += want;
+                    Some(cmd_getm(req_off, want))
+                } else if tx.in_flight_chunks == 0 && tx.offset < tx.total_size {
+                    let rem = (tx.total_size - tx.offset).div_ceil(MAX_CHUNK_LEN);
+                    let want = rem.min(BURST_WINDOW_CHUNKS);
+                    let req_off = tx.offset;
+                    tx.next_req_offset =
+                        (tx.offset + want * MAX_CHUNK_LEN).min(tx.total_size);
+                    tx.in_flight_chunks = want;
+                    Some(cmd_getm(req_off, want))
+                } else {
+                    None
+                }
+            } else {
+                tx.next_req_offset = (tx.offset + MAX_CHUNK_LEN).min(tx.total_size);
+                tx.in_flight_chunks = 1;
+                Some(cmd_get(tx.offset, MAX_CHUNK_LEN))
+            };
+
+            let redraw = !is_eof
+                && tx.offset.saturating_sub(tx.last_rendered_offset) >= UI_PROGRESS_STEP_BYTES;
+            if redraw {
+                tx.last_rendered_offset = tx.offset;
+            }
+
+            let need_flush = is_eof || tx.write_buf.len() >= WRITE_BATCH_BYTES;
+            let start_drain = if need_flush && !tx.flushing {
+                tx.flushing = true;
+                true
+            } else {
+                false
+            };
+
+            StepAction::Continue {
+                next_cmd,
+                redraw,
+                start_drain,
+            }
+        }
+    };
+
+    match action {
+        StepAction::Ignore => {}
+        StepAction::Retry { cmd } => {
+            let _ = send_cmd(device_addr, cmd).await;
+        }
+        StepAction::Abort { session_id } => {
+            dialog::save_file_abort(session_id).await;
             let _ = send_cmd(device_addr, cmd_close()).await;
             rerender_current();
-            return;
+        }
+        StepAction::Continue {
+            next_cmd,
+            redraw,
+            start_drain,
+        } => {
+            if let Some(cmd) = next_cmd {
+                let _ = send_cmd(device_addr, cmd).await;
+            }
+            if redraw {
+                rerender_current();
+            }
+            if start_drain {
+                drain_write_queue(device_addr).await;
+            }
         }
     }
-
-    tx.offset += parsed.data.len() as u32;
-    tx.retries = 0;
-
-    if parsed.eof || tx.offset >= tx.total_size {
-        let finish_res = dialog::save_file_finish(tx.session_id).await;
-        let _ = send_cmd(device_addr, cmd_close()).await;
-        {
-            let mut g = state().lock().unwrap();
-            g.transfer = None;
-            g.status = match finish_res {
-                Ok(()) => format!("导出完成: {} ({})", tx.file_name, format_size(tx.offset)),
-                Err(e) => format!("保存收尾失败: {e:?}"),
-            };
-        }
-        rerender_current();
-        return;
-    }
-
-    let should_redraw = tx.offset.saturating_sub(tx.last_rendered_offset) >= UI_PROGRESS_STEP_BYTES;
-    if should_redraw {
-        tx.last_rendered_offset = tx.offset;
-    }
-    state().lock().unwrap().transfer = Some(tx.clone());
-    if should_redraw {
-        rerender_current();
-    }
-
-    let _ = send_cmd(device_addr, cmd_get(tx.offset, MAX_CHUNK_LEN)).await;
 }
 
 struct RecExportPlugin;

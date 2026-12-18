@@ -1,6 +1,6 @@
 [package]
 name = "astrobox-rec-export"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "AstroBox / OronBox API Level 4 plugin to export voice recordings from REDMI Watch 5 eSIM over CanopusConnect"
 
