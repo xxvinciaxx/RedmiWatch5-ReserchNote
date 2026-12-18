@@ -288,3 +288,9 @@ CANOPUS_WERROR=1 "$CANOPUS_BIN" build --manifest Canopus.toml
   - `target_id: pack(env!("CANOPUS_TARGET_ID").as_bytes())` embeds `"i-wa"` (`0x61772d69`) in `.data` for `redmi-watch-5-esim-3.110.078`; ALWAYS include `"0x61772d69"` in `[build].allowed_constants` (plus any colliding 4-byte ASCII slice from `module_id` / `build_id`).
   - `compile_rust` currently builds with `thumbv8m.main-none-eabi` (soft-float) while `o65m` firmware is hard-float (`-mfloat-abi=hard`). NEVER pass `f32`/`f64` across `extern "C"` firmware boundaries; restrict FFI signatures to integer/pointer types and Canopus Service ABI.
   - Reference starter template: `canopus/templates/rust-o65m/` (`Canopus.toml`, `Cargo.toml`, `src/lib.rs`, `README.md`).
+
+## Documentation & Cloudflare Pages Sync Policy (Mandatory)
+
+- Documentation is split by audience: `docs/USER_GUIDE.md` (end-users) and `docs/DEVELOPER_GUIDE.md` (developers), with `README.md` serving as the concise hub.
+- Every release, firmware variant change, or Canopus module addition/update MUST update the relevant user/developer documentation alongside the code patch and pass `python3 -m unittest scripts/test_build_docs_site.py -v`.
+- Release CI (`build-release.yml`) bundles `scripts/build_docs_site.py` output into `pages_dist/` for Cloudflare Pages (`canopus-store-o65m.pages.dev`) alongside `manifest.json`; standalone docs updates deploy via `.github/workflows/deploy-docs.yml`.

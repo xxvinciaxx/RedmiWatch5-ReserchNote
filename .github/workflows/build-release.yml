@@ -244,7 +244,12 @@ jobs:
             --github-manifest release_assets/canopus_manifest.json \
             --pages-dir pages_dist \
             --external-res-dir external_res
-          ls -lh pages_dist/ pages_dist/external_res/
+          python3 scripts/build_docs_site.py \
+            --repo-root . \
+            --out-dir pages_dist \
+            --github-repo "${GITHUB_REPOSITORY}" \
+            --version "$TAG"
+          ls -lh pages_dist/ pages_dist/user/ pages_dist/dev/ pages_dist/external_res/
 
       - name: Check Cloudflare Pages credentials
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)

@@ -1,0 +1,48 @@
+name: Deploy Docs to Cloudflare Pages
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'README.md'
+      - 'docs/**'
+      - 'scripts/build_docs_site.py'
+      - '.github/workflows/deploy-docs.yml'
+  workflow_dispatch:
+
+jobs:
+  deploy-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build dual-audience static docs site
+        run: |
+          python3 scripts/build_docs_site.py \
+            --repo-root . \
+            --out-dir docs_site_dist \
+            --github-repo "${GITHUB_REPOSITORY}"
+          python3 -m unittest scripts/test_build_docs_site.py -v
+
+      - name: Check Cloudflare Pages credentials
+        id: cf_check
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CF_TOKEN" ] && [ -n "$CF_ACCOUNT" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Cloudflare Pages secrets not set; skipping standalone docs deploy"
+          fi
+
+      - name: Deploy docs site to Cloudflare Pages
+        if: steps.cf_check.outputs.ready == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy docs_site_dist --project-name=${{ vars.CLOUDFLARE_DOCS_PROJECT || 'o65m-docs' }} --branch=main
