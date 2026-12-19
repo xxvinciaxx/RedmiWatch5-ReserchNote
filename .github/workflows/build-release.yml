@@ -343,6 +343,8 @@ jobs:
           cat > release_notes.md << 'EOF'
           ## REDMI Watch 5 eSIM (`o65m`, 固件 `3.110.078`) — 构建版本 __TAG__
 
+          > **本次更新说明（无固件改动）**：本次发布仅更新 Canopus 原生模块 **`video_player v__VIDEO_PLAYER_VER__`**（放开本地与网络流 `options`，新增 `outputWidth` / `outputHeight` / `extBufNum` 硬件缩放输出参数以零固件改动解锁 B 站 360P `640×360` 硬件下采样并节省 55% PP 缓冲，同时恢复原厂堆回退与 Vela JS 兼容性）及配套文档。**所有固件镜像与上一版完全一致、没有任何固件变动，已刷写旧版魔改固件的用户无需重新刷机**，直接在手表「模块商店」更新 `video_player` 即可。
+          >
           > **适用机型**：仅限 **REDMI Watch 5 eSIM（代号 `o65m`，底包 `3.110.078`）**，请勿刷入标准蓝牙版或其他型号。刷机前建议核对 `SHA256SUMS.txt`。
 
           ### 中文下载指南（不知道下哪个？看这里）
@@ -386,7 +388,7 @@ jobs:
 
           #### 3. 可选 Canopus 原生插件（推荐在手表「模块商店」一键安装，也可通过 AstroBox / `canopus-push` 手动安装）
 
-          - `video_player-__VIDEO_PLAYER_VER__.canopus`：**硬件视频播放器与快应用播放服务** — 调用手表 Hantro x170 硬解与 VG-Lite 播放 H.264/AAC 视频，同时通过 File IPC 向第三方快应用开放全屏/嵌入式 `(x,y,w,h)` 硬件播放、Seek/音量/HUD 与看门狗能力（支持 `iptv_quickapp` 直播与 `serve_video.py` 拉流）。
+          - `video_player-__VIDEO_PLAYER_VER__.canopus`：**硬件视频播放器与快应用播放服务** — 调用手表 Hantro x170 硬解与 VG-Lite 播放 H.264/AAC 视频，支持本地与网络流 `options` 及 `outputWidth`/`outputHeight`/`extBufNum` 硬件下采样（零固件改动直出 B 站 360P `640×360`），并通过 File IPC 向第三方快应用开放全屏/嵌入式 `(x,y,w,h)` 播放、Seek/音量/HUD 与看门狗能力。
           - `cpu_freq-__CPU_FREQ_VER__.canopus`：**CPU 频率控制** — 手表端切换 `200 / 250 / 333.3 / 500 MHz` 与 `动态 / 常驻` 策略（息屏/AOD 即时释放 QoS 投票防漏电；需刷入含 `ui_boost` 的固件，默认 `500 动态` 兼顾流畅与 eSIM 稳定）。
           - `scrollbar-__SCROLLBAR_VER__.canopus`：**原生滚动条增强** — 解锁系统隐藏的原生 LVGL 滚动条，支持“自动淡出 / 常驻显示”和 TileView 开关。
           - `vglite_demo-__VGLITE_DEMO_VER__.canopus`：**Vivante VG-Lite 2.5D 硬件矢量 GPU 测试** — 零刷机直调原厂 24 个 VG-Lite 硬件矢量 API，支持一键 GPU 硬件自检与 240×240 抗锯齿渐变贝塞尔 30 FPS 实机动画演示。
@@ -412,6 +414,8 @@ jobs:
 
           <details>
           <summary>English Release Notes (Click to expand)</summary>
+
+          > **No Firmware Changes in This Release**: This release only updates the Canopus native module **`video_player v__VIDEO_PLAYER_VER__`** (enables local & network `options` plus explicit `outputWidth` / `outputHeight` / `extBufNum` Hantro PP hardware downscaling for zero-firmware-patch `640×360` playback, plus stock-heap fallback and Vela JS compatibility fixes) and documentation. **All firmware images are identical to the previous release — existing modded firmware users do not need to re-flash**; simply update `video_player` via the on-watch Canopus Store.
 
           ### Release Assets
           - **Modded Firmware (AP-only, No Built-in HRV)**: `3.110.078_o65m_base_mod.zip` (byte-verified `vela_ap.bin` patch only; includes 256 app/watchface limit, 32 MB reserve, PPG `sensor_ppgd` via `subscribeHumidity()`, background keep-alive/JS timers, iOS QuickApp retention, WAMR multi-instance eSIM fix, snappy LVGL touch, `onetrack` telemetry disabled; **no `hrv_daemon` or HRV QuickApp pre-baked**)

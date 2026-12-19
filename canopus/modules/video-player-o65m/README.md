@@ -69,14 +69,16 @@ onDestroy() { this.vp.destroy() }
 ```
 
 ## B 站 / 防盗链 HTTPS 流与码流规范（v2.1.7）
-`o65m` 固件仅内置 **H.264 硬解（`h264_mcvdec`）+ AAC（`libfdk_aac`）** 且 `Video0` 为单输入管线，因此 B 站 `playurl` 推荐使用 **`fnval=1` 单文件 MP4**（默认 `qn=16` 360P，高画质 `qn=32` 480P）：
+`o65m` 固件仅内置 **H.264 硬解（`h264_mcvdec`）+ AAC（`libfdk_aac`）** 且 `Video0` 为单输入管线，因此 B 站 `playurl` 推荐使用 **`fnval=1&platform=html5` 单文件 MP4（`qn=16` 360P，`640×360`）**，并传入 `outputWidth: 432, outputHeight: 240` 让 Hantro PP 硬件纯下采样（同时节省约 55% PP 缓冲内存）：
 
 ```js
 this.vp.play({
-  path: bilibiliDurlMp4Url, // 最长 1023 字节
+  path: bilibiliDurlMp4Url, // 最长 1535 字节
   referer: 'https://www.bilibili.com/',
   userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
   // cookie: 'SESSDATA=...', // 可选
+  outputWidth: 432, outputHeight: 240, // 640x360 必传，避免命中默认 480x480 混合缩放报错
+  // extBufNum: 2, // 可选：内存紧张时可降为 1~2（默认 3）
   x: 0, y: 0, w: 432, h: 514,
   hud: 0, touchPass: 1, volume: 75, ttlSec: 20
 })
