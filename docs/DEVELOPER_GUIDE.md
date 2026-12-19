@@ -55,6 +55,7 @@
   - 亮屏与电源锁 ABI（`o65m 3.110.078`）：亮屏必须调用公开封装 `screen_turn_on(const char *tag, uint32_t source)`（`0x60F0BB01`，`source = 26`），切勿直调内部 `0x60F0A5E0`（否则会无条件递增泄漏 `g_screen.refcount`，导致常亮且遮盖息屏失效）；`wakelock_create`（`0x60F0498D`）原型为 `void *wakelock_create(uint32_t level, const char *tag)`（保持亮屏 `level = 6u`）（参考 `video_player v2.1.4`）。
 - **离线资源落盘机制（已移除 `ReFetch`）**：
   - `Canopus` 已移除慢速联网下载的 `ReFetch`，改由 `.canopus` `[resources]`（`STAGE_RES_*` 蓝牙 L2 直推）及支持 Lua 表盘机型的 `canopus package --installer` 8 KB 分块流式落盘承接。
+- **HyperOS 4 实时 Q12 液态玻璃引擎（`frosted_glass v1.0.0` + `o65m_frosted_glass.h`）**：位于 [`canopus/modules/frosted-glass-o65m/`](../canopus/modules/frosted-glass-o65m/) 与 [`canopus/templates/o65m_frosted_glass.h`](../canopus/templates/o65m_frosted_glass.h)，零刷机移植红米手表 7（`q65`）原版 Q12 LUT（`frosted_srgb_to_linear_q12.bin` + `frosted_q12_to_srgb_lut.bin`），通过零拷贝 `disp->buf_act` 截帧 + `O(W·H)` 3-Pass 分离模糊向三大生态暴露能力：LVGL `S:` 虚拟驱动链式拦截 `gaussian_blur_1/2.bin` 与 `S:/frosted/{screen,card,light,heavy}.bin`（系统/原生应用）、`/tmp/frosted_glass.abi` 常驻函数表（Canopus 模块零重复 LUT）、以及 `/tmp/frosted_req.txt` → 内置纯 C 无压缩 PNG 编码器（快应用 `<image>` 桥接）。详见 [O65M-FROSTED-GLASS-PIPELINE.md](../analysis/O65M-FROSTED-GLASS-PIPELINE.md)。
 - **HyperOS 4 风格原生前端参考模块**（位于 `Canopus/modules/`）：
   - `sleep-h4-o65m`（`sleep_h4`，13.9 KB 常驻）：直接解析原厂 `/data/fitness/view/sleep/view_sleep_v1` 与 `<YYYYMMDD>_stage_for_ui` 二进制记录。
   - `pressure-h4-o65m`（`pressure_h4`，9.1 KB 常驻）：直接解析 `/data/fitness/view/stress/pr_today_{detail,distribute}_v1.algo`。
@@ -146,6 +147,7 @@ cargo run -p canopus-cli -- package --manifest modules/sleep-h4-o65m/Canopus.tom
 - 逆向分析与排障档案（[`analysis/`](../analysis/)）：
   - [CANOPUS-O65M-BRINGUP.md](../analysis/CANOPUS-O65M-BRINGUP.md)
   - [VIDEO-PLAYER-O65M.md](../analysis/VIDEO-PLAYER-O65M.md)
+  - [O65M-FROSTED-GLASS-PIPELINE.md](../analysis/O65M-FROSTED-GLASS-PIPELINE.md)
   - [QUICKAPP-ROMFS-DEBLOAT.md](../analysis/QUICKAPP-ROMFS-DEBLOAT.md)
   - [NATIVE-DEBUG-AND-WAMR.md](../analysis/NATIVE-DEBUG-AND-WAMR.md)
   - [RECOVERY-AND-BOOT-ARCHITECTURE.md](../analysis/RECOVERY-AND-BOOT-ARCHITECTURE.md)

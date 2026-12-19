@@ -1,0 +1,1272 @@
+/*
+ * frosted_glass.c — REDMI Watch 5 eSIM (o65m, FW 3.110.078)
+ * Real-Time Q12 Frosted Gaussian Blur & Liquid Glass Engine (Canopus ABI v2)
+ *
+ * Zero firmware binary patch, zero libc, zero libm, zero malloc.
+ * Exposes HyperOS 4 (Redmi Watch 7 / q65) Q12 linear-space frosted glass to ALL
+ * three o65m ecosystems simultaneously:
+ *
+ *   1. System UI & Native Apps (LVGL S: Drive Virtual FS Hook @ 0x61ba5650):
+ *      - Safely chains with ext-res-o65m (and any other S: hook).
+ *      - Optionally intercepts stock static blur assets:
+ *          S:/resource/app/common/bg/gaussian_blur_1.bin
+ *          S:/resource/app/common/bg/gaussian_blur_2.bin
+ *        and replaces them on-the-fly with a real-time blurred snapshot of the
+ *        active display framebuffer!
+ *      - Always provides universal virtual frosted image paths for any Native App:
+ *          S:/frosted/screen.bin  (standard blur, current configured radius)
+ *          S:/frosted/card.bin    (blur + liquid-glass top/bottom specular rim)
+ *          S:/frosted/light.bin   (light frost, radius 3)
+ *          S:/frosted/heavy.bin   (heavy frost, radius 10)
+ *
+ *   2. Canopus Modules (Shared In-Process Runtime ABI @ /tmp/frosted_glass.abi):
+ *      - Publishes `o65m_fg_api_v1_t` so other Canopus modules (sleep_h4,
+ *        pressure_h4, breath_h4, third-party C/Rust modules) can call
+ *        `o65m_fg_discover_api(ctx)` without duplicating Q12 LUTs or blur code.
+ *
+ *   3. QuickApps (JS File-Based Zero-Overhead Bridge):
+ *      - Watches `/tmp/frosted_req.txt` (150ms poll; fast-path single open()).
+ *      - QuickApp writes e.g.:
+ *          seq=1 fmt=png out=/tmp/frosted_out.png w=108 h=128 r=6 rim=1 tint=18FFFFFF
+ *      - Engine captures live screen, runs Q12 blur, writes standard uncompressed
+ *        RGB PNG (or LVGL v9 .bin), removes req file, and writes `/tmp/frosted_status.json`.
+ */
+
+#include <stdint.h>
+#include <stddef.h>
+
+#include "canopus_module_entry.h"
+#include "canopus_ui.h"
+
+#define O65M_FG_IMPLEMENTATION
+#include "o65m_frosted_glass.h"
+
+#define FG_MODULE_ID      "frosted_glass"
+#define FG_MODULE_VERSION "1.0.0"
+
+#ifndef CANOPUS_TARGET_ID
+#define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
+#endif
+
+/* --------------------------------------------------------------------------
+ * Verified o65m 3.110.078 Firmware Addresses (base 0x605C0000)
+ * -------------------------------------------------------------------------- */
+#define FW_IMG_FS_DRV                  0x61ba5650u
+#define FW_LV_GLOBAL_PTR               0x61b8d9b8u /* disp_default @ +0x14 (0x61b8d9cc) */
+
+#define FW_LV_LAYER_TOP                0x609b91d9u
+#define FW_LV_OBJ_CREATE               0x609ae2b9u
+#define FW_LV_OBJ_DELETE               0x609b6d41u
+#define FW_LV_OBJ_SET_SIZE             0x609af875u
+#define FW_LV_OBJ_ALIGN                0x609afaadu
+#define FW_LV_OBJ_ADD_FLAG             0x609ae2d9u
+#define FW_LV_OBJ_CLEAR_FLAG           0x609ae385u
+#define FW_LV_OBJ_ADD_EVENT_CB         0x609af391u
+#define FW_LV_OBJ_SET_LOCAL_STYLE_PROP 0x609b53b1u
+#define FW_LV_OBJ_REMOVE_STYLE_ALL     0x609b50d1u
+#define FW_LV_OBJ_INVALIDATE           0x609b07f1u
+#define FW_LV_IMAGE_CREATE             0x60aa214du
+#define FW_LV_IMAGE_SET_SRC            0x60aa2655u
+#define FW_LV_LABEL_CREATE             0x60aa3509u
+#define FW_LV_LABEL_SET_TEXT           0x60aa40b5u
+#define FW_LV_EVENT_GET_CODE           0x60a5d931u
+#define FW_LVX_STYLE_APPLY             0x60b4a5bdu
+#define FW_STYLE_MISANS_MEDIUM_24      0x61ba53ecu
+
+#define FG_SCREEN_W                    432u
+#define FG_SCREEN_H                    514u
+#define FG_CANVAS_W                    O65M_FG_DEFAULT_W /* 108 */
+#define FG_CANVAS_H                    O65M_FG_DEFAULT_H /* 128 */
+#define FG_CANVAS_PIXELS               (FG_CANVAS_W * FG_CANVAS_H)
+#define FG_LVBIN_SIZE                  ((uint32_t)sizeof(o65m_fg_lv_bin_hdr_t) + FG_CANVAS_PIXELS * 4u)
+#define FG_FRAME_CACHE_MS              150u
+#define FG_IPC_POLL_MS                 150u
+
+/* LVGL v9 constants */
+#define LV_FS_RES_OK                   0u
+#define LV_FS_RES_INV_PAR              11u
+#define LV_FS_SEEK_SET                 0u
+#define LV_FS_SEEK_CUR                 1u
+#define LV_FS_SEEK_END                 2u
+
+#define FG_ALIGN_CENTER                9u
+#define FG_ALIGN_BOTTOM_MID            5u
+#define FG_ALIGN_TOP_MID               2u
+#define FG_FLAG_CLICKABLE              (1u << 1)
+#define FG_FLAG_SCROLLABLE             (1u << 4)
+#define FG_EVENT_CLICKED               7u
+#define FG_STYLE_RADIUS                12u
+#define FG_STYLE_BG_COLOR              28u
+#define FG_STYLE_BG_OPA                29u
+#define FG_STYLE_BORDER_COLOR          38u
+#define FG_STYLE_BORDER_OPA            39u
+#define FG_STYLE_BORDER_WIDTH          40u
+#define FG_STYLE_CLIP_CORNER           15u
+#define FG_STYLE_TEXT_COLOR            88u
+
+/* Canopus Manager UI Event IDs */
+#define EV_TOGGLE_SYS_HOOK             401u
+#define EV_CYCLE_RADIUS                402u
+#define EV_TOGGLE_RIM                  403u
+#define EV_OPEN_PREVIEW                404u
+#define EV_RUN_BENCHMARK               405u
+
+#define CALL_FW(type, addr) ((type)(uintptr_t)(addr))
+
+/* Verified o65m 3.110.078 lv_fs_drv_t layout */
+typedef struct fg_lv_fs_drv fg_lv_fs_drv_t;
+typedef uint8_t (*fn_lv_fs_ready_cb_t)(fg_lv_fs_drv_t *drv);
+typedef void   *(*fn_lv_fs_open_cb_t)(fg_lv_fs_drv_t *drv, const char *path, uint32_t mode);
+typedef uint8_t (*fn_lv_fs_close_cb_t)(fg_lv_fs_drv_t *drv, void *file_p);
+typedef uint8_t (*fn_lv_fs_read_cb_t)(fg_lv_fs_drv_t *drv, void *file_p, void *buf, uint32_t btr, uint32_t *br);
+typedef uint8_t (*fn_lv_fs_write_cb_t)(fg_lv_fs_drv_t *drv, void *file_p, const void *buf, uint32_t btw, uint32_t *bw);
+typedef uint8_t (*fn_lv_fs_seek_cb_t)(fg_lv_fs_drv_t *drv, void *file_p, uint32_t pos, uint32_t whence);
+typedef uint8_t (*fn_lv_fs_tell_cb_t)(fg_lv_fs_drv_t *drv, void *file_p, uint32_t *pos_p);
+
+struct fg_lv_fs_drv {
+    char                 letter;
+    uint8_t              _pad_01[3];
+    uint32_t             cache_size;
+    fn_lv_fs_ready_cb_t  ready_cb;
+    fn_lv_fs_open_cb_t   open_cb;
+    fn_lv_fs_close_cb_t  close_cb;
+    fn_lv_fs_read_cb_t   read_cb;
+    fn_lv_fs_write_cb_t  write_cb;
+    fn_lv_fs_seek_cb_t   seek_cb;
+    fn_lv_fs_tell_cb_t   tell_cb;
+    void                *dir_open_cb;
+    void                *dir_read_cb;
+    void                *dir_close_cb;
+};
+
+/* Verified o65m 3.110.078 lv_draw_buf_t layout (from lv_draw_buf_reshape/clear) */
+typedef struct {
+    o65m_fg_lv_bin_hdr_t header;       /* +0x00 (12 B) */
+    uint32_t             data_size;    /* +0x0c (4 B) */
+    uint8_t             *data;         /* +0x10 (4 B) */
+    void                *unaligned;    /* +0x14 (4 B) */
+    const void          *handlers;     /* +0x18 (4 B) */
+} fg_lv_draw_buf_t;
+
+/* Verified o65m 3.110.078 lv_display_t head layout (from 0x609b9146: buf_2 @ +0x20) */
+typedef struct {
+    int32_t           hor_res;          /* +0x00 */
+    int32_t           ver_res;          /* +0x04 */
+    int32_t           physical_hor_res; /* +0x08 */
+    int32_t           physical_ver_res; /* +0x0c */
+    int32_t           offset_x;         /* +0x10 */
+    int32_t           offset_y;         /* +0x14 */
+    uint32_t          dpi;              /* +0x18 */
+    fg_lv_draw_buf_t *buf_1;            /* +0x1c */
+    fg_lv_draw_buf_t *buf_2;            /* +0x20 */
+    fg_lv_draw_buf_t *buf_act;          /* +0x24 */
+} fg_lv_display_t;
+
+/* LVGL v9 image descriptor (28 B) for live preview overlay */
+typedef struct {
+    uint32_t magic : 8;
+    uint32_t cf    : 8;
+    uint32_t flags : 16;
+    uint32_t w     : 16;
+    uint32_t h     : 16;
+    uint32_t stride: 16;
+    uint32_t rsv2  : 16;
+    uint32_t data_size;
+    const uint8_t *data;
+    const void *reserved;
+    const void *reserved_2;
+} fg_lv_image_dsc_t;
+
+typedef void *(*fn_lv_layer_top_t)(void *);
+typedef void *(*fn_lv_obj_create_t)(void *, const void *);
+typedef void  (*fn_lv_obj_delete_t)(void *);
+typedef void  (*fn_lv_obj_set_size_t)(void *, int32_t, int32_t);
+typedef void  (*fn_lv_obj_align_t)(void *, uint32_t, int32_t, int32_t);
+typedef void  (*fn_lv_obj_flag_t)(void *, uint32_t);
+typedef void *(*fn_lv_obj_add_event_cb_t)(void *, void *, uint32_t, void *);
+typedef void  (*fn_lv_obj_set_local_style_prop_t)(void *, uint32_t, uint32_t, uint32_t);
+typedef void  (*fn_lv_obj_remove_style_all_t)(void *);
+typedef void  (*fn_lv_obj_invalidate_t)(void *);
+typedef void *(*fn_lv_image_create_t)(void *, const void *);
+typedef void  (*fn_lv_image_set_src_t)(void *, const void *);
+typedef void *(*fn_lv_label_create_t)(void *, const void *);
+typedef void  (*fn_lv_label_set_text_t)(void *, const char *);
+typedef uint32_t (*fn_lv_event_get_code_t)(void *);
+typedef void  (*fn_lvx_style_apply_t)(void *, const void *);
+
+#define FG_MAX_HANDLES 4u
+
+typedef struct {
+    uint32_t in_use;
+    uint32_t pos;
+    uint32_t size;
+} fg_vfile_handle_t;
+
+/* Scratch union: lin_b (82,944 B) is reused as PNG output buffer (max ~42 KB) after blur */
+typedef union {
+    uint16_t lin_b[FG_CANVAS_PIXELS * 3u];
+    uint8_t  png_buf[FG_CANVAS_PIXELS * 3u * 2u];
+} fg_scratch_b_u;
+
+typedef struct {
+    const struct canopus_context_v1 *ctx;
+    struct canopus_ui_context_v1    *ui_ctx;
+    uint32_t                         initialized;
+    uint32_t                         ui_open;
+
+    /* Engine settings */
+    uint32_t                         sys_hook_enabled;
+    uint8_t                          radius;
+    uint8_t                          rim_highlight;
+    uint8_t                          dark_lift;
+    uint8_t                          _pad0;
+
+    /* Telemetry */
+    uint32_t                         last_cost_ms;
+    uint32_t                         capture_count;
+    uint32_t                         sys_intercept_count;
+    uint32_t                         ipc_count;
+    uint32_t                         last_capture_ms;
+    uint8_t                          last_variant;
+    uint8_t                          in_capture;
+    uint8_t                          _pad1[2];
+
+    /* S: drive hook state */
+    uint32_t                         hook_installed;
+    fn_lv_fs_open_cb_t               orig_open_cb;
+    fn_lv_fs_close_cb_t              orig_close_cb;
+    fn_lv_fs_read_cb_t               orig_read_cb;
+    fn_lv_fs_seek_cb_t               orig_seek_cb;
+    fn_lv_fs_tell_cb_t               orig_tell_cb;
+    fg_vfile_handle_t                handles[FG_MAX_HANDLES];
+
+    /* QuickApp IPC timer */
+    int32_t                          ipc_timer_id;
+
+    /* Live preview overlay */
+    void                            *preview_root;
+    fg_lv_image_dsc_t                preview_dsc;
+
+    /* Buffers (zero malloc, static BSS) */
+    uint8_t                          lvbin_buf[FG_LVBIN_SIZE];
+    uint16_t                         lin_a[FG_CANVAS_PIXELS * 3u];
+    fg_scratch_b_u                   scratch_b;
+} fg_state_t;
+
+static fg_state_t g_fg;
+
+/* --------------------------------------------------------------------------
+ * Zero-libc helpers
+ * -------------------------------------------------------------------------- */
+static void fg_zero(void *dst, uint32_t n)
+{
+    uint8_t *p = (uint8_t *)dst;
+    uint32_t i;
+    for (i = 0u; i < n; i++) p[i] = 0u;
+}
+
+static void fg_memcpy(void *dst, const void *src, uint32_t n)
+{
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    uint32_t i;
+    for (i = 0u; i < n; i++) d[i] = s[i];
+}
+
+static uint32_t fg_strlen(const char *s)
+{
+    uint32_t n = 0u;
+    if (!s) return 0u;
+    while (s[n] != '\0') n++;
+    return n;
+}
+
+static int fg_streq(const char *a, const char *b)
+{
+    uint32_t i = 0u;
+    if (!a || !b) return 0;
+    while (a[i] != '\0' && b[i] != '\0') {
+        if (a[i] != b[i]) return 0;
+        i++;
+    }
+    return (a[i] == '\0' && b[i] == '\0');
+}
+
+static int fg_ends_with(const char *s, const char *suffix)
+{
+    uint32_t slen = fg_strlen(s);
+    uint32_t suflen = fg_strlen(suffix);
+    if (slen < suflen) return 0;
+    return fg_streq(s + (slen - suflen), suffix);
+}
+
+static uint32_t fg_append_str(char *dst, uint32_t pos, uint32_t cap, const char *src)
+{
+    uint32_t i = 0u;
+    if (!dst || cap == 0u || !src) return pos;
+    while (src[i] != '\0' && pos + 1u < cap) {
+        dst[pos++] = src[i++];
+    }
+    dst[pos] = '\0';
+    return pos;
+}
+
+static uint32_t fg_append_u32(char *dst, uint32_t pos, uint32_t cap, uint32_t val)
+{
+    char tmp[16];
+    uint32_t n = 0u;
+    if (val == 0u) {
+        tmp[n++] = '0';
+    } else {
+        while (val > 0u && n < sizeof(tmp)) {
+            tmp[n++] = (char)('0' + (val % 10u));
+            val /= 10u;
+        }
+    }
+    while (n > 0u && pos + 1u < cap) {
+        dst[pos++] = tmp[--n];
+    }
+    if (pos < cap) dst[pos] = '\0';
+    return pos;
+}
+
+static uint32_t fg_now_ms(void)
+{
+    if (g_fg.ctx && g_fg.ctx->time && g_fg.ctx->time->monotonic_ms) {
+        return (uint32_t)g_fg.ctx->time->monotonic_ms(g_fg.ctx);
+    }
+    return 0u;
+}
+
+static int32_t fg_write_file_all(const char *path, const void *data, uint32_t len)
+{
+    int32_t fd;
+    uint32_t off = 0u;
+    const uint8_t *p = (const uint8_t *)data;
+
+    if (!g_fg.ctx || !g_fg.ctx->fs || !path || !data) return -1;
+    fd = g_fg.ctx->fs->open(
+        g_fg.ctx, path,
+        CANOPUS_FS_WRITE | CANOPUS_FS_CREATE | CANOPUS_FS_TRUNC);
+    if (fd < 0) return -2;
+    while (off < len) {
+        uint32_t chunk = len - off;
+        int32_t w;
+        if (chunk > 4096u) chunk = 4096u;
+        w = g_fg.ctx->fs->write(g_fg.ctx, fd, p + off, chunk);
+        if (w <= 0) {
+            (void)g_fg.ctx->fs->close(g_fg.ctx, fd);
+            return -3;
+        }
+        off += (uint32_t)w;
+    }
+    (void)g_fg.ctx->fs->close(g_fg.ctx, fd);
+    return 0;
+}
+
+/* --------------------------------------------------------------------------
+ * Zero-Copy Live Framebuffer Acquisition (LVGL 9.1 disp->buf_act / buf_1)
+ * -------------------------------------------------------------------------- */
+static const fg_lv_draw_buf_t *fg_get_active_fb(void)
+{
+    const uint32_t *lv_global = (const uint32_t *)(uintptr_t)FW_LV_GLOBAL_PTR;
+    const fg_lv_display_t *disp;
+    const fg_lv_draw_buf_t *cand[3];
+    uint32_t i;
+
+    if (!lv_global) return (const fg_lv_draw_buf_t *)0;
+    /* _lv_global->disp_default is at +0x14 (0x61b8d9cc) */
+    disp = (const fg_lv_display_t *)(uintptr_t)(lv_global[5]);
+    if (!disp) return (const fg_lv_draw_buf_t *)0;
+
+    cand[0] = disp->buf_act;
+    cand[1] = disp->buf_1;
+    cand[2] = disp->buf_2;
+    for (i = 0u; i < 3u; i++) {
+        const fg_lv_draw_buf_t *b = cand[i];
+        if (!b || !b->data) continue;
+        if (b->header.w >= 64u && b->header.h >= 64u && b->header.stride >= b->header.w) {
+            return b;
+        }
+    }
+    return (const fg_lv_draw_buf_t *)0;
+}
+
+/* Fallback subtle dark-blue gradient if framebuffer is momentarily unavailable during boot */
+static void fg_fill_fallback_bgra(uint8_t *dst, uint16_t w, uint16_t h)
+{
+    uint32_t y, x;
+    for (y = 0u; y < h; y++) {
+        uint8_t b = (uint8_t)(28u + (y * 36u) / h);
+        uint8_t g = (uint8_t)(18u + (y * 20u) / h);
+        uint8_t r = (uint8_t)(16u + (y * 16u) / h);
+        for (x = 0u; x < w; x++) {
+            uint8_t *p = dst + (y * (uint32_t)w + x) * 4u;
+            p[0] = b; p[1] = g; p[2] = r; p[3] = 0xFFu;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * Core Shared ABI v1 Implementations
+ * -------------------------------------------------------------------------- */
+static int32_t fg_api_blur_buffer(const uint8_t *src, uint16_t src_w, uint16_t src_h,
+                                  uint16_t src_stride, uint8_t src_cf,
+                                  uint8_t *dst_bgra, uint16_t dst_w, uint16_t dst_h,
+                                  const o65m_fg_params_t *params)
+{
+    uint32_t t0, t1;
+    int32_t rc;
+
+    if (!src || !dst_bgra || dst_w == 0u || dst_h == 0u) return -1;
+    if ((uint32_t)dst_w * (uint32_t)dst_h > FG_CANVAS_PIXELS) return -2;
+
+    t0 = fg_now_ms();
+    rc = o65m_fg_downsample_to_bgra(src, src_w, src_h, src_stride, src_cf,
+                                    dst_bgra, dst_w, dst_h);
+    if (rc != 0) return rc;
+
+    rc = o65m_fg_blur_q12_inplace(dst_bgra, dst_w, dst_h,
+                                  g_fg.lin_a, g_fg.scratch_b.lin_b, params);
+    t1 = fg_now_ms();
+    if (t1 >= t0) g_fg.last_cost_ms = t1 - t0;
+    g_fg.capture_count++;
+    return rc;
+}
+
+static int32_t fg_api_capture_and_blur(uint8_t *dst_bgra, uint16_t dst_w, uint16_t dst_h,
+                                       const o65m_fg_params_t *params)
+{
+    const fg_lv_draw_buf_t *fb;
+    uint32_t t0, t1;
+    int32_t rc;
+
+    if (!dst_bgra || dst_w == 0u || dst_h == 0u) return -1;
+    if ((uint32_t)dst_w * (uint32_t)dst_h > FG_CANVAS_PIXELS) return -2;
+    if (g_fg.in_capture) return -3;
+
+    g_fg.in_capture = 1u;
+    t0 = fg_now_ms();
+    fb = fg_get_active_fb();
+    if (fb) {
+        rc = o65m_fg_downsample_to_bgra(fb->data, fb->header.w, fb->header.h,
+                                        fb->header.stride, fb->header.cf,
+                                        dst_bgra, dst_w, dst_h);
+    } else {
+        fg_fill_fallback_bgra(dst_bgra, dst_w, dst_h);
+        rc = 0;
+    }
+
+    if (rc == 0) {
+        rc = o65m_fg_blur_q12_inplace(dst_bgra, dst_w, dst_h,
+                                      g_fg.lin_a, g_fg.scratch_b.lin_b, params);
+    }
+    t1 = fg_now_ms();
+    if (t1 >= t0) g_fg.last_cost_ms = t1 - t0;
+    g_fg.capture_count++;
+    g_fg.in_capture = 0u;
+    return rc;
+}
+
+static void fg_fill_lvbin_header(o65m_fg_lv_bin_hdr_t *hdr, uint16_t w, uint16_t h)
+{
+    hdr->magic      = O65M_FG_LV_MAGIC;
+    hdr->cf         = O65M_FG_LV_CF_ARGB8888;
+    hdr->flags      = 0u;
+    hdr->w          = w;
+    hdr->h          = h;
+    hdr->stride     = (uint16_t)(w * 4u);
+    hdr->reserved_2 = 0u;
+}
+
+static int32_t fg_api_capture_to_png(const char *out_path, uint16_t dst_w, uint16_t dst_h,
+                                     const o65m_fg_params_t *params)
+{
+    uint8_t *bgra = g_fg.lvbin_buf + sizeof(o65m_fg_lv_bin_hdr_t);
+    uint32_t png_len;
+    int32_t rc;
+
+    if (!out_path) out_path = O65M_FG_DEFAULT_PNG_PATH;
+    if (dst_w == 0u || dst_w > FG_CANVAS_W) dst_w = FG_CANVAS_W;
+    if (dst_h == 0u || dst_h > FG_CANVAS_H) dst_h = FG_CANVAS_H;
+
+    rc = fg_api_capture_and_blur(bgra, dst_w, dst_h, params);
+    if (rc != 0) return rc;
+
+    fg_fill_lvbin_header((o65m_fg_lv_bin_hdr_t *)g_fg.lvbin_buf, dst_w, dst_h);
+    png_len = o65m_fg_encode_rgb_png(bgra, dst_w, dst_h,
+                                     g_fg.scratch_b.png_buf,
+                                     (uint32_t)sizeof(g_fg.scratch_b.png_buf));
+    if (png_len == 0u) return -4;
+    return fg_write_file_all(out_path, g_fg.scratch_b.png_buf, png_len);
+}
+
+static int32_t fg_api_capture_to_lvbin(const char *out_path, uint16_t dst_w, uint16_t dst_h,
+                                       const o65m_fg_params_t *params)
+{
+    uint8_t *bgra = g_fg.lvbin_buf + sizeof(o65m_fg_lv_bin_hdr_t);
+    uint32_t total_len;
+    int32_t rc;
+
+    if (!out_path) out_path = O65M_FG_DEFAULT_BIN_PATH;
+    if (dst_w == 0u || dst_w > FG_CANVAS_W) dst_w = FG_CANVAS_W;
+    if (dst_h == 0u || dst_h > FG_CANVAS_H) dst_h = FG_CANVAS_H;
+
+    rc = fg_api_capture_and_blur(bgra, dst_w, dst_h, params);
+    if (rc != 0) return rc;
+
+    fg_fill_lvbin_header((o65m_fg_lv_bin_hdr_t *)g_fg.lvbin_buf, dst_w, dst_h);
+    total_len = (uint32_t)sizeof(o65m_fg_lv_bin_hdr_t) + (uint32_t)dst_w * (uint32_t)dst_h * 4u;
+    return fg_write_file_all(out_path, g_fg.lvbin_buf, total_len);
+}
+
+static uint32_t fg_api_get_last_cost_ms(void) { return g_fg.last_cost_ms; }
+static uint32_t fg_api_get_capture_count(void) { return g_fg.capture_count; }
+static int32_t  fg_api_set_system_hook(uint32_t en) { g_fg.sys_hook_enabled = en ? 1u : 0u; return 0; }
+static uint32_t fg_api_get_system_hook(void) { return g_fg.sys_hook_enabled; }
+
+static const o65m_fg_api_v1_t s_fg_api_v1 = {
+    O65M_FG_ABI_MAGIC,
+    O65M_FG_ABI_VERSION,
+    (uint32_t)sizeof(o65m_fg_api_v1_t),
+    fg_api_capture_and_blur,
+    fg_api_blur_buffer,
+    fg_api_capture_to_png,
+    fg_api_capture_to_lvbin,
+    fg_api_get_last_cost_ms,
+    fg_api_get_capture_count,
+    fg_api_set_system_hook,
+    fg_api_get_system_hook,
+};
+
+static void fg_publish_abi(void)
+{
+    o65m_fg_abi_desc_t desc;
+    desc.magic    = O65M_FG_ABI_MAGIC;
+    desc.version  = O65M_FG_ABI_VERSION;
+    desc.api_ptr  = (uint32_t)(uintptr_t)&s_fg_api_v1;
+    desc.checksum = desc.magic ^ desc.version ^ desc.api_ptr;
+    (void)fg_write_file_all(O65M_FG_ABI_PATH, &desc, (uint32_t)sizeof(desc));
+}
+
+static void fg_unpublish_abi(void)
+{
+    if (g_fg.ctx && g_fg.ctx->fs && g_fg.ctx->fs->remove) {
+        (void)g_fg.ctx->fs->remove(g_fg.ctx, O65M_FG_ABI_PATH);
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * LVGL S: Drive Virtual Filesystem Hook (System UI & Native Apps)
+ * -------------------------------------------------------------------------- */
+#define FG_VAR_NONE   0u
+#define FG_VAR_SYS    1u
+#define FG_VAR_SCREEN 2u
+#define FG_VAR_CARD   3u
+#define FG_VAR_LIGHT  4u
+#define FG_VAR_HEAVY  5u
+
+static uint8_t fg_match_virtual_path(const char *path)
+{
+    if (!path) return FG_VAR_NONE;
+    if (fg_ends_with(path, "/frosted/screen.bin")) return FG_VAR_SCREEN;
+    if (fg_ends_with(path, "/frosted/card.bin"))   return FG_VAR_CARD;
+    if (fg_ends_with(path, "/frosted/light.bin"))  return FG_VAR_LIGHT;
+    if (fg_ends_with(path, "/frosted/heavy.bin"))  return FG_VAR_HEAVY;
+    if (g_fg.sys_hook_enabled) {
+        if (fg_ends_with(path, "/common/bg/gaussian_blur_1.bin") ||
+            fg_ends_with(path, "/common/bg/gaussian_blur_2.bin")) {
+            return FG_VAR_SYS;
+        }
+    }
+    return FG_VAR_NONE;
+}
+
+static int fg_is_our_handle(void *file_p)
+{
+    uintptr_t p = (uintptr_t)file_p;
+    uintptr_t lo = (uintptr_t)&g_fg.handles[0];
+    uintptr_t hi = (uintptr_t)&g_fg.handles[FG_MAX_HANDLES];
+    return (p >= lo && p < hi);
+}
+
+static void fg_refresh_vfile_buf(uint8_t variant)
+{
+    uint32_t now = fg_now_ms();
+    o65m_fg_params_t params;
+    uint8_t *bgra = g_fg.lvbin_buf + sizeof(o65m_fg_lv_bin_hdr_t);
+
+    /* Serve cached frame within 150ms if same variant (LVGL probes header then reopens to decode) */
+    if (g_fg.last_capture_ms != 0u &&
+        g_fg.last_variant == variant &&
+        (now - g_fg.last_capture_ms) < FG_FRAME_CACHE_MS) {
+        return;
+    }
+
+    o65m_fg_params_default(&params);
+    params.radius        = g_fg.radius;
+    params.dark_lift     = g_fg.dark_lift;
+    params.rim_highlight = g_fg.rim_highlight;
+
+    if (variant == FG_VAR_LIGHT) {
+        params.radius = 3u;
+        params.rim_highlight = 0u;
+    } else if (variant == FG_VAR_HEAVY) {
+        params.radius = 10u;
+        params.rim_highlight = 0u;
+    } else if (variant == FG_VAR_CARD) {
+        params.rim_highlight = 1u;
+    } else if (variant == FG_VAR_SYS) {
+        g_fg.sys_intercept_count++;
+    }
+
+    if (fg_api_capture_and_blur(bgra, FG_CANVAS_W, FG_CANVAS_H, &params) == 0) {
+        fg_fill_lvbin_header((o65m_fg_lv_bin_hdr_t *)g_fg.lvbin_buf, FG_CANVAS_W, FG_CANVAS_H);
+        g_fg.last_capture_ms = now;
+        g_fg.last_variant = variant;
+    }
+}
+
+static void *fg_fs_open_cb(fg_lv_fs_drv_t *drv, const char *path, uint32_t mode)
+{
+    uint8_t variant = fg_match_virtual_path(path);
+    uint32_t i;
+
+    if (variant == FG_VAR_NONE) {
+        return g_fg.orig_open_cb ? g_fg.orig_open_cb(drv, path, mode) : (void *)0;
+    }
+
+    for (i = 0u; i < FG_MAX_HANDLES; i++) {
+        if (!g_fg.handles[i].in_use) {
+            fg_refresh_vfile_buf(variant);
+            g_fg.handles[i].in_use = 1u;
+            g_fg.handles[i].pos    = 0u;
+            g_fg.handles[i].size   = FG_LVBIN_SIZE;
+            return &g_fg.handles[i];
+        }
+    }
+    return g_fg.orig_open_cb ? g_fg.orig_open_cb(drv, path, mode) : (void *)0;
+}
+
+static uint8_t fg_fs_close_cb(fg_lv_fs_drv_t *drv, void *file_p)
+{
+    if (!fg_is_our_handle(file_p)) {
+        return g_fg.orig_close_cb ? g_fg.orig_close_cb(drv, file_p) : LV_FS_RES_INV_PAR;
+    }
+    ((fg_vfile_handle_t *)file_p)->in_use = 0u;
+    return LV_FS_RES_OK;
+}
+
+static uint8_t fg_fs_read_cb(fg_lv_fs_drv_t *drv, void *file_p, void *buf, uint32_t btr, uint32_t *br)
+{
+    fg_vfile_handle_t *h;
+    uint32_t rem, n;
+
+    if (!fg_is_our_handle(file_p)) {
+        return g_fg.orig_read_cb ? g_fg.orig_read_cb(drv, file_p, buf, btr, br) : LV_FS_RES_INV_PAR;
+    }
+    h = (fg_vfile_handle_t *)file_p;
+    if (!buf || h->pos >= h->size) {
+        if (br) *br = 0u;
+        return LV_FS_RES_OK;
+    }
+    rem = h->size - h->pos;
+    n = (btr < rem) ? btr : rem;
+    fg_memcpy(buf, g_fg.lvbin_buf + h->pos, n);
+    h->pos += n;
+    if (br) *br = n;
+    return LV_FS_RES_OK;
+}
+
+static uint8_t fg_fs_seek_cb(fg_lv_fs_drv_t *drv, void *file_p, uint32_t pos, uint32_t whence)
+{
+    fg_vfile_handle_t *h;
+    uint32_t target = 0u;
+
+    if (!fg_is_our_handle(file_p)) {
+        return g_fg.orig_seek_cb ? g_fg.orig_seek_cb(drv, file_p, pos, whence) : LV_FS_RES_INV_PAR;
+    }
+    h = (fg_vfile_handle_t *)file_p;
+    if (whence == LV_FS_SEEK_SET) target = pos;
+    else if (whence == LV_FS_SEEK_CUR) target = h->pos + pos;
+    else if (whence == LV_FS_SEEK_END) target = (pos <= h->size) ? (h->size - pos) : 0u;
+    else return LV_FS_RES_INV_PAR;
+
+    if (target > h->size) target = h->size;
+    h->pos = target;
+    return LV_FS_RES_OK;
+}
+
+static uint8_t fg_fs_tell_cb(fg_lv_fs_drv_t *drv, void *file_p, uint32_t *pos_p)
+{
+    if (!fg_is_our_handle(file_p)) {
+        return g_fg.orig_tell_cb ? g_fg.orig_tell_cb(drv, file_p, pos_p) : LV_FS_RES_INV_PAR;
+    }
+    if (pos_p) *pos_p = ((fg_vfile_handle_t *)file_p)->pos;
+    return LV_FS_RES_OK;
+}
+
+static void fg_install_fs_hook(void)
+{
+    fg_lv_fs_drv_t *drv = (fg_lv_fs_drv_t *)(uintptr_t)FW_IMG_FS_DRV;
+    if (g_fg.hook_installed || !drv || drv->letter != 'S') return;
+
+    g_fg.orig_open_cb  = drv->open_cb;
+    g_fg.orig_close_cb = drv->close_cb;
+    g_fg.orig_read_cb  = drv->read_cb;
+    g_fg.orig_seek_cb  = drv->seek_cb;
+    g_fg.orig_tell_cb  = drv->tell_cb;
+
+    drv->open_cb  = fg_fs_open_cb;
+    drv->close_cb = fg_fs_close_cb;
+    drv->read_cb  = fg_fs_read_cb;
+    drv->seek_cb  = fg_fs_seek_cb;
+    drv->tell_cb  = fg_fs_tell_cb;
+    g_fg.hook_installed = 1u;
+}
+
+static void fg_uninstall_fs_hook(void)
+{
+    fg_lv_fs_drv_t *drv = (fg_lv_fs_drv_t *)(uintptr_t)FW_IMG_FS_DRV;
+    if (!g_fg.hook_installed || !drv) return;
+
+    /* Only restore if we are still the top of the callback chain */
+    if (drv->open_cb  == fg_fs_open_cb)  drv->open_cb  = g_fg.orig_open_cb;
+    if (drv->close_cb == fg_fs_close_cb) drv->close_cb = g_fg.orig_close_cb;
+    if (drv->read_cb  == fg_fs_read_cb)  drv->read_cb  = g_fg.orig_read_cb;
+    if (drv->seek_cb  == fg_fs_seek_cb)  drv->seek_cb  = g_fg.orig_seek_cb;
+    if (drv->tell_cb  == fg_fs_tell_cb)  drv->tell_cb  = g_fg.orig_tell_cb;
+    g_fg.hook_installed = 0u;
+}
+
+/* --------------------------------------------------------------------------
+ * QuickApp File-Based IPC Bridge (/tmp/frosted_req.txt -> /tmp/frosted_status.json)
+ * Request syntax (whitespace-separated key=value):
+ *   seq=1 fmt=png out=/tmp/frosted_out.png w=108 h=128 r=6 rim=1 tint=18FFFFFF
+ * -------------------------------------------------------------------------- */
+static uint32_t fg_parse_u32(const char *s)
+{
+    uint32_t v = 0u;
+    while (*s >= '0' && *s <= '9') {
+        v = v * 10u + (uint32_t)(*s - '0');
+        s++;
+    }
+    return v;
+}
+
+static uint32_t fg_parse_hex32(const char *s)
+{
+    uint32_t v = 0u;
+    while (*s) {
+        uint32_t d;
+        if (*s >= '0' && *s <= '9') d = (uint32_t)(*s - '0');
+        else if (*s >= 'a' && *s <= 'f') d = (uint32_t)(*s - 'a' + 10);
+        else if (*s >= 'A' && *s <= 'F') d = (uint32_t)(*s - 'A' + 10);
+        else break;
+        v = (v << 4) | d;
+        s++;
+    }
+    return v;
+}
+
+static void fg_poll_quickapp_ipc(const struct canopus_context_v1 *ctx, int32_t timer_id, void *user_data)
+{
+    (void)ctx;
+    (void)timer_id;
+    int32_t fd;
+    char req[256];
+    int32_t n;
+    uint32_t seq = 0u;
+    uint16_t w = FG_CANVAS_W, h = FG_CANVAS_H;
+    int is_bin = 0;
+    char out_path[128];
+    o65m_fg_params_t params;
+    char *p;
+    int32_t rc;
+    char status_json[256];
+    uint32_t spos = 0u;
+
+    (void)user_data;
+    if (!g_fg.ctx || !g_fg.ctx->fs) return;
+
+    fd = g_fg.ctx->fs->open(g_fg.ctx, O65M_FG_REQ_PATH, CANOPUS_FS_READ);
+    if (fd < 0) return; /* Fast-path: no QuickApp request pending */
+
+    n = g_fg.ctx->fs->read(g_fg.ctx, fd, req, (uint32_t)(sizeof(req) - 1u));
+    (void)g_fg.ctx->fs->close(g_fg.ctx, fd);
+    (void)g_fg.ctx->fs->remove(g_fg.ctx, O65M_FG_REQ_PATH);
+    if (n <= 0) return;
+    req[n] = '\0';
+
+    o65m_fg_params_default(&params);
+    params.radius        = g_fg.radius;
+    params.rim_highlight = g_fg.rim_highlight;
+    params.dark_lift     = g_fg.dark_lift;
+    out_path[0] = '\0';
+
+    p = req;
+    while (*p) {
+        char *key, *val;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (!*p) break;
+        key = p;
+        while (*p && *p != '=' && *p != ' ' && *p != '\n' && *p != '\r') p++;
+        if (*p != '=') {
+            while (*p && *p != ' ' && *p != '\n' && *p != '\r') p++;
+            continue;
+        }
+        *p++ = '\0';
+        val = p;
+        while (*p && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') p++;
+        if (*p) *p++ = '\0';
+
+        if (fg_streq(key, "seq")) seq = fg_parse_u32(val);
+        else if (fg_streq(key, "w")) w = (uint16_t)fg_parse_u32(val);
+        else if (fg_streq(key, "h")) h = (uint16_t)fg_parse_u32(val);
+        else if (fg_streq(key, "r")) params.radius = (uint8_t)fg_parse_u32(val);
+        else if (fg_streq(key, "rim")) params.rim_highlight = (uint8_t)(fg_parse_u32(val) ? 1u : 0u);
+        else if (fg_streq(key, "lift")) params.dark_lift = (uint8_t)(fg_parse_u32(val) ? 1u : 0u);
+        else if (fg_streq(key, "fmt")) is_bin = fg_streq(val, "bin");
+        else if (fg_streq(key, "tint")) {
+            uint32_t argb = fg_parse_hex32(val);
+            params.tint_argb  = argb;
+            params.tint_alpha = (uint8_t)((argb >> 24) & 0xFFu);
+        } else if (fg_streq(key, "out")) {
+            (void)fg_append_str(out_path, 0u, (uint32_t)sizeof(out_path), val);
+        }
+    }
+
+    if (w == 0u || w > FG_CANVAS_W) w = FG_CANVAS_W;
+    if (h == 0u || h > FG_CANVAS_H) h = FG_CANVAS_H;
+    if (out_path[0] == '\0') {
+        (void)fg_append_str(out_path, 0u, (uint32_t)sizeof(out_path),
+                            is_bin ? O65M_FG_DEFAULT_BIN_PATH : O65M_FG_DEFAULT_PNG_PATH);
+    }
+
+    rc = is_bin ? fg_api_capture_to_lvbin(out_path, w, h, &params)
+                : fg_api_capture_to_png(out_path, w, h, &params);
+    if (rc == 0) g_fg.ipc_count++;
+
+    spos = fg_append_str(status_json, 0u, sizeof(status_json), "{\"ok\":");
+    spos = fg_append_u32(status_json, spos, sizeof(status_json), (rc == 0) ? 1u : 0u);
+    spos = fg_append_str(status_json, spos, sizeof(status_json), ",\"seq\":");
+    spos = fg_append_u32(status_json, spos, sizeof(status_json), seq);
+    spos = fg_append_str(status_json, spos, sizeof(status_json), ",\"w\":");
+    spos = fg_append_u32(status_json, spos, sizeof(status_json), w);
+    spos = fg_append_str(status_json, spos, sizeof(status_json), ",\"h\":");
+    spos = fg_append_u32(status_json, spos, sizeof(status_json), h);
+    spos = fg_append_str(status_json, spos, sizeof(status_json), ",\"cost_ms\":");
+    spos = fg_append_u32(status_json, spos, sizeof(status_json), g_fg.last_cost_ms);
+    spos = fg_append_str(status_json, spos, sizeof(status_json), ",\"out\":\"");
+    spos = fg_append_str(status_json, spos, sizeof(status_json), out_path);
+    spos = fg_append_str(status_json, spos, sizeof(status_json), "\"}");
+    (void)fg_write_file_all(O65M_FG_STATUS_PATH, status_json, spos);
+}
+
+/* --------------------------------------------------------------------------
+ * Live Liquid-Glass Card Preview Overlay (lv_layer_top)
+ * -------------------------------------------------------------------------- */
+static void fg_close_preview(void)
+{
+    if (g_fg.preview_root) {
+        CALL_FW(fn_lv_obj_delete_t, FW_LV_OBJ_DELETE)(g_fg.preview_root);
+        g_fg.preview_root = (void *)0;
+    }
+}
+
+static void fg_on_preview_click(void *event)
+{
+    if (CALL_FW(fn_lv_event_get_code_t, FW_LV_EVENT_GET_CODE)(event) == FG_EVENT_CLICKED) {
+        fg_close_preview();
+    }
+}
+
+static void fg_open_preview(void)
+{
+    void *top;
+    void *root;
+    void *card;
+    void *img;
+    void *lbl;
+    o65m_fg_params_t params;
+    uint8_t *bgra = g_fg.lvbin_buf + sizeof(o65m_fg_lv_bin_hdr_t);
+    static char info[96];
+    uint32_t pos = 0u;
+
+    fg_close_preview();
+
+    o65m_fg_params_default(&params);
+    params.radius        = g_fg.radius;
+    params.dark_lift     = g_fg.dark_lift;
+    params.rim_highlight = 1u;
+    if (fg_api_capture_and_blur(bgra, FG_CANVAS_W, FG_CANVAS_H, &params) != 0) return;
+
+    fg_zero(&g_fg.preview_dsc, (uint32_t)sizeof(g_fg.preview_dsc));
+    g_fg.preview_dsc.magic     = O65M_FG_LV_MAGIC;
+    g_fg.preview_dsc.cf        = O65M_FG_LV_CF_ARGB8888;
+    g_fg.preview_dsc.w         = FG_CANVAS_W;
+    g_fg.preview_dsc.h         = FG_CANVAS_H;
+    g_fg.preview_dsc.stride    = FG_CANVAS_W * 4u;
+    g_fg.preview_dsc.data_size = FG_CANVAS_PIXELS * 4u;
+    g_fg.preview_dsc.data      = bgra;
+
+    top = CALL_FW(fn_lv_layer_top_t, FW_LV_LAYER_TOP)((void *)0);
+    if (!top) return;
+
+    root = CALL_FW(fn_lv_obj_create_t, FW_LV_OBJ_CREATE)(top, (const void *)0);
+    if (!root) return;
+    g_fg.preview_root = root;
+
+    CALL_FW(fn_lv_obj_remove_style_all_t, FW_LV_OBJ_REMOVE_STYLE_ALL)(root);
+    CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(root, (int32_t)FG_SCREEN_W, (int32_t)FG_SCREEN_H);
+    CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(root, FG_ALIGN_CENTER, 0, 0);
+    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(root, FG_STYLE_BG_COLOR, 0x000000u, 0u);
+    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(root, FG_STYLE_BG_OPA, 120u, 0u);
+    CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_ADD_FLAG)(root, FG_FLAG_CLICKABLE);
+    CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_CLEAR_FLAG)(root, FG_FLAG_SCROLLABLE);
+    CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
+        root, (void *)fg_on_preview_click, FG_EVENT_CLICKED, (void *)0);
+
+    /* Rounded liquid-glass card container */
+    card = CALL_FW(fn_lv_obj_create_t, FW_LV_OBJ_CREATE)(root, (const void *)0);
+    if (card) {
+        CALL_FW(fn_lv_obj_remove_style_all_t, FW_LV_OBJ_REMOVE_STYLE_ALL)(card);
+        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(card, 324, 384);
+        CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(card, FG_ALIGN_CENTER, 0, 0);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(card, FG_STYLE_RADIUS, 36u, 0u);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(card, FG_STYLE_CLIP_CORNER, 1u, 0u);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(card, FG_STYLE_BORDER_COLOR, 0xFFFFFFu, 0u);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(card, FG_STYLE_BORDER_OPA, 140u, 0u);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(card, FG_STYLE_BORDER_WIDTH, 2u, 0u);
+        CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_ADD_FLAG)(card, FG_FLAG_CLICKABLE);
+        CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
+            card, (void *)fg_on_preview_click, FG_EVENT_CLICKED, (void *)0);
+
+        img = CALL_FW(fn_lv_image_create_t, FW_LV_IMAGE_CREATE)(card, (const void *)0);
+        if (img) {
+            CALL_FW(fn_lv_image_set_src_t, FW_LV_IMAGE_SET_SRC)(img, &g_fg.preview_dsc);
+            CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(img, 324, 384);
+            CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(img, FG_ALIGN_CENTER, 0, 0);
+        }
+
+        lbl = CALL_FW(fn_lv_label_create_t, FW_LV_LABEL_CREATE)(card, (const void *)0);
+        if (lbl) {
+            pos = fg_append_str(info, 0u, sizeof(info), "Q12 液态玻璃 · ");
+            pos = fg_append_u32(info, pos, sizeof(info), g_fg.last_cost_ms);
+            pos = fg_append_str(info, pos, sizeof(info), " ms\n半径 r=");
+            pos = fg_append_u32(info, pos, sizeof(info), g_fg.radius);
+            (void)fg_append_str(info, pos, sizeof(info), " · 点击关闭");
+            CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(
+                lbl, (const void *)(uintptr_t)FW_STYLE_MISANS_MEDIUM_24);
+            CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
+                lbl, FG_STYLE_TEXT_COLOR, 0xFFFFFFu, 0u);
+            CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(lbl, info);
+            CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(lbl, FG_ALIGN_CENTER, 0, 0);
+        }
+    }
+    CALL_FW(fn_lv_obj_invalidate_t, FW_LV_OBJ_INVALIDATE)(root);
+}
+
+/* --------------------------------------------------------------------------
+ * Canopus Manager Native UI ("液态玻璃引擎")
+ * -------------------------------------------------------------------------- */
+static int32_t render_ui(const struct canopus_context_v1 *ctx,
+                         struct canopus_ui_context_v1 *ui)
+{
+    struct canopus_ui_tree_v1 *tree = (struct canopus_ui_tree_v1 *)0;
+    static char stat_buf[128];
+    static char cfg_buf[128];
+    uint32_t pos = 0u;
+    int32_t rc;
+
+    if (!ctx || !ctx->ui || !ui) return -1;
+    rc = ctx->ui->tree_begin(ui, &tree);
+    if (rc != CANOPUS_UI_OK || !tree) return rc;
+
+    pos = fg_append_str(stat_buf, 0u, sizeof(stat_buf),
+                        g_fg.hook_installed ? "运行中 · " : "未挂载 · ");
+    pos = fg_append_u32(stat_buf, pos, sizeof(stat_buf), g_fg.last_cost_ms);
+    pos = fg_append_str(stat_buf, pos, sizeof(stat_buf), " ms · 截帧 ");
+    pos = fg_append_u32(stat_buf, pos, sizeof(stat_buf), g_fg.capture_count);
+    pos = fg_append_str(stat_buf, pos, sizeof(stat_buf), " (系统 ");
+    pos = fg_append_u32(stat_buf, pos, sizeof(stat_buf), g_fg.sys_intercept_count);
+    pos = fg_append_str(stat_buf, pos, sizeof(stat_buf), " / 快应用 ");
+    pos = fg_append_u32(stat_buf, pos, sizeof(stat_buf), g_fg.ipc_count);
+    (void)fg_append_str(stat_buf, pos, sizeof(stat_buf), ")");
+
+    pos = fg_append_str(cfg_buf, 0u, sizeof(cfg_buf),
+                        g_fg.sys_hook_enabled ? "系统浮层实时拦截: 开" : "系统浮层实时拦截: 关");
+    pos = fg_append_str(cfg_buf, pos, sizeof(cfg_buf), " · 半径 r=");
+    pos = fg_append_u32(cfg_buf, pos, sizeof(cfg_buf), g_fg.radius);
+    (void)fg_append_str(cfg_buf, pos, sizeof(cfg_buf),
+                        g_fg.rim_highlight ? " · 高光描边: 开" : " · 高光描边: 关");
+
+    {
+        struct canopus_ui_navigation_page_props_v1 page = {
+            sizeof(page), "液态玻璃引擎", fg_strlen("液态玻璃引擎")
+        };
+        rc = ctx->ui->navigation_page(tree, 1u, &page);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_section_props_v1 sec = {
+            sizeof(sec), "HyperOS 4 Q12 实时模糊 v1.0", fg_strlen("HyperOS 4 Q12 实时模糊 v1.0")
+        };
+        rc = ctx->ui->section(tree, 10u, &sec);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_status_row_props_v1 st = {
+            sizeof(st), "引擎状态", fg_strlen("引擎状态"),
+            stat_buf, fg_strlen(stat_buf)
+        };
+        rc = ctx->ui->status_row(tree, 11u, &st);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_status_row_props_v1 st2 = {
+            sizeof(st2), "当前参数", fg_strlen("当前参数"),
+            cfg_buf, fg_strlen(cfg_buf)
+        };
+        rc = ctx->ui->status_row(tree, 12u, &st2);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 act1 = {
+            sizeof(act1),
+            "实时液态玻璃卡片预览", fg_strlen("实时液态玻璃卡片预览"),
+            "抓取当前屏并弹出 Q12 液态玻璃卡片", fg_strlen("抓取当前屏并弹出 Q12 液态玻璃卡片"),
+            EV_OPEN_PREVIEW, 1u
+        };
+        rc = ctx->ui->action_row(tree, 13u, &act1);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 act2 = {
+            sizeof(act2),
+            "切换系统浮层实时拦截", fg_strlen("切换系统浮层实时拦截"),
+            "Hook gaussian_blur_1/2.bin 为实时模糊", fg_strlen("Hook gaussian_blur_1/2.bin 为实时模糊"),
+            EV_TOGGLE_SYS_HOOK, 1u
+        };
+        rc = ctx->ui->action_row(tree, 14u, &act2);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 act3 = {
+            sizeof(act3),
+            "切换模糊强度 (轻 / 中 / 强)", fg_strlen("切换模糊强度 (轻 / 中 / 强)"),
+            "在 r=3 / r=6 / r=10 之间循环切换", fg_strlen("在 r=3 / r=6 / r=10 之间循环切换"),
+            EV_CYCLE_RADIUS, 1u
+        };
+        rc = ctx->ui->action_row(tree, 15u, &act3);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 act4 = {
+            sizeof(act4),
+            "切换液态玻璃高光描边", fg_strlen("切换液态玻璃高光描边"),
+            "开启或关闭顶左/底右折射高光边", fg_strlen("开启或关闭顶左/底右折射高光边"),
+            EV_TOGGLE_RIM, 1u
+        };
+        rc = ctx->ui->action_row(tree, 16u, &act4);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 act5 = {
+            sizeof(act5),
+            "执行压测并导出 PNG", fg_strlen("执行压测并导出 PNG"),
+            "输出 /tmp/frosted_out.png 验证快应用链路", fg_strlen("输出 /tmp/frosted_out.png 验证快应用链路"),
+            EV_RUN_BENCHMARK, 1u
+        };
+        rc = ctx->ui->action_row(tree, 17u, &act5);
+    }
+
+    if (rc == CANOPUS_UI_OK) rc = ctx->ui->end(tree);
+    if (rc == CANOPUS_UI_OK) rc = ctx->ui->end(tree);
+    if (rc == CANOPUS_UI_OK) return ctx->ui->tree_commit(tree);
+    ctx->ui->tree_abort(tree);
+    return rc;
+}
+
+static int32_t ui_on_open(const struct canopus_context_v1 *ctx,
+                          struct canopus_ui_context_v1 *ui, void *user_data)
+{
+    (void)user_data;
+    g_fg.ctx     = ctx;
+    g_fg.ui_ctx  = ui;
+    g_fg.ui_open = 1u;
+    return render_ui(ctx, ui);
+}
+
+static int32_t ui_on_event(const struct canopus_context_v1 *ctx,
+                           struct canopus_ui_context_v1 *ui,
+                           const struct canopus_ui_event_v1 *event, void *user_data)
+{
+    (void)user_data;
+    if (!event) return CANOPUS_UI_OK;
+    if (event->type != CANOPUS_UI_EVENT_ACTIVATE &&
+        event->type != CANOPUS_UI_EVENT_VALUE_CHANGED) {
+        return CANOPUS_UI_OK;
+    }
+
+    g_fg.ui_ctx = ui;
+    if (event->event_id == EV_TOGGLE_SYS_HOOK) {
+        g_fg.sys_hook_enabled = g_fg.sys_hook_enabled ? 0u : 1u;
+        g_fg.last_capture_ms = 0u;
+    } else if (event->event_id == EV_CYCLE_RADIUS) {
+        if (g_fg.radius <= 3u) g_fg.radius = 6u;
+        else if (g_fg.radius <= 6u) g_fg.radius = 10u;
+        else g_fg.radius = 3u;
+        g_fg.last_capture_ms = 0u;
+    } else if (event->event_id == EV_TOGGLE_RIM) {
+        g_fg.rim_highlight = g_fg.rim_highlight ? 0u : 1u;
+        g_fg.last_capture_ms = 0u;
+    } else if (event->event_id == EV_OPEN_PREVIEW) {
+        fg_open_preview();
+    } else if (event->event_id == EV_RUN_BENCHMARK) {
+        o65m_fg_params_t p;
+        o65m_fg_params_default(&p);
+        p.radius        = g_fg.radius;
+        p.rim_highlight = g_fg.rim_highlight;
+        p.dark_lift     = g_fg.dark_lift;
+        (void)fg_api_capture_to_png(O65M_FG_DEFAULT_PNG_PATH, FG_CANVAS_W, FG_CANVAS_H, &p);
+    }
+    return render_ui(ctx, ui);
+}
+
+static int32_t ui_on_back(const struct canopus_context_v1 *ctx,
+                          struct canopus_ui_context_v1 *ui, void *user_data)
+{
+    (void)ctx; (void)ui; (void)user_data;
+    fg_close_preview();
+    return 1;
+}
+
+static void ui_on_close(const struct canopus_context_v1 *ctx, void *user_data)
+{
+    (void)ctx; (void)user_data;
+    fg_close_preview();
+    g_fg.ui_open = 0u;
+    g_fg.ui_ctx  = (struct canopus_ui_context_v1 *)0;
+}
+
+static const struct canopus_ui_entry_v1 s_ui_entry = {
+    sizeof(struct canopus_ui_entry_v1),
+    "液态玻璃引擎",
+    ui_on_open,
+    ui_on_event,
+    ui_on_back,
+    ui_on_close,
+    0,
+    0u,
+    0,
+    0,
+};
+
+/* --------------------------------------------------------------------------
+ * Canopus Module Lifecycle
+ * -------------------------------------------------------------------------- */
+static void fg_ensure_init(const struct canopus_context_v1 *ctx)
+{
+    if (!g_fg.initialized) {
+        fg_zero(&g_fg, (uint32_t)sizeof(g_fg));
+        g_fg.sys_hook_enabled = 1u;
+        g_fg.radius           = 6u;
+        g_fg.rim_highlight    = 0u;
+        g_fg.dark_lift        = 1u;
+        g_fg.ipc_timer_id     = -1;
+        g_fg.initialized      = 1u;
+    }
+    g_fg.ctx = ctx;
+}
+
+static int32_t fg_prepare(const struct canopus_context_v1 *ctx)
+{
+    fg_ensure_init(ctx);
+    return 0;
+}
+
+static int32_t fg_activate(const struct canopus_context_v1 *ctx)
+{
+    fg_ensure_init(ctx);
+    if (ctx && ctx->ui && ctx->ui->set_entry) {
+        (void)ctx->ui->set_entry(ctx, &s_ui_entry);
+    }
+    fg_install_fs_hook();
+    fg_publish_abi();
+
+    if (ctx && ctx->time && ctx->time->timer_create && ctx->time->timer_start) {
+        if (g_fg.ipc_timer_id < 0) {
+            g_fg.ipc_timer_id = ctx->time->timer_create(
+                ctx, FG_IPC_POLL_MS, 1, fg_poll_quickapp_ipc, (void *)0);
+            if (g_fg.ipc_timer_id >= 0) {
+                (void)ctx->time->timer_start(ctx, g_fg.ipc_timer_id);
+            }
+        }
+    }
+    return 0;
+}
+
+static int32_t fg_deactivate(const struct canopus_context_v1 *ctx)
+{
+    fg_close_preview();
+    if (g_fg.ipc_timer_id >= 0 && ctx && ctx->time) {
+        if (ctx->time->timer_stop) (void)ctx->time->timer_stop(ctx, g_fg.ipc_timer_id);
+        if (ctx->time->timer_destroy) (void)ctx->time->timer_destroy(ctx, g_fg.ipc_timer_id);
+        g_fg.ipc_timer_id = -1;
+    }
+    fg_unpublish_abi();
+    fg_uninstall_fs_hook();
+    if (ctx && ctx->ui && ctx->ui->set_entry) {
+        (void)ctx->ui->set_entry(ctx, (const struct canopus_ui_entry_v1 *)0);
+    }
+    return 0;
+}
+
+static int32_t fg_stop(const struct canopus_context_v1 *ctx)
+{
+    return fg_deactivate(ctx);
+}
+
+static int32_t fg_query(struct canopus_status_writer_v1 *writer)
+{
+    (void)writer;
+    return 0;
+}
+
+static struct canopus_module_descriptor_v1 s_descriptor = {
+    sizeof(struct canopus_module_descriptor_v1),
+    CANOPUS_ABI_MAJOR,
+    CANOPUS_ABI_MINOR,
+    0u,
+    FG_MODULE_ID,
+    FG_MODULE_VERSION,
+    "frosted-glass-o65m",
+    "",
+    fg_prepare,
+    fg_activate,
+    fg_deactivate,
+    fg_stop,
+    fg_query,
+    0,
+    0,
+};
+
+static int fg_register_self(const struct canopus_context_v1 *ctx)
+{
+    const char *tid = CANOPUS_TARGET_ID;
+    uint32_t i = 0u;
+    while (tid[i] != '\0' && i + 1u < (uint32_t)sizeof(s_descriptor.target_id)) {
+        s_descriptor.target_id[i] = (uint8_t)tid[i];
+        i++;
+    }
+    s_descriptor.target_id[i] = 0u;
+    return canopus_module_register(ctx, &s_descriptor);
+}
+
+__attribute__((constructor)) static void canopus_module_entry(
+    const struct canopus_context_v1 *ctx)
+{
+    (void)fg_register_self(ctx);
+}
+
+#ifdef CANOPUS_SUP_ET_REL_ENTRY
+int module_initialize(void *modinfo);
+int __attribute__((used)) module_initialize(void *modinfo)
+{
+    (void)modinfo;
+    return fg_register_self((const struct canopus_context_v1 *)0);
+}
+#endif

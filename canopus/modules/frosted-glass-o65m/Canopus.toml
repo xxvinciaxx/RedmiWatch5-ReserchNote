@@ -1,0 +1,33 @@
+schema = 1
+
+[module]
+id = "frosted_glass"
+version = "1.0.0"
+version_code = 1
+kind = "target"
+language = "c"
+lifecycle = "removable"
+canopus_abi = "2"
+description = "HyperOS 4 real-time Q12 frosted Gaussian blur & liquid glass engine for REDMI Watch 5 eSIM (o65m 3.110.078): hooks LVGL S: gaussian_blur_1/2.bin + S:/frosted/*.bin for system/native apps, exports /tmp/frosted_glass.abi for Canopus modules, and bridges /tmp/frosted_req.txt -> PNG for QuickApps"
+
+[build]
+sources = ["frosted_glass.c"]
+# Verified o65m 3.110.078 firmware addresses:
+#   0x61ba5650 / 0x61ba5600 = IMG_FS lv_fs_drv_t ('S' drive)
+#   0x61b8d9b8 / 0x61b8d9cc / 0x61b8d900 = _lv_global / disp_default
+#   LVGL v9 preview overlay: lv_obj_invalidate (0x609b07f1), lv_image_create (0x60aa214d),
+#                            lv_image_set_src (0x60aa2655)
+allowed_constants = [
+  "0x61ba5650",
+  "0x61ba5600",
+  "0x61b8d9b8",
+  "0x61b8d9cc",
+  "0x61b8d900",
+  "0x61b8d000",
+  "0x609b07f1",
+  "0x60aa214d",
+  "0x60aa2655",
+]
+
+[targets]
+include = ["redmi-watch-5-esim-3.110.078"]
