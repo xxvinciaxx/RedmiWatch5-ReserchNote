@@ -51,7 +51,8 @@
   - 原生资源文件统一采用 LVGL v9 `magic=0x19, cf=0x0a`（I8 调色板）或 `cf=0x10`（ARGB8888），通过 `Canopus.toml` 的 `[resources] files` 随 `.canopus` 打包至 `/data/canopus/m.<id>/`。
 - **ABI 2 模块生命周期约定（`o65m`）**：
   - `o65m` Supervisor 激活模块时直接调用 `descriptor->activate(ctx)` 而不调用 `prepare(ctx)`；所有依赖非零默认状态（如 `ipc_timer_id = -1`、`ipc_enabled = 1`、`volume_pct = 80`）的模块必须在 `activate()` 入口做幂等 `if (!prepared) prepare(ctx)` 初始化（参考 `video_player v2.1.2+`）。
-  - `mediad` (`movie_async@Video0`) 在网络流 `avformat_open_input` 探测时默认 `probesize=5,000,000`（5 MB），与 `vpu5m` 叠加会触发 `mm_heap/mm_malloc.c:330` OOM panic；网络流必须显式注入 `probesize=262144`、`analyzeduration=1000000`（参考 `video_player v2.1.3`）。
+  - `mediad` (`movie_async@Video0`) 在网络流 `avformat_open_input` 探测时默认 `probesize=5,000,000`（5 MB），与 `vpu5m` 叠加会触发 `mm_heap/mm_malloc.c:330` OOM panic；网络流必须显式注入 `probesize=262144`、`analyzeduration=1000000`（参考 `video_player v2.1.3+`）。
+  - 亮屏与电源锁 ABI（`o65m 3.110.078`）：亮屏必须调用公开封装 `screen_turn_on(const char *tag, uint32_t source)`（`0x60F0BB01`，`source = 26`），切勿直调内部 `0x60F0A5E0`（否则会无条件递增泄漏 `g_screen.refcount`，导致常亮且遮盖息屏失效）；`wakelock_create`（`0x60F0498D`）原型为 `void *wakelock_create(uint32_t level, const char *tag)`（保持亮屏 `level = 6u`）（参考 `video_player v2.1.4`）。
 - **离线资源落盘机制（已移除 `ReFetch`）**：
   - `Canopus` 已移除慢速联网下载的 `ReFetch`，改由 `.canopus` `[resources]`（`STAGE_RES_*` 蓝牙 L2 直推）及支持 Lua 表盘机型的 `canopus package --installer` 8 KB 分块流式落盘承接。
 - **HyperOS 4 风格原生前端参考模块**（位于 `Canopus/modules/`）：
@@ -62,7 +63,7 @@
   - `rec_export v1.3.0`（`canopus/modules/rec-export-o65m/`）通过 `task_create`（`0x605c8811`）+ `waitpid`（`0x605c569d`）+ `curl_main`（`0x60769255`）以 `prio = 60` 后台拉起明文 HTTP `curl -T` 上传：采用 `--limit-rate 100k` 稳态限速 + `-H "Expect:"` 跳过 `Expect: 100-continue` RTT 停顿 + `500 ms` 文件间冷却间隔 + `20 KB` 栈（防止 `bt-net` / NuttX IOB 耗尽重启；所有 `argv_curl` 字符串字面量严格保留在 `SHF_STRINGS` `.rodata.str1.1` 以通过 Canopus `elf-verifier`），并在表端提供「修改电脑接收 IP」编辑子页与基于 `failed_list.txt` 持久化的「仅导出失败的录音」重试能力（同步支持 `PUSH_FAILED` / `LIST_FAILED` 蓝牙命令），并在 `v1.3.0` 中配合 `rec_server.py` `/upload_status/<name>?size=<N>` 与 `.part` + `Content-Range`（`curl -C <offset> -T`）实现大文件断点续传、已传秒过与动态 `--max-time`（300–7200 s）。
   - 宿主机/Termux 零依赖中转 [`rec_export_server/rec_server.py`](../rec_export_server/rec_server.py) 除 `/upload/<name>` 与 `/files/<name>` 外，新增 `/videos/<name>`（`GET`/`HEAD` + `Accept-Ranges: bytes` / `206 Partial Content`）、`/videos.json` 与 `/proxy?url=<http_or_https_url>` TLS 卸载流式转发（默认仅允许 `127.0.0.1`/`::1` 回环访问以适配 Termux `bt-net`，局域网需显式传 `--allow-lan-proxy`）。
 
-### 2. 硬件视频播放器（`video_player v2.1.3+`）跨应用调用、码流规范与在线视频客户端架构
+### 2. 硬件视频播放器（`video_player v2.1.4+`）跨应用调用、码流规范与在线视频客户端架构
 
 完整 IPC 协议与 JS SDK 参见 [`canopus/modules/video-player-o65m/README.md`](../canopus/modules/video-player-o65m/README.md) 与实战样例 [`iptv_quickapp/`](../iptv_quickapp/)。
 
@@ -81,7 +82,7 @@
 1. **模块升级后必须重启手表**：Canopus Supervisor（`CAN-P0-005`）不支持对已常驻内存的模块做热替换。通过商店或 `canopus-push` 升级 `video_player` 后，必须重启一次手表才会加载新版 ELF（可通过 `vp_status.json` 的 `version` 字段核对）。
 2. **严格遵守内存预算（`vpu5m` 5 MB 堆）**：播放期间 `video_player` 会动态切出 5 MB Non-Cacheable MPU 堆给 Hantro VPU。前台快应用应保持轻量（避免缓存大图/超大列表），并在 `onBackPress` / `onHide` / `onDestroy` 中**务必调用 `stop` / `destroy()`** 释放浮层与 VPU 堆，同时开启 `ttl_sec`（建议 `10–20 s`）防快应用异常退出后残留僵尸浮层。
 3. **网络流探测内存限制（`v2.1.3+` 已内置）**：`mediad`（`movie_async@Video0`）对网络流默认 `probesize = 5 MB`，与 `vpu5m` 叠加会触发 `mm_malloc` OOM panic。`v2.1.3+` 已自动为所有网络流注入 `probesize=262144` 与 `analyzeduration=1000000`，业务侧无需重复配置，但升级后切记重启生效。
-4. **退场保护**：停止播放前必须先同步执行 `media_graph_send_command("devsink@display", "flush", "eos", NULL, 0)` 再调 `lvx_video_stop`，并在 `1500 ms` 后恢复 MPU Cacheable 属性——通过 `video_player` IPC `stop` 调用已自动保证该顺序。
+4. **退场与亮屏锁保护（`v2.1.4+`）**：停止播放前必须先同步执行 `media_graph_send_command("devsink@display", "flush", "eos", NULL, 0)` 再调 `lvx_video_stop`，并在 `1500 ms` 后恢复 MPU Cacheable 属性；`v2.1.4+` 已修复 `screen_turn_on` / `wakelock_create` 签名并在 `pause` / `eof` / `stop` 时自动释放亮屏锁，恢复正常自动息屏与遮盖息屏。
 
 #### 2.3 推荐编码格式与码流规格（Hantro x170 VPU + `o65m`）
 

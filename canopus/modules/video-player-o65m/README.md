@@ -1,4 +1,4 @@
-# video_player v2.1.3 — 快应用硬解视频播放能力（o65m 3.110.078）
+# video_player v2.1.4 — 快应用硬解视频播放能力（o65m 3.110.078）
 
 `video_player.ko` 是面向小米 Vela 快应用的**原生硬件视频播放服务**（Hantro x170 VPU + VG-Lite 2D GPU + `/dev/audio/pcm0p` 音画同步 + 动态 MPU Non-Cacheable VPU 堆）。快应用无需修改固件、无需 `.wasm` 桥接，通过 `@system.file` 即可零拷贝调起全屏或指定区域 `(x, y, w, h)` 的本地文件或网络码流硬解播放。
 
@@ -28,7 +28,7 @@
 
 ## 状态回传（`vp_status.json`）
 ```json
-{"service":"video_player","version":"2.1.3","seq":1,"state":"playing","pos":12,"dur":60,"vol":80,"loop":0,"x":0,"y":0,"w":432,"h":514,"err":0,"msg":"ok"}
+{"service":"video_player","version":"2.1.4","seq":1,"state":"playing","pos":12,"dur":60,"vol":80,"loop":0,"x":0,"y":0,"w":432,"h":514,"err":0,"msg":"ok"}
 ```
 `state` 取值：`idle` | `loading` | `playing` | `paused` | `eof` | `exiting` | `error`（直播网络流的 `dur` 为 `0`）。
 
@@ -68,7 +68,7 @@ onHide() { this.vp.destroy() }
 onDestroy() { this.vp.destroy() }
 ```
 
-## B 站 / 防盗链 HTTPS 流与码流规范（v2.1.3）
+## B 站 / 防盗链 HTTPS 流与码流规范（v2.1.4）
 `o65m` 固件仅内置 **H.264 硬解（`h264_mcvdec`）+ AAC（`libfdk_aac`）** 且 `Video0` 为单输入管线，因此 B 站 `playurl` 推荐使用 **`fnval=1` 单文件 MP4**（默认 `qn=16` 360P，高画质 `qn=32` 480P）：
 
 ```js
@@ -82,8 +82,9 @@ this.vp.play({
 })
 ```
 
-## 码流规范与稳定性注意事项（v2.1.3）
+## 码流规范与稳定性注意事项（v2.1.4）
 - **升级生效**：通过商店或 `canopus-push` 升级模块后**必须重启一次手表**，Supervisor 才会加载新版 ELF（可通过 `vp_status.json` 的 `version` 核对）。
+- **亮屏锁与息屏修复（`v2.1.4+`）**：修正 `screen_turn_on`（`0x60F0BB01`, `source=26`）与 `wakelock_create(6u, "vp_svc")`（`0x60F0498D`）调用，避免泄漏 `g_screen.refcount` 导致退出播放后持续常亮及遮盖息屏失效；暂停（`pause`）或播完（`eof`）时自动释放亮屏锁，恢复/重播时再重新获取。
 - **网络探测防 OOM（`v2.1.3+`）**：所有网络流自动注入 `probesize=262144`、`analyzeduration=1000000`，避免 `mediad` 默认 5 MB 探测缓冲与 `vpu5m` 叠加触发 OOM panic。
 - **推荐码流**：H.264 Baseline/Main（8-bit `yuv420p`）+ AAC-LC（44.1/48 kHz），分辨率 `360p/480p`（贴合 `432×514` 屏）；`bt-net` 在线流总码率控制在 **`300–600 kbps`**，本地 MP4 建议加 `-movflags +faststart`。不支持 H.265/AV1 与 DASH 音视频分离双流。
 - **HTTPS 客户端推荐架构**：B 站等 HTTPS 站点除直接喂 `fnval=1&qn=16`（360P 单文件 MP4）外，更推荐（1）用固件内置 `curl`（`--limit-rate 100k`）先缓存到 `internal://cache/` 再本地零 TLS 播放，或（2）经手机 Termux `rec_server.py /proxy` 完成 TLS 卸载后走明文 `bt-net` 流式硬解。更多细节见 [`docs/DEVELOPER_GUIDE.md`](../../../docs/DEVELOPER_GUIDE.md)。

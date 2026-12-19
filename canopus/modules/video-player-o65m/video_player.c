@@ -22,7 +22,7 @@
 #include "canopus_ui.h"
 
 #define VP_MODULE_ID      "video_player"
-#define VP_MODULE_VERSION "2.1.3"
+#define VP_MODULE_VERSION "2.1.4"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -73,9 +73,14 @@
 #ifndef FW_WAKELOCK_RELEASE
 #define FW_WAKELOCK_RELEASE            0x60f04badu
 #endif
+/* Public screen_turn_on(tag, source) wrapper at 0x60F0BB00 (Thumb 0x60F0BB01)
+ * checks g_screen.refcount before calling internal 0x60F0A5E0 so it never
+ * leaks g_screen.refcount or breaks auto-sleep / palm-cover-to-sleep. */
 #ifndef FW_SCREEN_TURN_ON
-#define FW_SCREEN_TURN_ON              0x60f0a5e1u
+#define FW_SCREEN_TURN_ON              0x60f0bb01u
 #endif
+#define VP_WAKELOCK_LEVEL_KEEP_ON      6u
+#define VP_SCREEN_SOURCE_WAKELOCK      26u
 
 /* LVGL v9 core */
 #ifndef FW_LV_LAYER_TOP
@@ -183,9 +188,9 @@ typedef void *(*fn_opendir_t)(const char *);
 typedef const uint8_t *(*fn_readdir_t)(void *);
 typedef int (*fn_closedir_t)(void *);
 
-typedef void *(*fn_wakelock_create_t)(const char *, int, uint32_t);
+typedef void *(*fn_wakelock_create_t)(uint32_t, const char *);
 typedef void (*fn_wakelock_op_t)(void *);
-typedef int (*fn_screen_turn_on_t)(const char *);
+typedef void (*fn_screen_turn_on_t)(const char *, uint32_t);
 
 typedef void *(*fn_lv_layer_top_t)(void *);
 typedef void *(*fn_lv_obj_create_t)(void *, const void *);
@@ -648,18 +653,21 @@ static uint32_t vp_probe_mp4_duration(const char *path)
 static void vp_acquire_wakelock(void)
 {
     if (!g_vp.wakelock) {
-        g_vp.wakelock = CALL_FW(fn_wakelock_create_t, FW_WAKELOCK_CREATE)("vp_svc", 1, 0u);
+        g_vp.wakelock = CALL_FW(fn_wakelock_create_t, FW_WAKELOCK_CREATE)(
+            VP_WAKELOCK_LEVEL_KEEP_ON, "vp_svc");
     }
     if (g_vp.wakelock && !g_vp.wakelock_held) {
         CALL_FW(fn_wakelock_op_t, FW_WAKELOCK_ACQUIRE)(g_vp.wakelock);
         g_vp.wakelock_held = 1u;
     }
-    (void)CALL_FW(fn_screen_turn_on_t, FW_SCREEN_TURN_ON)("video_player");
+    CALL_FW(fn_screen_turn_on_t, FW_SCREEN_TURN_ON)(
+        "video_player", VP_SCREEN_SOURCE_WAKELOCK);
 }
 
 static void vp_release_wakelock(void)
 {
-    if (g_vp.wakelock && g_vp.wakelock_held && !g_vp.is_playing) {
+    if (g_vp.wakelock && g_vp.wakelock_held &&
+        (!g_vp.is_playing || g_vp.is_paused || g_vp.is_eof)) {
         CALL_FW(fn_wakelock_op_t, FW_WAKELOCK_RELEASE)(g_vp.wakelock);
         g_vp.wakelock_held = 0u;
     }
@@ -869,6 +877,9 @@ static void vp_seek_abs(int32_t target)
     /* Verified at 0x60aaeb80: lvx_video_seek multiplies arg by 1000 (unit = seconds) */
     (void)CALL_FW(fn_lvx_video_u32_t, FW_LVX_VIDEO_SEEK)(g_vp.video_obj, (uint32_t)target);
     g_vp.is_eof = 0u;
+    if (g_vp.is_playing && !g_vp.is_paused) {
+        vp_acquire_wakelock();
+    }
     g_vp.hud_idle_ticks = 0u;
     vp_update_hud_now();
 }
@@ -887,6 +898,7 @@ static void vp_set_paused(uint32_t pause)
     if (pause && !g_vp.is_paused) {
         if (CALL_FW(fn_lvx_video_op_t, FW_LVX_VIDEO_PAUSE)(g_vp.video_obj) == 0) {
             g_vp.is_paused = 1u;
+            vp_release_wakelock();
             if (g_vp.lbl_play_pause) {
                 CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_vp.lbl_play_pause, "继续");
             }
@@ -895,6 +907,7 @@ static void vp_set_paused(uint32_t pause)
         if (CALL_FW(fn_lvx_video_op_t, FW_LVX_VIDEO_RESUME)(g_vp.video_obj) == 0) {
             g_vp.is_paused = 0u;
             g_vp.is_eof = 0u;
+            vp_acquire_wakelock();
             if (g_vp.lbl_play_pause) {
                 CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_vp.lbl_play_pause, "暂停");
             }
@@ -1428,6 +1441,7 @@ static void vp_diag_tick_cb(void *timer)
     /* Handle EOF when non-looping */
     if ((g_vp.media_ev_mask & (1u << 4)) != 0u && !g_vp.loop_enabled && !g_vp.is_eof) {
         g_vp.is_eof = 1u;
+        vp_release_wakelock();
         vp_update_hud_now();
         vp_ipc_write_status();
     }

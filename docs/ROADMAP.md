@@ -11,7 +11,7 @@
 | 定位与导航 | GNSS 全套修复（GPS 零值过滤 + 海拔 + EPO） | 已发布 (`v1.2.13`) | 实机窗边 14 秒定位成功，修复快应用 `system.geolocation` 静止/无 GST 时丢帧与海拔锁死 |
 | 防变砖保护 | 两级安全模式 + 错峰启动 | 已发布 (`v1.2.0+`) | +30s 错峰启动、单组件 `.loading` 自愈、90 秒内连续 2 次异常重启自动熔断至纯净原厂状态 |
 | Canopus 生态 | Supervisor + Native Manager + 模块商店 | 已发布 | 完整移植 Canopus 至 `o65m`，支持表端 `com.canopus.store` 一键校验安装与 Cloudflare Pages 主源分发 |
-| 影音与导出 | `video_player v2.1.3` + `iptv_quickapp` | 已发布 | Hantro x170 硬解 + VG-Lite 渲染 + File IPC 嵌入式硬解播放服务 |
+| 影音与导出 | `video_player v2.1.4` + `iptv_quickapp` | 已发布 | Hantro x170 硬解 + VG-Lite 渲染 + File IPC 嵌入式硬解播放服务（`v2.1.4` 修复亮屏引用计数泄漏与遮盖息屏） |
 | 影音与导出 | `rec_export v1.3.0` + Termux 明文 HTTP 影音中转站 | 已完成 (`v1.3.0`) | `100 KB/s` 稳态限速 + `500 ms` 批次冷却防 `bt-net` IOB 溢出，跳过 `Expect: 100-continue`，新增手表端直改电脑 IP 子页、大文件断点续传（`curl -C` + `.part` + 已传秒过）、「仅导出失败的录音」持久化重试（`PUSH_FAILED`/`LIST_FAILED`）、`/videos/`（Range 206）明文视频托管与 `/proxy` TLS 卸载代理 |
 | 性能与体验 | `cpu_freq v1.3.1` + `ui_boost v2.4` + `scrollbar` | 已发布 | eSIM 安全 `500 MHz` 动态升频（息屏零唤醒）、原生 LVGL 滚动条解锁 |
 | 健康监测 | `hrv_daemon.wasm` + `com.hrv.o65m` + 趋势看板 | 已发布 | 独立沙箱 HRV 后台引擎 + 零后台薄 UI 快应用 + Docker 一键趋势看板 |
