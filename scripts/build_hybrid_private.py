@@ -4,23 +4,29 @@
 Takes the already-built `private` OTA zip (preserving 100% of its `vela_ap.bin`,
 `vela_sensor.bin`, `vela_quickapp.bin` HRV/debloat/Canopus/GNSS/private patches)
 and upgrades its 4 asset partitions with Xiaomi Watch 5 eSIM HyperOS 4 (`grasslte`)
-MCU assets + all verified optimizations:
-  - `vela_misc.bin`   : 16 remastered HyperOS 4 system sounds
-  - `vela_font.bin`   : MiSans v4.009 + SportVF + MiClockCondensed (~8.5 MB saved)
-  - `vela_system.bin` : 57-frame 464x464 RLE-I8 HyperOS 4 charging animation
-  - `vela_app.bin`    : 51 in-place HyperOS 4 EGMI icons + `--uncompress-hot-ui`
-                        (66 <=96px hot UI icons zero-CPU-decompression optimization)
+MCU assets + optional Redmi Watch 7 (`q65`, HyperOS 4.100.125) native 432x514
+assets + all verified optimizations:
+  - `vela_misc.bin`   : 16 remastered HyperOS 4 system sounds (`grasslte`)
+                        + optional `q65` ca-certificates.crt, 93 zoneinfo, 10 run_course
+  - `vela_font.bin`   : MiSans v4.009 + SportVF + MiClockCondensed (~8.5 MB saved;
+                        always kept from `grasslte`, never downgraded to `q65` v2.000)
+  - `vela_system.bin` : 57-frame 464x464 RLE-I8 HyperOS 4 charging animation (`grasslte`)
+                        + optional 100 `q65` native WhatsApp icons (LZ4 -> raw I8)
+  - `vela_app.bin`    : optional 506 `q65` native 432x514 EGMI icons (LZ4 -> RLE-I8)
+                        + 51 `grasslte` HyperOS 4 launcher icons
+                        + `--uncompress-hot-ui` / `--uncompress-widgets`
 
 If `--grasslte` (`mcu_res_ota.zip`) is missing, automatically fetches ONLY the
 `mcu_res_ota.zip` entry (~286 MB) from the official Xiaomi CDN OTA zip via HTTP
 Range requests (avoiding downloading the full ~2 GB Wear OS image).
+If `--q65` is supplied and missing, automatically downloads the Redmi Watch 7
+firmware (`q65_fw.bin`) from `--q65-url`.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
-import shutil
 import struct
 import subprocess
 import sys
@@ -33,6 +39,12 @@ from pathlib import Path
 DEFAULT_GRASSLTE_OTA_URL = (
     "https://miwear.cdn.orig.bigota.d.miui.com/OS4.0.196.0.VOFAECNXM/"
     "grasslte-ota_full-OS4.0.196.0.VOFAECNXM-user-15.0-ea4b8667d5.zip"
+)
+DEFAULT_Q65_FW_URL = (
+    "https://iot-ota-cdn.io.mi.com/miio_fw/"
+    "46539e469851a7cd1a1c099f5e15679a_upd_miwear.watch.q65.bin"
+    "?GalaxyAccessKeyId=5721718224520&Expires=1813203758350"
+    "&Signature=6D9mTDnTdvw6YCkkVlCE2+kJRQo="
 )
 HTTP_UA = "Mozilla/5.0 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)"
 REPLACE_PARTITIONS = ("vela_misc.bin", "vela_font.bin", "vela_system.bin", "vela_app.bin")
@@ -170,7 +182,7 @@ def repack_hybrid_ota(private_zip: Path, patched_dir: Path, out_zip: Path) -> No
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Build hybrid-private o65m OTA zip combining private build + HyperOS 4 assets & optimizations."
+        description="Build hybrid-private o65m OTA zip combining private build + HyperOS 4 (grasslte + optional q65) assets & optimizations."
     )
     parser.add_argument("--private-zip", type=Path, required=True, help="Input private OTA zip")
     parser.add_argument(
@@ -183,6 +195,17 @@ def main() -> int:
         "--grasslte-url",
         default=DEFAULT_GRASSLTE_OTA_URL,
         help="Remote official grasslte full OTA URL for HTTP Range extraction when --grasslte is absent",
+    )
+    parser.add_argument(
+        "--q65",
+        type=Path,
+        default=None,
+        help="Optional path to Redmi Watch 7 (q65) firmware ZIP or vela_resource.bin; auto-downloaded if missing",
+    )
+    parser.add_argument(
+        "--q65-url",
+        default=DEFAULT_Q65_FW_URL,
+        help="Remote official Redmi Watch 7 (q65) firmware URL when --q65 is provided but absent locally",
     )
     parser.add_argument("--output", type=Path, required=True, help="Output hybrid-private OTA zip")
     parser.add_argument(
@@ -205,6 +228,7 @@ def main() -> int:
 
     scripts_dir = Path(__file__).resolve().parent
     port_script = scripts_dir / "port_hyperos4_assets.py"
+    q65_script = scripts_dir / "port_q65_assets.py"
     egmi_script = scripts_dir / "egmi_res_tool.py"
 
     with tempfile.TemporaryDirectory(prefix="o65m_hybrid_private_") as td:
@@ -212,6 +236,7 @@ def main() -> int:
         patched_dir = work / "patched_bins"
         patched_dir.mkdir(parents=True, exist_ok=True)
 
+        # 1) Layer grasslte HyperOS 4 assets (16 sounds, MiSans v4.009, 57-frame charging)
         subprocess.run(
             [
                 sys.executable,
@@ -229,12 +254,38 @@ def main() -> int:
             check=True,
         )
 
+        # 2) Optional: Layer Redmi Watch 7 (q65) native 432x514 HyperOS 4 assets
+        #    (506 EGMI icons -> vela_app.bin, 100 WhatsApp icons -> vela_system.bin,
+        #     ca-certificates/zoneinfo/run_course -> vela_misc.bin; keeps grasslte MiSans v4.009)
+        app_input: Path = args.private_zip
+        if args.q65 is not None:
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(q65_script),
+                    "--q65",
+                    str(args.q65),
+                    "--q65-url",
+                    args.q65_url,
+                    "--o65m",
+                    str(args.private_zip),
+                    "--in-place-bins-dir",
+                    str(patched_dir),
+                    "--patch-egmi",
+                    "--patch-whatsapp",
+                    "--patch-misc",
+                ],
+                check=True,
+            )
+            app_input = patched_dir / "vela_app.bin"
+
+        # 3) Layer grasslte launcher icons + zero-CPU-decompression hot-UI / widget optimization
         egmi_cmd = [
             sys.executable,
             str(egmi_script),
             "patch-icons",
             "--o65m",
-            str(args.private_zip),
+            str(app_input),
             "--grasslte",
             str(args.grasslte),
             "--out",

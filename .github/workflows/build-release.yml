@@ -16,6 +16,10 @@ on:
         description: "Optional direct URL for HyperOS 4 grasslte full OTA zip (defaults to official Xiaomi CDN OS4.0.196.0.VOFAECNXM)"
         required: false
         default: ""
+      q65_url:
+        description: "Optional direct URL for Redmi Watch 7 (q65) HyperOS 4.100.125 firmware (defaults to official Xiaomi IoT CDN)"
+        required: false
+        default: ""
       publish_release:
         description: "Publish a GitHub Release from this manual run"
         required: false
@@ -135,19 +139,30 @@ jobs:
           path: .cache/hyperos4_mcu
           key: hyperos4-grasslte-mcu-OS4.0.196.0.VOFAECNXM
 
+      - name: Cache HyperOS 4 q65 firmware (Redmi Watch 7 4.100.125)
+        uses: actions/cache@v4
+        with:
+          path: .cache/hyperos4_q65
+          key: hyperos4-q65-4.100.125
+
       - name: Build HyperOS 4 hybrid firmwares (clean-os4, hybrid-private, hybrid-dangerous)
         env:
           HYPEROS4_URL: ${{ inputs.hyperos4_url }}
+          Q65_URL: ${{ inputs.q65_url }}
         run: |
           python3 -m pip install --quiet pillow
           EXTRA_ARGS=()
           if [ -n "$HYPEROS4_URL" ]; then
             EXTRA_ARGS+=(--grasslte-url "$HYPEROS4_URL")
           fi
+          if [ -n "$Q65_URL" ]; then
+            EXTRA_ARGS+=(--q65-url "$Q65_URL")
+          fi
           # 1) Build public stable HyperOS 4 hybrid clean variant (debloat + Canopus + GNSS, no HRV / no debug / stock CPU)
           python3 scripts/build_hybrid_private.py \
             --private-zip out/3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip \
             --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
+            --q65 .cache/hyperos4_q65/q65_fw.bin \
             --output out/3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip \
             --no-externalize-breath \
             "${EXTRA_ARGS[@]}"
@@ -155,6 +170,7 @@ jobs:
           python3 scripts/build_hybrid_private.py \
             --private-zip out/3.110.078_o65m_hrv_debloat_canopus_gnss_mod-private.zip \
             --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
+            --q65 .cache/hyperos4_q65/q65_fw.bin \
             --output out/3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-private.zip \
             --no-externalize-breath \
             "${EXTRA_ARGS[@]}"
@@ -163,6 +179,7 @@ jobs:
           python3 scripts/build_hybrid_private.py \
             --private-zip out/3.110.078_o65m_hrv_debloat_canopus_gnss_mod-dangerous-base.zip \
             --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
+            --q65 .cache/hyperos4_q65/q65_fw.bin \
             --output out/3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-dangerous.zip \
             --export-external-dir external_res \
             "${EXTRA_ARGS[@]}"
