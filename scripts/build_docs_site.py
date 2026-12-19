@@ -948,7 +948,7 @@ def render_releases_page(github_repo: str, ver: str) -> str:
         <div>
           <h1 style="margin:0 0 6px;font-size:25px;">固件与增量包下载（{html.escape(ver)}）</h1>
           <p style="margin:0;color:var(--muted);font-size:14.5px;">
-            首次刷机或跨大版本请下载<strong>全量包（GitHub Releases）</strong>；已在 <code>3.110.078</code> 上升级或切换版本，优先使用下方<strong>本站直连托管的增量包（&lt; 25 MiB）</strong>。
+            <strong>一句话选包</strong>：纯净原厂 <code>3.110.078</code> 首次刷入选 <strong>DDelta</strong>（0.8–8 MB）；已在魔改版上升级、降级或互切常规变体一律选 <strong>Slim</strong>（12–19 MB，不丢数据）；首次保底或从 <code>hybrid</code> 退回常规版请下载<strong>全量包（GitHub Releases）</strong>。
           </p>
         </div>
         <a class="rel-btn-sec" href="{gh_latest}" target="_blank" rel="noopener">前往 GitHub Releases 全部资产 →</a>
@@ -967,7 +967,7 @@ def render_releases_page(github_repo: str, ver: str) -> str:
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
         <div>
           <h2 style="margin:0 0 4px;font-size:20px;">二、增量更新包（本站直连下载）</h2>
-          <p style="margin:0;color:var(--muted);font-size:14px;">单文件严格 &lt; 25 MiB，由本站直接托管分发：<code>slim</code>（12–19 MB）支持任意 3.110.078 魔改版互刷；<code>ddelta</code>（0.8–8 MB）适合原厂 3.110.078 极速差分升级。</p>
+          <p style="margin:0;color:var(--muted);font-size:14px;">单文件严格 &lt; 25 MiB，由本站直接托管分发：<code>slim</code>（12–19 MB）支持任意 tag 升降级与常规变体互切（<code>hybrid</code> 退回普通版除外）；<code>ddelta</code>（0.8–8 MB）<strong>仅限纯净原厂 3.110.078 首次刷入</strong>，已在魔改版上会校验失败自动退出。</p>
         </div>
         <div class="tab-group" id="ota-mode-tabs">
           <button class="tab-btn active" data-mode="" type="button">全部</button>
