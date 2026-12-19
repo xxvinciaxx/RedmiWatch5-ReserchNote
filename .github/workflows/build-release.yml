@@ -288,6 +288,12 @@ jobs:
           test -f "release_assets/frosted_glass-${FROSTED_GLASS_VER}.canopus"
           MOTION_VG_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/motion-vg-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/motion_vg-${MOTION_VG_VER}.canopus"
+          SLEEP_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/sleep-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          test -f "release_assets/sleep_h4-${SLEEP_H4_VER}.canopus"
+          PRESSURE_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/pressure-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          test -f "release_assets/pressure_h4-${PRESSURE_H4_VER}.canopus"
+          BREATH_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/breath-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          test -f "release_assets/breath_h4-${BREATH_H4_VER}.canopus"
 
       - name: Build Canopus Store manifest & Cloudflare Pages bundle
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
@@ -418,6 +424,9 @@ jobs:
           - `rec_export-__REC_EXPORT_VER__.canopus`：**录音机高速导出服务** — 新增表端「录音导出」页面一键经 `bt-net` 高速推送（`100–150 KB/s`，提速 5–7 倍），配合零依赖 Python 接收端（`rec_export_server/rec_server.py`，支持安卓 Termux 户外离线直收或电脑接收，无需 Docker，详见 `rec_export_server/README.md` 零基础教程），并 100% 兼容原 CanopusConnect BLE L2 `0x43` 插件拉取与删除。
           - `frosted_glass-__FROSTED_GLASS_VER__.canopus`：**HyperOS 4 实时液态玻璃引擎** — 零刷机移植红米手表 7（`q65`）原版 Q12 线性空间高斯模糊查找表，链式 Hook LVGL `S:` 实时拦截 `gaussian_blur_1/2.bin` 并提供 `S:/frosted/{screen,card,light,heavy}.bin`，同时通过 `/tmp/frosted_glass.abi`（Canopus 共享 ABI）与 `/tmp/frosted_req.txt`（快应用纯 C 无压缩 PNG 桥接）向三大生态开放实时模糊能力，内置表端液态玻璃卡片预览与压测。
           - `motion_vg-__MOTION_VG_VER__.canopus`：**VelaMotion 硬件矢量与弹簧物理动效引擎** — 基于 Vivante VG-Lite 2.5D 硬件矢量 GPU + 可打断阻尼弹簧物理（目标 60 FPS），支持 `.vmot` 预编译三次贝塞尔形变（附 `scripts/svg2vmot.py` SVG 编译器）、联动 `frosted_glass` 液态玻璃灵动胶囊，并通过 `/tmp/motion_vg.abi` 与 `/tmp/motion_req.txt` 向 Canopus 模块与快应用开放能力。
+          - `sleep_h4-__SLEEP_H4_VER__.canopus`：**HyperOS 4 睡眠（前端测试）** — 直接读取原厂睡眠分期与 HRV 数据（不修改原厂算法），提供 HyperOS 4 视觉前端与桌面图标，上架商店收集实机使用反馈。
+          - `pressure_h4-__PRESSURE_H4_VER__.canopus`：**HyperOS 4 压力（前端测试）** — 直接读取原厂压力分布与趋势数据并呈现四档状态卡片与桌面图标，上架商店收集实机使用反馈。
+          - `breath_h4-__BREATH_H4_VER__.canopus`：**HyperOS 4 呼吸（前端测试）** — 独立呼吸引导前端（4-4 / 4-7-8 / 5-5 节律 + 阶段震动引导）与桌面图标，资源外置 `/data` 不占 app 分区，上架商店收集实机使用反馈。
 
           #### 4. 其他配套文件与 Docker 面板
 
@@ -463,6 +472,9 @@ jobs:
           - **Optional Canopus Module — High-Speed Stock Voice Recording Exporter**: `rec_export-__REC_EXPORT_VER__.canopus` (CI-built from `canopus/modules/rec-export-o65m/`; adds on-watch Canopus Manager UI and low-priority `bt-net` HTTP PUT push at 100–150 KB/s to the zero-dependency Python receiver `rec_export_server/rec_server.py` on Android Termux or PC without Docker, while preserving 100% CanopusConnect BLE L2 `0x43` fallback compatibility)
           - **Optional Canopus Module — HyperOS 4 Real-Time Q12 Frosted Glass Engine**: `frosted_glass-__FROSTED_GLASS_VER__.canopus` (CI-built from `canopus/modules/frosted-glass-o65m/`; zero-firmware-patch port of Redmi Watch 7 `q65` Q12 linear-space Gaussian blur LUTs with live `disp->buf_act` capture, chained LVGL `S:` hook for `gaussian_blur_1/2.bin` & `S:/frosted/*.bin`, `/tmp/frosted_glass.abi` shared Canopus ABI, and `/tmp/frosted_req.txt` → pure-C PNG bridge for QuickApps)
           - **Optional Canopus Module — VelaMotion Hardware Vector & Spring Physics Engine**: `motion_vg-__MOTION_VG_VER__.canopus` (CI-built from `canopus/modules/motion-vg-o65m/`; 60 FPS target, Vivante VG-Lite hardware cubic-Bezier `.vmot` morphing + interruptible damped spring physics + `frosted_glass` Liquid Glass capsule fusion + `/tmp/motion_vg.abi` & `/tmp/motion_req.txt` Dynamic Pill bridge; includes pure-Python `scripts/svg2vmot.py` SVG compiler)
+          - **Optional Canopus Module — HyperOS 4 Sleep Frontend (Preview)**: `sleep_h4-__SLEEP_H4_VER__.canopus` (CI-built from `canopus/modules/sleep-h4-o65m/`; reads stock sleep stage & HRV data with HyperOS 4 UI & launcher icon)
+          - **Optional Canopus Module — HyperOS 4 Pressure Frontend (Preview)**: `pressure_h4-__PRESSURE_H4_VER__.canopus` (CI-built from `canopus/modules/pressure-h4-o65m/`; reads stock stress distribution & trend data with 4-tier cards & launcher icon)
+          - **Optional Canopus Module — HyperOS 4 Breath Frontend (Preview)**: `breath_h4-__BREATH_H4_VER__.canopus` (CI-built from `canopus/modules/breath-h4-o65m/`; standalone guided breathing with 4-4/4-7-8/5-5 rhythms, haptic pacing & external `/data` resources)
           - **Cycling Shortcut Watchface**: `vital_flow_cycling_hr_120917345996.bin` (活力骑行，指南针位一键开启心率广播并直达户外骑行)
           - **Canopus Store QuickApp & Native Bridge**: `com.canopus.store.release.*.rpk`, `canopus_store_bridge.wasm` & `canopus_manifest.json` (on-watch lightweight module store with SHA-256 verification, Cloudflare Pages primary catalog `https://canopus-store-o65m.pages.dev/manifest.json` + GitHub Releases fallback; `canopus_store_bridge.wasm` is pre-baked into all `canopus` firmwares with zero screen-off wakeups to auto-install/activate modules via `/dev/canopus`)
           - **HRV QuickApp**: `com.hrv.o65m.release.*.rpk` (Zero-BG Thin UI: dedicated HRV-only UI decoupled from the debug bridge; pre-baked into `_hrv_` firmwares alongside `hrv_daemon.wasm` via `hrv_live.json` / `hrv_history.jsonl` / `hrv_cmd.txt`, supports history review & LAN/bt-net export; the `hrv_engine` Canopus module has been retired in favor of pre-baked `hrv_daemon.wasm`)
@@ -483,7 +495,10 @@ jobs:
           REC_EXPORT_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/rec-export-o65m/Canopus.toml", "rb"))["module"]["version"])')
           FROSTED_GLASS_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/frosted-glass-o65m/Canopus.toml", "rb"))["module"]["version"])')
           MOTION_VG_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/motion-vg-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          sed -i "s/__TAG__/${TAG}/g; s/__CPU_FREQ_VER__/${CPU_FREQ_VER}/g; s/__VIDEO_PLAYER_VER__/${VIDEO_PLAYER_VER}/g; s/__SCROLLBAR_VER__/${SCROLLBAR_VER}/g; s/__VGLITE_DEMO_VER__/${VGLITE_DEMO_VER}/g; s/__EXT_RES_VER__/${EXT_RES_VER}/g; s/__REC_EXPORT_VER__/${REC_EXPORT_VER}/g; s/__FROSTED_GLASS_VER__/${FROSTED_GLASS_VER}/g; s/__MOTION_VG_VER__/${MOTION_VG_VER}/g" release_notes.md
+          SLEEP_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/sleep-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          PRESSURE_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/pressure-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          BREATH_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/breath-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          sed -i "s/__TAG__/${TAG}/g; s/__CPU_FREQ_VER__/${CPU_FREQ_VER}/g; s/__VIDEO_PLAYER_VER__/${VIDEO_PLAYER_VER}/g; s/__SCROLLBAR_VER__/${SCROLLBAR_VER}/g; s/__VGLITE_DEMO_VER__/${VGLITE_DEMO_VER}/g; s/__EXT_RES_VER__/${EXT_RES_VER}/g; s/__REC_EXPORT_VER__/${REC_EXPORT_VER}/g; s/__FROSTED_GLASS_VER__/${FROSTED_GLASS_VER}/g; s/__MOTION_VG_VER__/${MOTION_VG_VER}/g; s/__SLEEP_H4_VER__/${SLEEP_H4_VER}/g; s/__PRESSURE_H4_VER__/${PRESSURE_H4_VER}/g; s/__BREATH_H4_VER__/${BREATH_H4_VER}/g" release_notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release_assets/* --clobber
             gh release edit "$TAG" -F release_notes.md
@@ -744,6 +759,18 @@ jobs:
           "$CANOPUS_BIN" build --manifest canopus/modules/motion-vg-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/motion-vg-o65m/Canopus.toml \
             --output "out_canopus/motion_vg-${MOTION_VG_VER}.canopus"
+          SLEEP_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/sleep-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          "$CANOPUS_BIN" build --manifest canopus/modules/sleep-h4-o65m/Canopus.toml
+          "$CANOPUS_BIN" package --manifest canopus/modules/sleep-h4-o65m/Canopus.toml \
+            --output "out_canopus/sleep_h4-${SLEEP_H4_VER}.canopus"
+          PRESSURE_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/pressure-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          "$CANOPUS_BIN" build --manifest canopus/modules/pressure-h4-o65m/Canopus.toml
+          "$CANOPUS_BIN" package --manifest canopus/modules/pressure-h4-o65m/Canopus.toml \
+            --output "out_canopus/pressure_h4-${PRESSURE_H4_VER}.canopus"
+          BREATH_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/breath-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          "$CANOPUS_BIN" build --manifest canopus/modules/breath-h4-o65m/Canopus.toml
+          "$CANOPUS_BIN" package --manifest canopus/modules/breath-h4-o65m/Canopus.toml \
+            --output "out_canopus/breath_h4-${BREATH_H4_VER}.canopus"
           ls -lh out_canopus/
 
       - name: Upload Canopus module artifact

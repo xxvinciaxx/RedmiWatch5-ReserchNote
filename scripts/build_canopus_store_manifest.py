@@ -71,6 +71,24 @@ MODULE_DISPLAY_META: dict[str, dict[str, object]] = {
         "requires_uiboost": False,
         "order": 80,
     },
+    "sleep_h4": {
+        "title": "HyperOS 4 睡眠（前端测试）",
+        "description": "【前端测试】HyperOS 4 风格原生睡眠前端与桌面图标，直接读取原厂睡眠分期与 HRV 数据（不修改原厂算法），欢迎实测反馈显示效果与使用状态。",
+        "requires_uiboost": False,
+        "order": 90,
+    },
+    "pressure_h4": {
+        "title": "HyperOS 4 压力（前端测试）",
+        "description": "【前端测试】HyperOS 4 风格原生压力前端与桌面图标，直接读取原厂压力分布与趋势数据并呈现四档状态卡片，欢迎实测反馈使用状态。",
+        "requires_uiboost": False,
+        "order": 100,
+    },
+    "breath_h4": {
+        "title": "HyperOS 4 呼吸（前端测试）",
+        "description": "【前端测试】HyperOS 4 风格独立呼吸引导前端与桌面图标，支持 4-4 / 4-7-8 / 5-5 节律与阶段震动引导，资源外置 /data 不占 app 分区，欢迎实测反馈。",
+        "requires_uiboost": False,
+        "order": 110,
+    },
 }
 
 # Retired modules kept in-repo for archival reference only (never published to store).

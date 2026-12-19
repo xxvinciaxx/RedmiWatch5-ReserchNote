@@ -1,0 +1,23 @@
+schema = 1
+
+[module]
+id = "breath_h4"
+version = "1.1.0"
+version_code = 2
+kind = "target"
+language = "c"
+lifecycle = "removable"
+canopus_abi = "2"
+description = "HyperOS 4 style guided Breathing native module with haptic pacing for REDMI Watch 5 eSIM (o65m)"
+
+[build]
+sources = ["src/breath_h4.c"]
+
+[resources]
+files = [
+    "resources/breath_launcher.bin",
+    "resources/breath_hero.bin",
+]
+
+[targets]
+include = ["redmi-watch-5-esim-3.110.078"]
