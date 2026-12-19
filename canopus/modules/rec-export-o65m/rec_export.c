@@ -34,9 +34,10 @@
 #include <stdint.h>
 
 #define REC_MODULE_ID        "rec_export"
-#define REC_MODULE_VERSION   "1.2.3"
+#define REC_MODULE_VERSION   "1.2.4"
 #define REC_DIR_PATH         "/data/app/recorder"
 #define REC_URL_CFG_FILE     "server_url.txt"
+#define REC_FAIL_LIST_FILE   "failed_list.txt"
 #define REC_DEFAULT_URL      "http://127.0.0.1:8768"
 
 #ifndef CANOPUS_TARGET_ID
@@ -55,6 +56,7 @@
 #define REC_TEXT_RESP_MAX    472u
 #define REC_LINES_BUF_MAX    416u
 #define REC_PUSH_QUEUE_MAX   64u
+#define REC_FAIL_FILE_MAX    (REC_PUSH_QUEUE_MAX * (REC_NAME_MAX + 1u))
 
 /* Verified o65m 3.110.078 NuttX VFS Thumb-2 entry points */
 #ifndef FW_NUTTX_OPEN
@@ -104,6 +106,7 @@
 #define EV_REFRESH_LIST      402u
 #define EV_RESET_URL         403u
 #define EV_OPEN_IP_EDITOR    404u
+#define EV_PUSH_FAILED       405u
 #define EV_IP_CYCLE_SUBNET   410u
 #define EV_IP_NEXT_OCT       411u
 #define EV_IP_ADD_100        412u
@@ -190,6 +193,11 @@ struct rec_state {
     char             curl_src_path[REC_PATH_MAX];
     char             curl_dst_url[REC_URL_MAX + REC_NAME_MAX + 16u];
 
+    /* Persistent failed-export retry queue */
+    char             fail_queue[REC_PUSH_QUEUE_MAX][REC_NAME_MAX];
+    uint32_t         fail_count;
+    char             ui_retry_sub[96];
+
     /* On-watch IPv4 receiver editor state (no debug bridge required) */
     uint8_t          ui_view;
     uint8_t          ip_oct[4];
@@ -202,6 +210,7 @@ struct rec_state {
 };
 
 static struct rec_state g_rec;
+static char s_fail_io_buf[REC_FAIL_FILE_MAX];
 
 static int32_t render_ui(const struct canopus_context_v1 *ctx,
                          struct canopus_ui_context_v1 *ui);
@@ -501,6 +510,8 @@ static void rec_ensure_init(const struct canopus_context_v1 *ctx)
         g_rec.push_index = 0u;
         g_rec.push_ok = 0u;
         g_rec.push_fail = 0u;
+        g_rec.fail_count = 0u;
+        g_rec.ui_retry_sub[0] = '\0';
         g_rec.scan_count = 0u;
         g_rec.scan_total_bytes = 0u;
         g_rec.ui_open = 0u;
@@ -593,6 +604,145 @@ static uint32_t rec_file_size(const char *path)
     sz = vfs_lseek(fd, 0, NUTTX_SEEK_END);
     (void)vfs_close(fd);
     return sz > 0 ? (uint32_t)sz : 0u;
+}
+
+/* ---- Persistent failed-recording queue (failed_list.txt in module storage) ---- */
+
+static void rec_save_failed_list(const struct canopus_context_v1 *ctx)
+{
+    uint32_t pos = 0u;
+    uint32_t i;
+
+    if (ctx == 0 || ctx->fs == 0 || ctx->fs->write_all == 0) {
+        return;
+    }
+    s_fail_io_buf[0] = '\0';
+    for (i = 0u; i < g_rec.fail_count && i < REC_PUSH_QUEUE_MAX; i++) {
+        pos = rec_append_str(s_fail_io_buf, pos, (uint32_t)sizeof(s_fail_io_buf),
+                             g_rec.fail_queue[i]);
+        pos = rec_append_str(s_fail_io_buf, pos, (uint32_t)sizeof(s_fail_io_buf), "\n");
+    }
+    (void)ctx->fs->write_all(ctx, REC_FAIL_LIST_FILE, s_fail_io_buf, pos);
+}
+
+static int32_t rec_fail_find(const char *name)
+{
+    uint32_t i;
+    if (name == 0 || name[0] == '\0') {
+        return -1;
+    }
+    for (i = 0u; i < g_rec.fail_count && i < REC_PUSH_QUEUE_MAX; i++) {
+        if (rec_streq(g_rec.fail_queue[i], name)) {
+            return (int32_t)i;
+        }
+    }
+    return -1;
+}
+
+static void rec_fail_add(const char *name)
+{
+    if (!rec_is_safe_name(name, 0)) {
+        return;
+    }
+    if (rec_fail_find(name) >= 0) {
+        return;
+    }
+    if (g_rec.fail_count >= REC_PUSH_QUEUE_MAX) {
+        return;
+    }
+    rec_copy_str(g_rec.fail_queue[g_rec.fail_count], REC_NAME_MAX, name);
+    g_rec.fail_count++;
+    rec_save_failed_list(g_rec.ctx);
+}
+
+static void rec_fail_remove(const char *name)
+{
+    int32_t idx = rec_fail_find(name);
+    uint32_t i;
+    if (idx < 0) {
+        return;
+    }
+    for (i = (uint32_t)idx; i + 1u < g_rec.fail_count; i++) {
+        rec_copy_str(g_rec.fail_queue[i], REC_NAME_MAX, g_rec.fail_queue[i + 1u]);
+    }
+    g_rec.fail_count--;
+    g_rec.fail_queue[g_rec.fail_count][0] = '\0';
+    rec_save_failed_list(g_rec.ctx);
+}
+
+static void rec_fail_prune_missing(void)
+{
+    uint32_t i = 0u;
+    int changed = 0;
+
+    while (i < g_rec.fail_count) {
+        if (!rec_build_path(g_rec.path_buf, REC_PATH_MAX, g_rec.fail_queue[i]) ||
+            rec_file_size(g_rec.path_buf) == 0u) {
+            uint32_t j;
+            for (j = i; j + 1u < g_rec.fail_count; j++) {
+                rec_copy_str(g_rec.fail_queue[j], REC_NAME_MAX, g_rec.fail_queue[j + 1u]);
+            }
+            g_rec.fail_count--;
+            g_rec.fail_queue[g_rec.fail_count][0] = '\0';
+            changed = 1;
+        } else {
+            i++;
+        }
+    }
+    if (changed) {
+        rec_save_failed_list(g_rec.ctx);
+    }
+}
+
+static void rec_load_failed_list(const struct canopus_context_v1 *ctx)
+{
+    int32_t n;
+    uint32_t i = 0u;
+    uint32_t raw_lines = 0u;
+
+    g_rec.fail_count = 0u;
+    if (ctx == 0 || ctx->fs == 0 || ctx->fs->read_all == 0) {
+        return;
+    }
+    n = ctx->fs->read_all(ctx, REC_FAIL_LIST_FILE, s_fail_io_buf,
+                          (uint32_t)sizeof(s_fail_io_buf) - 1u);
+    if (n <= 0) {
+        return;
+    }
+    s_fail_io_buf[n] = '\0';
+
+    while (i < (uint32_t)n && g_rec.fail_count < REC_PUSH_QUEUE_MAX) {
+        uint32_t start;
+        char saved;
+        while (i < (uint32_t)n && (s_fail_io_buf[i] == '\r' || s_fail_io_buf[i] == '\n' ||
+                                   s_fail_io_buf[i] == ' ' || s_fail_io_buf[i] == '\t')) {
+            i++;
+        }
+        if (i >= (uint32_t)n) {
+            break;
+        }
+        start = i;
+        while (i < (uint32_t)n && s_fail_io_buf[i] != '\r' && s_fail_io_buf[i] != '\n') {
+            i++;
+        }
+        saved = s_fail_io_buf[i];
+        s_fail_io_buf[i] = '\0';
+        raw_lines++;
+        if (rec_is_safe_name(&s_fail_io_buf[start], 0) &&
+            rec_fail_find(&s_fail_io_buf[start]) < 0 &&
+            rec_build_path(g_rec.path_buf, REC_PATH_MAX, &s_fail_io_buf[start]) &&
+            rec_file_size(g_rec.path_buf) > 0u) {
+            rec_copy_str(g_rec.fail_queue[g_rec.fail_count], REC_NAME_MAX, &s_fail_io_buf[start]);
+            g_rec.fail_count++;
+        }
+        s_fail_io_buf[i] = saved;
+        if (i < (uint32_t)n) {
+            i++;
+        }
+    }
+    if (raw_lines != g_rec.fail_count) {
+        rec_save_failed_list(ctx);
+    }
 }
 
 static void rec_scan_summary(void)
@@ -796,10 +946,21 @@ static void rec_on_curl_poll(const struct canopus_context_v1 *ctx,
 
     g_rec.curl_pid = -1;
 
-    if (pid > 0 && status == 0) {
-        g_rec.push_ok++;
-    } else {
-        g_rec.push_fail++;
+    {
+        const char *cur_name = (g_rec.push_index < g_rec.push_total)
+                                   ? g_rec.push_queue[g_rec.push_index]
+                                   : 0;
+        if (pid > 0 && status == 0) {
+            g_rec.push_ok++;
+            if (cur_name != 0) {
+                rec_fail_remove(cur_name);
+            }
+        } else {
+            g_rec.push_fail++;
+            if (cur_name != 0) {
+                rec_fail_add(cur_name);
+            }
+        }
     }
     g_rec.push_index++;
 
@@ -828,6 +989,7 @@ static void rec_start_next_push(void)
         fname = g_rec.push_queue[g_rec.push_index];
         if (!rec_build_path(g_rec.curl_src_path, (uint32_t)sizeof(g_rec.curl_src_path), fname)) {
             g_rec.push_fail++;
+            rec_fail_add(fname);
             g_rec.push_index++;
             continue;
         }
@@ -862,6 +1024,7 @@ static void rec_start_next_push(void)
             argv_curl);
         if (pid <= 0) {
             g_rec.push_fail++;
+            rec_fail_add(fname);
             g_rec.push_index++;
             continue;
         }
@@ -941,6 +1104,44 @@ static int rec_begin_push_all(const char *override_url)
 
     if (count == 0u) {
         return 0; /* EMPTY */
+    }
+
+    g_rec.push_total = count;
+    g_rec.push_index = 0u;
+    g_rec.push_ok = 0u;
+    g_rec.push_fail = 0u;
+    rec_start_next_push();
+    return (int)count;
+}
+
+static int rec_begin_push_failed(const char *override_url)
+{
+    uint32_t i;
+    uint32_t count;
+
+    if (g_rec.push_state == REC_PUSH_RUNNING || g_rec.curl_pid > 0) {
+        return -1; /* BUSY */
+    }
+    if (override_url != 0 && override_url[0] != '\0') {
+        rec_normalize_url(g_rec.push_base_url, REC_URL_MAX, override_url);
+        if (!rec_is_valid_url(g_rec.push_base_url)) {
+            return -4; /* BAD_URL */
+        }
+    } else {
+        rec_copy_str(g_rec.push_base_url, REC_URL_MAX, g_rec.server_url);
+    }
+
+    rec_fail_prune_missing();
+    count = g_rec.fail_count;
+    if (count == 0u) {
+        return 0; /* NO_FAILED */
+    }
+    if (count > REC_PUSH_QUEUE_MAX) {
+        count = REC_PUSH_QUEUE_MAX;
+    }
+
+    for (i = 0u; i < count; i++) {
+        rec_copy_str(g_rec.push_queue[i], REC_NAME_MAX, g_rec.fail_queue[i]);
     }
 
     g_rec.push_total = count;
@@ -1259,6 +1460,7 @@ static void rec_handle_del(const struct canopus_context_v1 *ctx, const char *nam
         rec_send_text(ctx, "ERR UNLINK");
         return;
     }
+    rec_fail_remove(name);
 
     g_rec.text_buf[0] = '\0';
     pos = rec_append_str(g_rec.text_buf, pos, REC_TEXT_RESP_MAX, "OK DEL ");
@@ -1383,6 +1585,50 @@ static void rec_on_connect_msg(const struct canopus_context_v1 *ctx,
         }
     } else if (rec_streq(g_rec.cmd_buf, "PUSH_STATUS")) {
         rec_handle_push_status(ctx);
+    } else if (rec_streq(g_rec.cmd_buf, "LIST_FAILED")) {
+        uint32_t pos = 0u;
+        uint32_t fi;
+        rec_fail_prune_missing();
+        g_rec.text_buf[0] = '\0';
+        pos = rec_append_str(g_rec.text_buf, pos, REC_TEXT_RESP_MAX, "FAILED ");
+        pos = rec_append_u32(g_rec.text_buf, pos, REC_TEXT_RESP_MAX, g_rec.fail_count);
+        for (fi = 0u; fi < g_rec.fail_count; fi++) {
+            uint32_t need = rec_strlen(g_rec.fail_queue[fi]) + 2u;
+            if (pos + need >= REC_TEXT_RESP_MAX) {
+                break;
+            }
+            pos = rec_append_str(g_rec.text_buf, pos, REC_TEXT_RESP_MAX, "\n");
+            pos = rec_append_str(g_rec.text_buf, pos, REC_TEXT_RESP_MAX, g_rec.fail_queue[fi]);
+        }
+        (void)pos;
+        rec_send_text(ctx, g_rec.text_buf);
+    } else if (rec_streq(g_rec.cmd_buf, "PUSH_FAILED") ||
+               rec_starts_with(g_rec.cmd_buf, "PUSH_FAILED ")) {
+        const char *url = 0;
+        int rc;
+        if (rec_starts_with(g_rec.cmd_buf, "PUSH_FAILED ")) {
+            url = g_rec.cmd_buf + 12u;
+            while (*url == ' ') {
+                url++;
+            }
+        }
+        rc = rec_begin_push_failed(url);
+        if (rc > 0) {
+            uint32_t pos = 0u;
+            g_rec.text_buf[0] = '\0';
+            pos = rec_append_str(g_rec.text_buf, pos, REC_TEXT_RESP_MAX, "OK PUSH_START ");
+            (void)rec_append_u32(g_rec.text_buf, pos, REC_TEXT_RESP_MAX, (uint32_t)rc);
+            rec_send_text(ctx, g_rec.text_buf);
+            rec_refresh_ui_if_open();
+        } else if (rc == 0) {
+            rec_send_text(ctx, "ERR NO_FAILED");
+        } else if (rc == -1) {
+            rec_send_text(ctx, "ERR BUSY");
+        } else if (rc == -4) {
+            rec_send_text(ctx, "ERR BAD_URL");
+        } else {
+            rec_send_text(ctx, "ERR PUSH_FAIL");
+        }
     } else if (rec_streq(g_rec.cmd_buf, "PUSH_ALL") || rec_starts_with(g_rec.cmd_buf, "PUSH_ALL ")) {
         const char *url = 0;
         int rc;
@@ -1760,6 +2006,7 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
     struct canopus_ui_tree_v1 *tree = 0;
     uint32_t pos;
     uint32_t can_push;
+    uint32_t can_retry;
     int32_t rc;
 
     if (ctx == 0 || ctx->ui == 0 || ui == 0) {
@@ -1841,6 +2088,20 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
     }
 
     can_push = (g_rec.push_state != REC_PUSH_RUNNING && g_rec.scan_count > 0u) ? 1u : 0u;
+    can_retry = (g_rec.push_state != REC_PUSH_RUNNING && g_rec.fail_count > 0u) ? 1u : 0u;
+
+    g_rec.ui_retry_sub[0] = '\0';
+    if (g_rec.fail_count > 0u) {
+        pos = rec_append_str(g_rec.ui_retry_sub, 0u, (uint32_t)sizeof(g_rec.ui_retry_sub),
+                             "重试上次失败的 ");
+        pos = rec_append_u32(g_rec.ui_retry_sub, pos, (uint32_t)sizeof(g_rec.ui_retry_sub),
+                             g_rec.fail_count);
+        (void)rec_append_str(g_rec.ui_retry_sub, pos, (uint32_t)sizeof(g_rec.ui_retry_sub),
+                             " 个文件");
+    } else {
+        (void)rec_append_str(g_rec.ui_retry_sub, 0u, (uint32_t)sizeof(g_rec.ui_retry_sub),
+                             "当前无失败录音");
+    }
 
     {
         struct canopus_ui_navigation_page_props_v1 page = {
@@ -1880,10 +2141,19 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
             sizeof(act1),
             "一键高速导出全部录音", rec_strlen("一键高速导出全部录音"),
             "经蓝牙网络推送至手机 Termux / 电脑 (~100KB/s)",
-            rec_strlen("经蓝牙网络推送至手机 Termux / 电脑 (~120KB/s)"),
+            rec_strlen("经蓝牙网络推送至手机 Termux / 电脑 (~100KB/s)"),
             EV_PUSH_ALL, can_push
         };
         rc = ctx->ui->action_row(tree, 14u, &act1);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 act_retry = {
+            sizeof(act_retry),
+            "仅导出失败的录音", rec_strlen("仅导出失败的录音"),
+            g_rec.ui_retry_sub, rec_strlen(g_rec.ui_retry_sub),
+            EV_PUSH_FAILED, can_retry
+        };
+        rc = ctx->ui->action_row(tree, 18u, &act_retry);
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_action_row_props_v1 act2 = {
@@ -1938,6 +2208,7 @@ static int32_t ui_on_open(const struct canopus_context_v1 *ctx,
     g_rec.ui_open = 1u;
     g_rec.ui_view = REC_VIEW_MAIN;
     rec_scan_summary();
+    rec_fail_prune_missing();
     return render_ui(ctx, ui);
 }
 
@@ -1958,8 +2229,12 @@ static int32_t ui_on_event(const struct canopus_context_v1 *ctx,
     if (event->event_id == EV_PUSH_ALL) {
         rec_scan_summary();
         (void)rec_begin_push_all(0);
+    } else if (event->event_id == EV_PUSH_FAILED) {
+        rec_scan_summary();
+        (void)rec_begin_push_failed(0);
     } else if (event->event_id == EV_REFRESH_LIST) {
         rec_scan_summary();
+        rec_fail_prune_missing();
     } else if (event->event_id == EV_RESET_URL) {
         (void)rec_save_server_url(ctx, REC_DEFAULT_URL);
     } else if (event->event_id == EV_OPEN_IP_EDITOR) {
@@ -2037,6 +2312,7 @@ static int32_t rec_activate(const struct canopus_context_v1 *ctx)
 {
     rec_ensure_init(ctx);
     rec_load_server_url(ctx);
+    rec_load_failed_list(ctx);
     if (ctx != 0 && ctx->ui != 0 && ctx->ui->set_entry != 0) {
         (void)ctx->ui->set_entry(ctx, &s_ui_entry);
     }
