@@ -167,6 +167,31 @@ def parse_byte_range(range_header: str, file_size: int) -> tuple[int, int] | Non
     return start, end
 
 
+def parse_content_range(header_val: str | None) -> tuple[int, int, int] | None:
+    """Parse HTTP Content-Range: bytes <start>-<end>/<total>."""
+    if not header_val:
+        return None
+    val = header_val.strip()
+    if not val.lower().startswith("bytes "):
+        return None
+    spec = val[6:].strip()
+    if "/" not in spec:
+        return None
+    rng_part, total_str = spec.split("/", 1)
+    if "-" not in rng_part:
+        return None
+    start_s, end_s = rng_part.split("-", 1)
+    try:
+        start = int(start_s.strip())
+        end = int(end_s.strip())
+        total = int(total_str.strip())
+    except ValueError:
+        return None
+    if start < 0 or end < start or total <= 0 or end >= total:
+        return None
+    return start, end, total
+
+
 def is_loopback_client(ip: str) -> bool:
     return ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
@@ -309,6 +334,51 @@ def make_handler(
             except Exception as exc:
                 self._send_text(HTTPStatus.BAD_GATEWAY, f"ERR PROXY_FAILED: {exc}\n")
 
+        def _handle_upload_status(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            raw_name = unquote(path[len("/upload_status/"):]).strip()
+            save_name = normalize_upload_name(raw_name)
+            if not save_name:
+                self._send_text(HTTPStatus.BAD_REQUEST, "ERR BAD_FILENAME\n")
+                return
+
+            qs = parse_qs(parsed.query)
+            expected_size: int | None = None
+            size_vals = qs.get("size")
+            if size_vals and size_vals[0].strip():
+                try:
+                    expected_size = int(size_vals[0].strip())
+                    if expected_size < 0:
+                        expected_size = None
+                except ValueError:
+                    expected_size = None
+
+            out_dir.mkdir(parents=True, exist_ok=True)
+            final_path = out_dir / save_name
+            part_path = out_dir / f".{save_name}.part"
+
+            if final_path.is_file():
+                fsz = final_path.stat().st_size
+                if expected_size is None or fsz == expected_size:
+                    self._send_text(HTTPStatus.OK, f"DONE {fsz}\n")
+                    return
+
+            if part_path.is_file():
+                psz = part_path.stat().st_size
+                if expected_size is not None and psz >= expected_size:
+                    try:
+                        part_path.unlink()
+                    except OSError:
+                        pass
+                    self._send_text(HTTPStatus.OK, "NONE 0\n")
+                    return
+                if psz > 0:
+                    self._send_text(HTTPStatus.OK, f"PARTIAL {psz}\n")
+                    return
+
+            self._send_text(HTTPStatus.OK, "NONE 0\n")
+
         def _handle_upload(self) -> None:
             path = self.path.split("?", 1)[0]
             if not path.startswith("/upload/"):
@@ -324,18 +394,41 @@ def make_handler(
             length_hdr = self.headers.get("Content-Length")
             transfer_enc = (self.headers.get("Transfer-Encoding") or "").lower()
             expect_hdr = (self.headers.get("Expect") or "").lower()
+            content_range_hdr = self.headers.get("Content-Range")
+            cr: tuple[int, int, int] | None = None
+            if content_range_hdr is not None:
+                cr = parse_content_range(content_range_hdr)
+                if cr is None:
+                    self._send_text(HTTPStatus.BAD_REQUEST, "ERR BAD_CONTENT_RANGE\n")
+                    return
+
+            out_dir.mkdir(parents=True, exist_ok=True)
+            final_path = out_dir / save_name
+            part_path = out_dir / f".{save_name}.part"
+
+            resume_start = 0
+            if cr is not None:
+                start, end, total = cr
+                cur_part_size = part_path.stat().st_size if part_path.is_file() else 0
+                if start > cur_part_size:
+                    self._send_text(
+                        HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
+                        f"ERR RANGE_GAP {cur_part_size}\n",
+                    )
+                    return
+                resume_start = start
+
             if "100-continue" in expect_hdr:
                 self.send_response_only(HTTPStatus.CONTINUE)
                 self.end_headers()
 
-            out_dir.mkdir(parents=True, exist_ok=True)
-            final_path = out_dir / save_name
-            tmp_path = out_dir / f".{save_name}.tmp.{os.getpid()}.{int(time.time() * 1000)}"
-
             t0 = time.monotonic()
             received = 0
             try:
-                with tmp_path.open("wb") as f:
+                open_mode = "r+b" if (resume_start > 0 and part_path.is_file()) else "wb"
+                with part_path.open(open_mode) as f:
+                    if resume_start > 0:
+                        f.seek(resume_start)
                     if length_hdr is not None:
                         remaining = int(length_hdr)
                         while remaining > 0:
@@ -371,12 +464,32 @@ def make_handler(
                                 break
                             f.write(chunk)
                             received += len(chunk)
+                    f.flush()
 
-                os.replace(tmp_path, final_path)
+                if cr is not None:
+                    start, end, total = cr
+                    if start + received != end + 1:
+                        raise IOError("short body for Content-Range")
+                    if end + 1 < total:
+                        elapsed = max(time.monotonic() - t0, 0.001)
+                        kbps = (received / 1024.0) / elapsed
+                        ts = dt.datetime.now().strftime("%H:%M:%S")
+                        print(
+                            f"[{ts}] [PART] 续传分片 {save_name} ({format_size(end + 1)}/{format_size(total)}, "
+                            f"本次 {format_size(received)}, 速度 {kbps:.1f} KB/s)",
+                            flush=True,
+                        )
+                        self._send_text(HTTPStatus.OK, f"OK_PARTIAL {save_name} {end + 1}/{total}\n")
+                        return
+                    total_written = total
+                else:
+                    total_written = received
+
+                os.replace(part_path, final_path)
             except Exception as exc:
                 try:
-                    if tmp_path.exists():
-                        tmp_path.unlink()
+                    if part_path.is_file() and part_path.stat().st_size == 0:
+                        part_path.unlink()
                 except OSError:
                     pass
                 self._send_text(HTTPStatus.INTERNAL_SERVER_ERROR, f"ERR WRITE_FAILED: {exc}\n")
@@ -385,12 +498,13 @@ def make_handler(
             elapsed = max(time.monotonic() - t0, 0.001)
             kbps = (received / 1024.0) / elapsed
             ts = dt.datetime.now().strftime("%H:%M:%S")
+            tag = "已续传完成" if resume_start > 0 else "已接收"
             print(
-                f"[{ts}] [OK] 已接收 {save_name} ({format_size(received)}, "
-                f"耗时 {elapsed:.2f}s, 速度 {kbps:.1f} KB/s) -> {final_path}",
+                f"[{ts}] [OK] {tag} {save_name} ({format_size(total_written)}, "
+                f"本次 {format_size(received)}, 耗时 {elapsed:.2f}s, 速度 {kbps:.1f} KB/s) -> {final_path}",
                 flush=True,
             )
-            self._send_text(HTTPStatus.OK, f"OK {save_name} {received}\n")
+            self._send_text(HTTPStatus.OK, f"OK {save_name} {total_written}\n")
 
         def do_PUT(self) -> None:
             self._handle_upload()
@@ -413,6 +527,10 @@ def make_handler(
             path = self.path.split("?", 1)[0]
             if path == "/health":
                 self._send_text(HTTPStatus.OK, "OK rec_server\n")
+                return
+
+            if path.startswith("/upload_status/"):
+                self._handle_upload_status()
                 return
 
             if path == "/proxy":

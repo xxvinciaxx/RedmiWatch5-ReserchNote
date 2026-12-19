@@ -34,7 +34,8 @@
 #include <stdint.h>
 
 #define REC_MODULE_ID        "rec_export"
-#define REC_MODULE_VERSION   "1.2.4"
+#define REC_MODULE_VERSION   "1.3.0"
+#define REC_PROBE_TMP_PATH   "/data/canopus/rec_probe.tmp"
 #define REC_DIR_PATH         "/data/app/recorder"
 #define REC_URL_CFG_FILE     "server_url.txt"
 #define REC_FAIL_LIST_FILE   "failed_list.txt"
@@ -148,6 +149,12 @@ typedef enum {
     REC_PUSH_ERROR   = 3,
 } rec_push_state_t;
 
+typedef enum {
+    REC_PHASE_NONE   = 0,
+    REC_PHASE_PROBE  = 1,
+    REC_PHASE_UPLOAD = 2,
+} rec_push_phase_t;
+
 /*
  * All medium/large scratch buffers live in static .bss instead of the UI owner
  * task stack so every handler stays under ~100 B of stack.
@@ -190,8 +197,15 @@ struct rec_state {
     int32_t          curl_pid;
     int32_t          curl_timer_id;
     uint8_t          push_cooldown;
+    uint8_t          push_phase;
+    uint32_t         push_skipped;
+    uint32_t         cur_file_size;
+    uint32_t         cur_resume_off;
     char             curl_src_path[REC_PATH_MAX];
-    char             curl_dst_url[REC_URL_MAX + REC_NAME_MAX + 16u];
+    char             curl_dst_url[REC_URL_MAX + REC_NAME_MAX + 32u];
+    char             curl_offset_str[16];
+    char             curl_maxtime_str[16];
+    char             probe_buf[64];
 
     /* Persistent failed-export retry queue */
     char             fail_queue[REC_PUSH_QUEUE_MAX][REC_NAME_MAX];
@@ -505,7 +519,11 @@ static void rec_ensure_init(const struct canopus_context_v1 *ctx)
         g_rec.curl_pid = -1;
         g_rec.curl_timer_id = -1;
         g_rec.push_cooldown = 0u;
-    g_rec.push_state = REC_PUSH_IDLE;
+        g_rec.push_phase = REC_PHASE_NONE;
+        g_rec.push_skipped = 0u;
+        g_rec.cur_file_size = 0u;
+        g_rec.cur_resume_off = 0u;
+        g_rec.push_state = REC_PUSH_IDLE;
         g_rec.push_total = 0u;
         g_rec.push_index = 0u;
         g_rec.push_ok = 0u;
@@ -909,11 +927,121 @@ static void rec_ensure_curl_timer(void)
     }
 }
 
+static int rec_parse_probe_file(uint32_t *offset_out)
+{
+    int fd;
+    int32_t n;
+
+    *offset_out = 0u;
+    fd = vfs_open_ro(REC_PROBE_TMP_PATH);
+    if (fd < 0) {
+        return 0;
+    }
+    n = vfs_read(fd, g_rec.probe_buf, (uint32_t)sizeof(g_rec.probe_buf) - 1u);
+    (void)vfs_close(fd);
+    (void)vfs_unlink(REC_PROBE_TMP_PATH);
+    if (n <= 0) {
+        return 0;
+    }
+    g_rec.probe_buf[n] = '\0';
+
+    if (rec_starts_with(g_rec.probe_buf, "DONE")) {
+        return 2;
+    }
+    if (rec_starts_with(g_rec.probe_buf, "PARTIAL ")) {
+        uint32_t off = rec_parse_u32(g_rec.probe_buf + 8u, 0);
+        if (off > 0u && off < g_rec.cur_file_size) {
+            *offset_out = off;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int rec_launch_upload_task(void)
+{
+    /* Populate argv from SHF_STRINGS literals (.rodata.str1.1) so ASCII flag
+     * bytes never land in .data and trigger Canopus elf-verifier. */
+    static char *argv_curl[18];
+    const char *fname;
+    uint32_t pos = 0u;
+    uint32_t rem;
+    uint32_t max_time;
+    uint32_t ai = 0u;
+    int pid;
+
+    if (g_rec.push_index >= g_rec.push_total) {
+        return -1;
+    }
+    fname = g_rec.push_queue[g_rec.push_index];
+
+    rem = (g_rec.cur_file_size > g_rec.cur_resume_off)
+              ? (g_rec.cur_file_size - g_rec.cur_resume_off)
+              : g_rec.cur_file_size;
+    max_time = (rem / 20000u) + 120u;
+    if (max_time < 300u) {
+        max_time = 300u;
+    } else if (max_time > 7200u) {
+        max_time = 7200u;
+    }
+    g_rec.curl_maxtime_str[0] = '\0';
+    (void)rec_append_u32(g_rec.curl_maxtime_str, 0u, (uint32_t)sizeof(g_rec.curl_maxtime_str),
+                         max_time);
+
+    g_rec.curl_dst_url[0] = '\0';
+    pos = rec_append_str(g_rec.curl_dst_url, 0u, (uint32_t)sizeof(g_rec.curl_dst_url),
+                         g_rec.push_base_url);
+    pos = rec_append_str(g_rec.curl_dst_url, pos, (uint32_t)sizeof(g_rec.curl_dst_url),
+                         "/upload/");
+    (void)rec_append_str(g_rec.curl_dst_url, pos, (uint32_t)sizeof(g_rec.curl_dst_url),
+                         fname);
+
+    argv_curl[ai++] = (char *)(uintptr_t)"-s";
+    argv_curl[ai++] = (char *)(uintptr_t)"-f";
+    argv_curl[ai++] = (char *)(uintptr_t)"--connect-timeout";
+    argv_curl[ai++] = (char *)(uintptr_t)"15";
+    argv_curl[ai++] = (char *)(uintptr_t)"--max-time";
+    argv_curl[ai++] = g_rec.curl_maxtime_str;
+    argv_curl[ai++] = (char *)(uintptr_t)"--limit-rate";
+    argv_curl[ai++] = (char *)(uintptr_t)"100k";
+    argv_curl[ai++] = (char *)(uintptr_t)"-H";
+    argv_curl[ai++] = (char *)(uintptr_t)"Expect:";
+    if (g_rec.cur_resume_off > 0u) {
+        g_rec.curl_offset_str[0] = '\0';
+        (void)rec_append_u32(g_rec.curl_offset_str, 0u, (uint32_t)sizeof(g_rec.curl_offset_str),
+                             g_rec.cur_resume_off);
+        argv_curl[ai++] = (char *)(uintptr_t)"-C";
+        argv_curl[ai++] = g_rec.curl_offset_str;
+    }
+    argv_curl[ai++] = (char *)(uintptr_t)"-T";
+    argv_curl[ai++] = g_rec.curl_src_path;
+    argv_curl[ai++] = g_rec.curl_dst_url;
+    argv_curl[ai++] = 0;
+
+    pid = CALL_FW(fn_task_create_t, FW_TASK_CREATE)(
+        "rec_push",
+        CURL_TASK_PRIO,
+        CURL_TASK_STACK,
+        (fn_main_t)(uintptr_t)FW_CURL_MAIN,
+        argv_curl);
+    if (pid <= 0) {
+        return -1;
+    }
+
+    g_rec.curl_pid = pid;
+    g_rec.push_phase = REC_PHASE_UPLOAD;
+    g_rec.push_cooldown = 0u;
+    g_rec.push_state = REC_PUSH_RUNNING;
+    rec_ensure_curl_timer();
+    return 0;
+}
+
 static void rec_on_curl_poll(const struct canopus_context_v1 *ctx,
                              int32_t timer_id, void *user_data)
 {
     int status = 0;
     int pid;
+    const char *cur_name;
     (void)ctx;
     (void)timer_id;
     (void)user_data;
@@ -926,6 +1054,7 @@ static void rec_on_curl_poll(const struct canopus_context_v1 *ctx,
             if (g_rec.push_index < g_rec.push_total) {
                 rec_start_next_push();
             } else {
+                g_rec.push_phase = REC_PHASE_NONE;
                 g_rec.push_state = (g_rec.push_fail == 0u) ? REC_PUSH_DONE : REC_PUSH_ERROR;
                 rec_stop_curl_timer();
             }
@@ -945,24 +1074,73 @@ static void rec_on_curl_poll(const struct canopus_context_v1 *ctx,
     }
 
     g_rec.curl_pid = -1;
+    cur_name = (g_rec.push_index < g_rec.push_total)
+                   ? g_rec.push_queue[g_rec.push_index]
+                   : 0;
 
-    {
-        const char *cur_name = (g_rec.push_index < g_rec.push_total)
-                                   ? g_rec.push_queue[g_rec.push_index]
-                                   : 0;
+    if (g_rec.push_phase == REC_PHASE_PROBE) {
+        uint32_t resume_off = 0u;
+        int probe_rc = 0;
+
         if (pid > 0 && status == 0) {
+            probe_rc = rec_parse_probe_file(&resume_off);
+        } else {
+            (void)vfs_unlink(REC_PROBE_TMP_PATH);
+        }
+
+        if (probe_rc == 2) {
+            /* Already completely uploaded on server: skip immediately. */
             g_rec.push_ok++;
+            g_rec.push_skipped++;
             if (cur_name != 0) {
                 rec_fail_remove(cur_name);
             }
-        } else {
+            g_rec.push_index++;
+            g_rec.cur_resume_off = 0u;
+            if (g_rec.push_index < g_rec.push_total) {
+                rec_start_next_push();
+            } else {
+                g_rec.push_phase = REC_PHASE_NONE;
+                g_rec.push_state = (g_rec.push_fail == 0u) ? REC_PUSH_DONE : REC_PUSH_ERROR;
+                rec_stop_curl_timer();
+            }
+            rec_refresh_ui_if_open();
+            return;
+        }
+
+        g_rec.cur_resume_off = (probe_rc == 1) ? resume_off : 0u;
+        if (rec_launch_upload_task() != 0) {
             g_rec.push_fail++;
             if (cur_name != 0) {
                 rec_fail_add(cur_name);
             }
+            g_rec.push_index++;
+            if (g_rec.push_index < g_rec.push_total) {
+                g_rec.push_cooldown = 1u;
+            } else {
+                g_rec.push_phase = REC_PHASE_NONE;
+                g_rec.push_state = (g_rec.push_fail == 0u) ? REC_PUSH_DONE : REC_PUSH_ERROR;
+                rec_stop_curl_timer();
+            }
+        }
+        rec_refresh_ui_if_open();
+        return;
+    }
+
+    if (pid > 0 && status == 0) {
+        g_rec.push_ok++;
+        if (cur_name != 0) {
+            rec_fail_remove(cur_name);
+        }
+    } else {
+        g_rec.push_fail++;
+        if (cur_name != 0) {
+            rec_fail_add(cur_name);
         }
     }
     g_rec.push_index++;
+    g_rec.cur_resume_off = 0u;
+    g_rec.push_phase = REC_PHASE_NONE;
 
     if (g_rec.push_index < g_rec.push_total) {
         /* Wait 1 full poll interval (500 ms) before starting next file,
@@ -977,12 +1155,10 @@ static void rec_on_curl_poll(const struct canopus_context_v1 *ctx,
 
 static void rec_start_next_push(void)
 {
-    /* Populate argv from SHF_STRINGS literals (.rodata.str1.1) so ASCII flag
-     * bytes such as "t-ra" (0x61722d74) or "--ma" (0x616d2d2d) never land in
-     * .data and trigger Canopus elf-verifier's firmware-range scan. */
-    static char *argv_curl[14];
+    static char *argv_probe[12];
     const char *fname;
     uint32_t pos = 0u;
+    uint32_t fsz;
     int pid;
 
     while (g_rec.push_index < g_rec.push_total) {
@@ -993,49 +1169,66 @@ static void rec_start_next_push(void)
             g_rec.push_index++;
             continue;
         }
-        g_rec.curl_dst_url[0] = '\0';
-        pos = rec_append_str(g_rec.curl_dst_url, 0u, (uint32_t)sizeof(g_rec.curl_dst_url),
-                             g_rec.push_base_url);
-        pos = rec_append_str(g_rec.curl_dst_url, pos, (uint32_t)sizeof(g_rec.curl_dst_url),
-                             "/upload/");
-        (void)rec_append_str(g_rec.curl_dst_url, pos, (uint32_t)sizeof(g_rec.curl_dst_url),
-                             fname);
-
-        argv_curl[0]  = (char *)(uintptr_t)"-s";
-        argv_curl[1]  = (char *)(uintptr_t)"-f";
-        argv_curl[2]  = (char *)(uintptr_t)"--connect-timeout";
-        argv_curl[3]  = (char *)(uintptr_t)"15";
-        argv_curl[4]  = (char *)(uintptr_t)"--max-time";
-        argv_curl[5]  = (char *)(uintptr_t)"300";
-        argv_curl[6]  = (char *)(uintptr_t)"--limit-rate";
-        argv_curl[7]  = (char *)(uintptr_t)"100k";
-        argv_curl[8]  = (char *)(uintptr_t)"-H";
-        argv_curl[9]  = (char *)(uintptr_t)"Expect:";
-        argv_curl[10] = (char *)(uintptr_t)"-T";
-        argv_curl[11] = g_rec.curl_src_path;
-        argv_curl[12] = g_rec.curl_dst_url;
-        argv_curl[13] = 0;
-
-        pid = CALL_FW(fn_task_create_t, FW_TASK_CREATE)(
-            "rec_push",
-            CURL_TASK_PRIO,
-            CURL_TASK_STACK,
-            (fn_main_t)(uintptr_t)FW_CURL_MAIN,
-            argv_curl);
-        if (pid <= 0) {
+        fsz = rec_file_size(g_rec.curl_src_path);
+        if (fsz == 0u) {
             g_rec.push_fail++;
             rec_fail_add(fname);
             g_rec.push_index++;
             continue;
         }
 
-        g_rec.curl_pid = pid;
-        g_rec.push_cooldown = 0u;
-        g_rec.push_state = REC_PUSH_RUNNING;
-        rec_ensure_curl_timer();
-        return;
+        g_rec.cur_file_size = fsz;
+        g_rec.cur_resume_off = 0u;
+        (void)vfs_unlink(REC_PROBE_TMP_PATH);
+
+        g_rec.curl_dst_url[0] = '\0';
+        pos = rec_append_str(g_rec.curl_dst_url, 0u, (uint32_t)sizeof(g_rec.curl_dst_url),
+                             g_rec.push_base_url);
+        pos = rec_append_str(g_rec.curl_dst_url, pos, (uint32_t)sizeof(g_rec.curl_dst_url),
+                             "/upload_status/");
+        pos = rec_append_str(g_rec.curl_dst_url, pos, (uint32_t)sizeof(g_rec.curl_dst_url),
+                             fname);
+        pos = rec_append_str(g_rec.curl_dst_url, pos, (uint32_t)sizeof(g_rec.curl_dst_url),
+                             "?size=");
+        (void)rec_append_u32(g_rec.curl_dst_url, pos, (uint32_t)sizeof(g_rec.curl_dst_url),
+                             fsz);
+
+        argv_probe[0] = (char *)(uintptr_t)"-s";
+        argv_probe[1] = (char *)(uintptr_t)"-f";
+        argv_probe[2] = (char *)(uintptr_t)"--connect-timeout";
+        argv_probe[3] = (char *)(uintptr_t)"8";
+        argv_probe[4] = (char *)(uintptr_t)"--max-time";
+        argv_probe[5] = (char *)(uintptr_t)"10";
+        argv_probe[6] = (char *)(uintptr_t)"-o";
+        argv_probe[7] = (char *)(uintptr_t)REC_PROBE_TMP_PATH;
+        argv_probe[8] = g_rec.curl_dst_url;
+        argv_probe[9] = 0;
+
+        pid = CALL_FW(fn_task_create_t, FW_TASK_CREATE)(
+            "rec_probe",
+            CURL_TASK_PRIO,
+            CURL_TASK_STACK,
+            (fn_main_t)(uintptr_t)FW_CURL_MAIN,
+            argv_probe);
+        if (pid > 0) {
+            g_rec.curl_pid = pid;
+            g_rec.push_phase = REC_PHASE_PROBE;
+            g_rec.push_cooldown = 0u;
+            g_rec.push_state = REC_PUSH_RUNNING;
+            rec_ensure_curl_timer();
+            return;
+        }
+
+        /* Fallback to direct full upload if probe task spawn fails */
+        if (rec_launch_upload_task() == 0) {
+            return;
+        }
+        g_rec.push_fail++;
+        rec_fail_add(fname);
+        g_rec.push_index++;
     }
 
+    g_rec.push_phase = REC_PHASE_NONE;
     g_rec.push_state = (g_rec.push_fail == 0u) ? REC_PUSH_DONE : REC_PUSH_ERROR;
     rec_stop_curl_timer();
 }
@@ -1066,6 +1259,9 @@ static int rec_begin_push_single(const char *name, const char *override_url)
     g_rec.push_index = 0u;
     g_rec.push_ok = 0u;
     g_rec.push_fail = 0u;
+    g_rec.push_skipped = 0u;
+    g_rec.cur_resume_off = 0u;
+    g_rec.push_phase = REC_PHASE_NONE;
     rec_start_next_push();
     return 1;
 }
@@ -1110,6 +1306,9 @@ static int rec_begin_push_all(const char *override_url)
     g_rec.push_index = 0u;
     g_rec.push_ok = 0u;
     g_rec.push_fail = 0u;
+    g_rec.push_skipped = 0u;
+    g_rec.cur_resume_off = 0u;
+    g_rec.push_phase = REC_PHASE_NONE;
     rec_start_next_push();
     return (int)count;
 }
@@ -1148,6 +1347,9 @@ static int rec_begin_push_failed(const char *override_url)
     g_rec.push_index = 0u;
     g_rec.push_ok = 0u;
     g_rec.push_fail = 0u;
+    g_rec.push_skipped = 0u;
+    g_rec.cur_resume_off = 0u;
+    g_rec.push_phase = REC_PHASE_NONE;
     rec_start_next_push();
     return (int)count;
 }
@@ -2053,7 +2255,7 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
     g_rec.ui_stat_buf[0] = '\0';
     if (g_rec.push_state == REC_PUSH_RUNNING) {
         pos = rec_append_str(g_rec.ui_stat_buf, 0u, (uint32_t)sizeof(g_rec.ui_stat_buf),
-                             "高速推送中 ");
+                             (g_rec.cur_resume_off > 0u) ? "断点续传中 " : "高速推送中 ");
         pos = rec_append_u32(g_rec.ui_stat_buf, pos, (uint32_t)sizeof(g_rec.ui_stat_buf),
                              g_rec.push_index + 1u);
         pos = rec_append_str(g_rec.ui_stat_buf, pos, (uint32_t)sizeof(g_rec.ui_stat_buf), "/");
@@ -2071,8 +2273,16 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
         pos = rec_append_u32(g_rec.ui_stat_buf, pos, (uint32_t)sizeof(g_rec.ui_stat_buf),
                              g_rec.push_ok);
         pos = rec_append_str(g_rec.ui_stat_buf, pos, (uint32_t)sizeof(g_rec.ui_stat_buf), "/");
-        (void)rec_append_u32(g_rec.ui_stat_buf, pos, (uint32_t)sizeof(g_rec.ui_stat_buf),
+        pos = rec_append_u32(g_rec.ui_stat_buf, pos, (uint32_t)sizeof(g_rec.ui_stat_buf),
                              g_rec.push_total);
+        if (g_rec.push_skipped > 0u) {
+            pos = rec_append_str(g_rec.ui_stat_buf, pos, (uint32_t)sizeof(g_rec.ui_stat_buf),
+                                 " (跳过 ");
+            pos = rec_append_u32(g_rec.ui_stat_buf, pos, (uint32_t)sizeof(g_rec.ui_stat_buf),
+                                 g_rec.push_skipped);
+            (void)rec_append_str(g_rec.ui_stat_buf, pos, (uint32_t)sizeof(g_rec.ui_stat_buf),
+                                 ")");
+        }
     } else if (g_rec.push_state == REC_PUSH_ERROR) {
         pos = rec_append_str(g_rec.ui_stat_buf, 0u, (uint32_t)sizeof(g_rec.ui_stat_buf),
                              "部分失败 · 成功 ");
@@ -2111,7 +2321,7 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_section_props_v1 sec = {
-            sizeof(sec), "bt-net 高速导出 v1.2", rec_strlen("bt-net 高速导出 v1.2")
+            sizeof(sec), "bt-net 高速导出 v1.3", rec_strlen("bt-net 高速导出 v1.3")
         };
         rc = ctx->ui->section(tree, 10u, &sec);
     }

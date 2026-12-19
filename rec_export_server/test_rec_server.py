@@ -186,5 +186,44 @@ class RecServerTest(unittest.TestCase):
         self.assertFalse(rec_server.is_loopback_client("192.168.1.5"))
 
 
+    def test_resumable_upload_status_and_content_range(self) -> None:
+        full_payload = b"OggS\x00\x02" + b"A" * 1024 + b"B" * 1024
+        total = len(full_payload)
+        name = "1734599999"
+
+        status, _, body = self._request("GET", f"/upload_status/{name}?size={total}")
+        self.assertEqual(status, 200)
+        self.assertEqual(body.decode().strip(), "NONE 0")
+
+        # Simulate interrupted upload by pre-seeding .part with first 1030 bytes
+        part_path = self.rec_dir / f".{name}.opus.part"
+        part_path.write_bytes(full_payload[:1030])
+
+        status, _, body = self._request("GET", f"/upload_status/{name}?size={total}")
+        self.assertEqual(status, 200)
+        self.assertEqual(body.decode().strip(), "PARTIAL 1030")
+
+        # Resume remaining bytes with Content-Range (same header sent by curl -C 1030 -T)
+        rem = full_payload[1030:]
+        status, _, body = self._request(
+            "PUT",
+            f"/upload/{name}",
+            body=rem,
+            headers={
+                "Content-Range": f"bytes 1030-{total - 1}/{total}",
+                "Content-Length": str(len(rem)),
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertIn(f"OK {name}.opus {total}".encode(), body)
+        self.assertFalse(part_path.exists())
+        self.assertEqual((self.rec_dir / f"{name}.opus").read_bytes(), full_payload)
+
+        # Status now reports DONE so watch skips re-uploading
+        status, _, body = self._request("GET", f"/upload_status/{name}?size={total}")
+        self.assertEqual(status, 200)
+        self.assertEqual(body.decode().strip(), f"DONE {total}")
+
+
 if __name__ == "__main__":
     unittest.main()

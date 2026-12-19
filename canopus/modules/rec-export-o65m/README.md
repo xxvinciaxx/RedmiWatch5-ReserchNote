@@ -5,6 +5,7 @@ Export stock REDMI Watch 5 eSIM voice recordings (`/data/app/recorder`, Ogg Opus
 1. **High-speed `bt-net` plain-HTTP PUT push (`v1.2.1+`, unthrottled, 5–8x faster than BLE L2)**:
    - Open **Canopus Manager → 录音导出** on the watch and tap **「一键高速导出全部录音」** (or trigger remotely via CanopusConnect `PUSH` / `PUSH_ALL`).
    - Spawns a low-priority background NuttX `curl -T` task (`prio = 60`, `stack = 16 KB`) via verified firmware `task_create` (`0x605c8811`) + `waitpid` (`0x605c569d`) + `curl_main` (`0x60769255`) so the watch UI stays responsive.
+   - `v1.3.0` adds true HTTP resumable upload & already-uploaded skip: probes `GET /upload_status/<name>?size=<N>` before uploading, skips `DONE` files, resumes `PARTIAL <offset>` via `curl -C <offset> -T` (`Content-Range`), and scales `--max-time` dynamically (300–7200 s) for large recordings.
    - `v1.2.4` adds persistent failed-recording tracking (`failed_list.txt` in module storage), an on-watch **「仅导出失败的录音」** retry button, and `PUSH_FAILED` / `LIST_FAILED` CanopusConnect commands so partial failures can be retried without re-uploading already succeeded recordings.
    - `v1.2.3` restores safe `--limit-rate 100k` pacing, adds a `500 ms` inter-file cooldown, reuses a single periodic poll timer across batches, and bumps `CURL_TASK_STACK` to `20 KB` to prevent `bt-net` / NuttX IOB exhaustion reboots on LAN transfers.
    - `v1.2.2` adds an on-watch **「修改电脑接收 IP」** sub-page (common LAN subnet presets + per-octet `+100/+10/+1/-1/-10/0` editor) so Windows/macOS/Linux users without the debug bridge can set a PC LAN receiver IP directly on the watch.
@@ -19,7 +20,7 @@ Export stock REDMI Watch 5 eSIM voice recordings (`/data/app/recorder`, Ogg Opus
 Strict 1-request = 1-response framing to fit Canopus Supervisor's 2-slot outgoing event queue (`CANOPUS_CONNECT_DATA_MAX = 480`).
 
 ### BLE L2 Chunked Transfer Commands (v1.0.0+)
-- `PING` -> TEXT `PONG rec_export 1.2.4`
+- `PING` -> TEXT `PONG rec_export 1.3.0`
 - `LIST [start]` -> TEXT `LIST <total> <start> <returned>\n<idx> <size> <dur_sec> <name>\n...`
 - `OPEN <filename>` -> TEXT `OK <size> <filename>` or `ERR <reason>`
 - `GET <offset> <len>` -> BINARY 12-byte little-endian header + up to 464 bytes of payload:
@@ -46,5 +47,5 @@ Strict 1-request = 1-response framing to fit Canopus Supervisor's 2-slot outgoin
 ```bash
 export CANOPUS_ROOT=/Users/vvvv/redmiwatch5esim/Canopus
 "$CANOPUS_ROOT/target/release/canopus" build --manifest canopus/modules/rec-export-o65m/Canopus.toml
-"$CANOPUS_ROOT/target/release/canopus" package --manifest canopus/modules/rec-export-o65m/Canopus.toml --output out_canopus/rec_export-1.2.4.canopus
+"$CANOPUS_ROOT/target/release/canopus" package --manifest canopus/modules/rec-export-o65m/Canopus.toml --output out_canopus/rec_export-1.3.0.canopus
 ```
