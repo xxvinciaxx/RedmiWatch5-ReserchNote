@@ -173,9 +173,20 @@ jobs:
               --target "$fw" \
               -o "${base}_slim.zip" \
               --mode slim
-            # Byte-level DDELTA50 differential OTA (~0.8-5 MB, for stock 3.110.078 -> mod)
+            # Byte-level DDELTA50 (~0.8-5 MB, stock -> mod) for standard variants,
+            # and code-only slim (~15-18 MB, skipping static HyperOS 4 asset partitions) for hybrid variants
             case "$fw" in
-              *-hybrid-*) ;;
+              *-hybrid-*)
+                python3 scripts/build_incremental_ota.py \
+                  --base 3.110.078.zip \
+                  --target "$fw" \
+                  -o "${base}_code_slim.zip" \
+                  --mode slim \
+                  --exclude-partition vela_app.bin \
+                  --exclude-partition vela_font.bin \
+                  --exclude-partition vela_misc.bin \
+                  --exclude-partition vela_system.bin
+                ;;
               *)
                 python3 scripts/build_incremental_ota.py \
                   --base 3.110.078.zip \
@@ -275,7 +286,7 @@ jobs:
             --github-repo "${GITHUB_REPOSITORY}" \
             --version "$TAG"
           python3 scripts/stage_pages_ota.py \
-            --ota-dir out \
+            --ota-dir release_assets \
             --pages-dir pages_dist \
             --release-tag "$TAG" \
             --github-repo "${GITHUB_REPOSITORY}" \

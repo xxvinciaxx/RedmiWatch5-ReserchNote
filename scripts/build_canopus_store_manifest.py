@@ -235,6 +235,16 @@ def write_pages_bundle(
         "  Cache-Control: public, max-age=86400\n"
         "  Access-Control-Allow-Origin: *\n"
         "  X-Content-Type-Options: nosniff\n"
+        "\n"
+        "/ota/manifest.json\n"
+        "  Cache-Control: public, max-age=300\n"
+        "  Access-Control-Allow-Origin: *\n"
+        "  X-Content-Type-Options: nosniff\n"
+        "\n"
+        "/ota/*\n"
+        "  Cache-Control: public, max-age=86400\n"
+        "  Access-Control-Allow-Origin: *\n"
+        "  X-Content-Type-Options: nosniff\n"
     )
     (pages_dir / "_headers").write_text(headers_content, encoding="utf-8")
     return copied_ext

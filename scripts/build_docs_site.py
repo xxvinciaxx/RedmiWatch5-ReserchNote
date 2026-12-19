@@ -998,6 +998,8 @@ def render_releases_page(github_repo: str, ver: str) -> str:
       return (Number(bytes || 0) / (1024 * 1024)).toFixed(2) + " MiB";
     }}
     function friendlyName(name) {{
+      if (name.indexOf("mod-hybrid-dangerous_code_slim") >= 0) return "Hybrid-Dangerous 仅代码热更（已装 Hybrid 专用）";
+      if (name.indexOf("mod-hybrid-private_code_slim") >= 0) return "Hybrid-Private 仅代码热更（已装 Hybrid 专用）";
       if (name.indexOf("debloat_canopus_gnss_clean_mod") >= 0) return "稳妥日常版（首选）";
       if (name.indexOf("debloat_canopus_clean_mod") >= 0) return "日常稳定版（无 GNSS）";
       if (name.indexOf("hrv_debloat_canopus_gnss_mod-private") >= 0) return "Private 个人定制版";
@@ -1045,8 +1047,15 @@ def render_releases_page(github_repo: str, ver: str) -> str:
       render();
     }});
 
-    fetch("/ota/manifest.json", {{ cache: "no-store" }})
-      .then(function (r) {{ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }})
+    function loadManifest() {{
+      return fetch("/ota/manifest.json", {{ cache: "no-store" }})
+        .then(function (r) {{ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }})
+        .catch(function () {{
+          return fetch("https://canopus-store-o65m.pages.dev/ota/manifest.json", {{ cache: "no-store" }})
+            .then(function (r) {{ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }});
+        }});
+    }}
+    loadManifest()
       .then(function (data) {{
         allPkgs = Array.isArray(data.packages) ? data.packages : [];
         render();

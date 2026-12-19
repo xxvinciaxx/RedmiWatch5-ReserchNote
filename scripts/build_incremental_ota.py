@@ -384,7 +384,9 @@ def build_incremental_ota(
     mode: str,
     block_size: int = DEFAULT_BLOCK_SIZE,
     verify: bool = True,
+    exclude_partitions: set[str] | None = None,
 ) -> dict:
+    excluded = set(exclude_partitions or ())
     with zipfile.ZipFile(base_zip, "r") as zbase, zipfile.ZipFile(target_zip, "r") as ztgt:
         if "vela_ota.bin" not in zbase.namelist():
             raise RuntimeError("base_zip missing vela_ota.bin")
@@ -393,6 +395,8 @@ def build_incremental_ota(
 
         changed: List[Tuple[str, bytes, bytes]] = []
         for name in sorted(PARTITION_DEV_MAP.keys()):
+            if name in excluded:
+                continue
             if name not in zbase.namelist() or name not in ztgt.namelist():
                 continue
             b_old = zbase.read(name)
@@ -491,6 +495,12 @@ def main() -> int:
     ap.add_argument("--mode", choices=["slim", "ddelta"], required=True, help="Packaging mode")
     ap.add_argument("--block-size", type=int, default=DEFAULT_BLOCK_SIZE, help="DDELTA50 block size (default 1 MiB)")
     ap.add_argument("--no-verify", action="store_true", help="Skip ddelta self-verification")
+    ap.add_argument(
+        "--exclude-partition",
+        action="append",
+        default=[],
+        help="Skip named partition(s) (e.g. vela_app.bin) when building a code-only slim OTA",
+    )
     args = ap.parse_args()
 
     res = build_incremental_ota(
@@ -500,6 +510,7 @@ def main() -> int:
         mode=args.mode,
         block_size=args.block_size,
         verify=not args.no_verify,
+        exclude_partitions=set(args.exclude_partition),
     )
     print(f"[{res['mode'].upper()}] Built {res['output_zip']}")
     print(
