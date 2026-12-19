@@ -23,7 +23,7 @@
 #include "vmot_demos.h"
 
 #define MVG_MODULE_ID      "motion_vg"
-#define MVG_MODULE_VERSION "0.1.0"
+#define MVG_MODULE_VERSION "0.1.1"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -67,13 +67,10 @@
 #define MVG_FLAG_SCROLLABLE            (1u << 4)
 #define MVG_EVENT_CLICKED              7u
 #define MVG_STYLE_RADIUS               12u
-#define MVG_STYLE_CLIP_CORNER          15u
 #define MVG_STYLE_BG_COLOR             28u
 #define MVG_STYLE_BG_OPA               29u
-#define MVG_STYLE_BORDER_COLOR         38u
-#define MVG_STYLE_BORDER_OPA           39u
-#define MVG_STYLE_BORDER_WIDTH         40u
 #define MVG_STYLE_TEXT_COLOR           88u
+#define MVG_MAX_DRAW_SLOTS             8u
 
 #define MVG_LV_IMG_MAGIC               0x19u
 #define MVG_LV_CF_ARGB8888             0x10u
@@ -138,6 +135,7 @@ typedef struct {
     uint32_t                         demo_mode;
     uint32_t                         toggled;
     void                            *overlay_root;
+    void                            *backdrop_img;
     void                            *overlay_img;
     void                            *overlay_lbl;
     void                            *anim_timer;
@@ -146,17 +144,23 @@ typedef struct {
     /* Dynamic Pill toast overlay */
     void                            *pill_root;
     void                            *pill_box;
+    void                            *pill_inner;
     void                            *pill_timer;
     o65m_spring_t                    pill_spring;
     uint32_t                         pill_expire_ms;
     uint32_t                         pill_closing;
 
-    /* VG-Lite hardware buffer & reusable path scratch */
+    /* VG-Lite hardware buffers & per-draw static path/matrix slots */
     vg_lite_buffer_t                 gpu_buf;
     uint32_t                         gpu_allocated;
     mvg_lv_image_dsc_t               img_dsc;
-    uint32_t                         path_scratch[256]; /* 1024 B FP32 path buffer */
-    uint32_t                         rim_scratch[256];
+    vg_lite_buffer_t                 backdrop_buf;
+    uint32_t                         backdrop_buf_allocated;
+    mvg_lv_image_dsc_t               backdrop_dsc;
+    uint32_t                         path_slots[MVG_MAX_DRAW_SLOTS][128];
+    vg_lite_path_t                   path_objs[MVG_MAX_DRAW_SLOTS];
+    vg_lite_matrix_t                 mat_slots[MVG_MAX_DRAW_SLOTS];
+    uint32_t                         draw_slot;
 
     /* Springs for demos */
     o65m_spring_t                    sp_expand;
@@ -264,59 +268,80 @@ static int32_t mvg_api_draw_vmot(vg_lite_buffer_t *target,
                                  float t, vg_lite_matrix_t *matrix,
                                  vg_lite_color_t color, vg_lite_blend_t blend)
 {
-    vg_lite_path_t path;
-    vg_lite_matrix_t id;
+    uint32_t slot;
+    vg_lite_path_t *path;
+    vg_lite_matrix_t *mat;
     uint32_t plen;
 
     if (!target || !vmot_data) return -1;
+    slot = g_mvg.draw_slot % MVG_MAX_DRAW_SLOTS;
+    g_mvg.draw_slot++;
+    path = &g_mvg.path_objs[slot];
+    mat  = &g_mvg.mat_slots[slot];
+
     plen = o65m_vmot_eval_to_vg_path(vmot_data, vmot_len, t,
-                                     g_mvg.path_scratch, (uint32_t)sizeof(g_mvg.path_scratch));
+                                     g_mvg.path_slots[slot],
+                                     (uint32_t)sizeof(g_mvg.path_slots[slot]));
     if (plen == 0u) return -2;
 
-    mvg_zero(&path, (uint32_t)sizeof(path));
-    path.bounding_box[0] = -128.0f;
-    path.bounding_box[1] = -128.0f;
-    path.bounding_box[2] = 256.0f;
-    path.bounding_box[3] = 256.0f;
-    path.quality         = VG_LITE_HIGH;
-    path.format          = VG_LITE_FP32;
-    path.path_length     = plen;
-    path.path            = g_mvg.path_scratch;
-    path.path_changed    = 1;
+    mvg_zero(path, (uint32_t)sizeof(*path));
+    path->bounding_box[0] = -128.0f;
+    path->bounding_box[1] = -128.0f;
+    path->bounding_box[2] = 256.0f;
+    path->bounding_box[3] = 256.0f;
+    path->quality         = VG_LITE_HIGH;
+    path->format          = VG_LITE_FP32;
+    path->path_length     = plen;
+    path->path            = g_mvg.path_slots[slot];
+    path->path_changed    = 1;
+    path->pdata_internal  = 0;
+    path->path_type       = 0u;
+    path->add_end         = 0u;
 
-    if (!matrix) {
-        mvg_mat_identity(&id);
-        matrix = &id;
+    if (matrix) {
+        *mat = *matrix;
+    } else {
+        mvg_mat_identity(mat);
     }
-    return (int32_t)o65m_vg_lite_draw(target, &path, VG_LITE_FILL_NON_ZERO, matrix, blend, color);
+    return (int32_t)o65m_vg_lite_draw(target, path, VG_LITE_FILL_EVEN_ODD, mat, blend, color);
 }
 
 static int32_t mvg_api_draw_capsule(vg_lite_buffer_t *target,
                                     float x, float y, float w, float h, float r,
                                     vg_lite_color_t fill_color, vg_lite_blend_t blend)
 {
-    vg_lite_path_t path;
-    vg_lite_matrix_t id;
+    uint32_t slot;
+    vg_lite_path_t *path;
+    vg_lite_matrix_t *mat;
     uint32_t plen;
 
     if (!target || w <= 0.0f || h <= 0.0f) return -1;
-    plen = o65m_vg_build_capsule(g_mvg.path_scratch, (uint32_t)sizeof(g_mvg.path_scratch),
+    slot = g_mvg.draw_slot % MVG_MAX_DRAW_SLOTS;
+    g_mvg.draw_slot++;
+    path = &g_mvg.path_objs[slot];
+    mat  = &g_mvg.mat_slots[slot];
+
+    plen = o65m_vg_build_capsule(g_mvg.path_slots[slot],
+                                 (uint32_t)sizeof(g_mvg.path_slots[slot]),
                                  x, y, w, h, r);
     if (plen == 0u) return -2;
 
-    mvg_zero(&path, (uint32_t)sizeof(path));
-    path.bounding_box[0] = x - 2.0f;
-    path.bounding_box[1] = y - 2.0f;
-    path.bounding_box[2] = x + w + 2.0f;
-    path.bounding_box[3] = y + h + 2.0f;
-    path.quality         = VG_LITE_HIGH;
-    path.format          = VG_LITE_FP32;
-    path.path_length     = plen;
-    path.path            = g_mvg.path_scratch;
-    path.path_changed    = 1;
+    mvg_zero(path, (uint32_t)sizeof(*path));
+    path->bounding_box[0] = x - 2.0f;
+    path->bounding_box[1] = y - 2.0f;
+    path->bounding_box[2] = x + w + 2.0f;
+    path->bounding_box[3] = y + h + 2.0f;
+    path->quality         = VG_LITE_HIGH;
+    path->format          = VG_LITE_FP32;
+    path->path_length     = plen;
+    path->path            = g_mvg.path_slots[slot];
+    path->path_changed    = 1;
+    path->pdata_internal  = 0;
+    path->path_type       = 0u;
+    path->add_end         = 0u;
 
-    mvg_mat_identity(&id);
-    return (int32_t)o65m_vg_lite_draw(target, &path, VG_LITE_FILL_NON_ZERO, &id, blend, fill_color);
+    mvg_mat_identity(mat);
+    return (int32_t)o65m_vg_lite_draw(target, path, VG_LITE_FILL_EVEN_ODD, mat, blend, fill_color);
 }
 
 /* --------------------------------------------------------------------------
@@ -330,8 +355,9 @@ static void mvg_close_pill(void)
     }
     if (g_mvg.pill_root) {
         CALL_FW(fn_lv_obj_delete_t, FW_LV_OBJ_DELETE)(g_mvg.pill_root);
-        g_mvg.pill_root = (void *)0;
-        g_mvg.pill_box  = (void *)0;
+        g_mvg.pill_root  = (void *)0;
+        g_mvg.pill_box   = (void *)0;
+        g_mvg.pill_inner = (void *)0;
     }
 }
 
@@ -361,6 +387,12 @@ static void mvg_pill_tick(void *timer)
     y = (int32_t)(-48.0f + p * 74.0f);
     CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(g_mvg.pill_box, w, h);
     CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_box, MVG_ALIGN_TOP_MID, 0, y);
+    if (g_mvg.pill_inner) {
+        int32_t iw = (w > 4) ? (w - 4) : w;
+        int32_t ih = (h > 4) ? (h - 4) : h;
+        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(g_mvg.pill_inner, iw, ih);
+        CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_inner, MVG_ALIGN_CENTER, 0, 0);
+    }
 
     if (g_mvg.pill_closing && !active) {
         mvg_close_pill();
@@ -371,6 +403,7 @@ static int32_t mvg_api_show_pill(const char *text, uint32_t duration_ms)
 {
     void *top;
     void *box;
+    void *inner;
     void *lbl;
 
     if (!text) text = "VelaMotion 60 FPS";
@@ -381,6 +414,7 @@ static int32_t mvg_api_show_pill(const char *text, uint32_t duration_ms)
     top = CALL_FW(fn_lv_layer_top_t, FW_LV_LAYER_TOP)((void *)0);
     if (!top) return -1;
 
+    /* Outer specular rim pill (uses ONLY hardware-verified LVGL style prop IDs) */
     box = CALL_FW(fn_lv_obj_create_t, FW_LV_OBJ_CREATE)(top, (const void *)0);
     if (!box) return -2;
     g_mvg.pill_root = box;
@@ -390,14 +424,22 @@ static int32_t mvg_api_show_pill(const char *text, uint32_t duration_ms)
     CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(box, 90, 32);
     CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(box, MVG_ALIGN_TOP_MID, 0, -48);
     CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(box, MVG_STYLE_RADIUS, 34u, 0u);
-    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(box, MVG_STYLE_CLIP_CORNER, 1u, 0u);
-    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(box, MVG_STYLE_BG_COLOR, 0x162030u, 0u);
-    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(box, MVG_STYLE_BG_OPA, 225u, 0u);
-    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(box, MVG_STYLE_BORDER_COLOR, 0x90E0FFu, 0u);
-    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(box, MVG_STYLE_BORDER_OPA, 165u, 0u);
-    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(box, MVG_STYLE_BORDER_WIDTH, 2u, 0u);
+    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(box, MVG_STYLE_BG_COLOR, 0x58C8FFu, 0u);
+    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(box, MVG_STYLE_BG_OPA, 185u, 0u);
 
-    lbl = CALL_FW(fn_lv_label_create_t, FW_LV_LABEL_CREATE)(box, (const void *)0);
+    /* Inner dark translucent glass pill */
+    inner = CALL_FW(fn_lv_obj_create_t, FW_LV_OBJ_CREATE)(box, (const void *)0);
+    if (inner) {
+        g_mvg.pill_inner = inner;
+        CALL_FW(fn_lv_obj_remove_style_all_t, FW_LV_OBJ_REMOVE_STYLE_ALL)(inner);
+        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(inner, 86, 28);
+        CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(inner, MVG_ALIGN_CENTER, 0, 0);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(inner, MVG_STYLE_RADIUS, 32u, 0u);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(inner, MVG_STYLE_BG_COLOR, 0x162030u, 0u);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(inner, MVG_STYLE_BG_OPA, 235u, 0u);
+    }
+
+    lbl = CALL_FW(fn_lv_label_create_t, FW_LV_LABEL_CREATE)(inner ? inner : box, (const void *)0);
     if (lbl) {
         CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(
             lbl, (const void *)(uintptr_t)FW_STYLE_MISANS_MEDIUM_24);
@@ -453,12 +495,13 @@ static void mvg_unpublish_abi(void)
 }
 
 /* --------------------------------------------------------------------------
- * Blit cached 108x128 frosted backdrop into 288x288 VG-Lite canvas
+ * Upscale 108x128 frosted backdrop ONCE into dedicated CPU-only backdrop_buf
+ * (kept strictly separate from gpu_buf to avoid Cortex-M55 D-cache hazards!)
  * -------------------------------------------------------------------------- */
-static void mvg_blit_frosted_backdrop(void)
+static void mvg_prepare_backdrop_layer(void)
 {
-    uint8_t *dst = (uint8_t *)g_mvg.gpu_buf.memory;
-    uint32_t stride = (uint32_t)g_mvg.gpu_buf.stride;
+    uint8_t *dst = (uint8_t *)g_mvg.backdrop_buf.memory;
+    uint32_t stride = (uint32_t)g_mvg.backdrop_buf.stride;
     uint32_t y, x;
 
     if (!dst || !g_mvg.backdrop_valid) return;
@@ -482,14 +525,14 @@ static void mvg_render_frame(void)
     uint32_t t0 = mvg_now_ms();
     uint32_t t1;
     vg_lite_matrix_t m;
+    vg_lite_color_t clear_col;
 
     if (!g_mvg.gpu_allocated || !g_mvg.gpu_buf.memory) return;
 
-    if (g_mvg.backdrop_valid) {
-        mvg_blit_frosted_backdrop();
-    } else {
-        (void)o65m_vg_lite_clear(&g_mvg.gpu_buf, (vg_lite_rectangle_t *)0, 0xFF140E0Au);
-    }
+    g_mvg.draw_slot = 0u;
+    /* 100% GPU clear: transparent when frosted backdrop_img is layered below */
+    clear_col = (g_mvg.backdrop_valid && g_mvg.backdrop_buf_allocated) ? 0x00000000u : 0xFF140E0Au;
+    (void)o65m_vg_lite_clear(&g_mvg.gpu_buf, (vg_lite_rectangle_t *)0, clear_col);
 
     if (g_mvg.demo_mode == MVG_MODE_LIQUID_PILL) {
         /* Spring-driven Liquid Glass capsule morphing: compact pill <-> expanded card */
@@ -575,12 +618,17 @@ static void mvg_close_demo(void)
     if (g_mvg.overlay_root) {
         CALL_FW(fn_lv_obj_delete_t, FW_LV_OBJ_DELETE)(g_mvg.overlay_root);
         g_mvg.overlay_root = (void *)0;
+        g_mvg.backdrop_img = (void *)0;
         g_mvg.overlay_img  = (void *)0;
         g_mvg.overlay_lbl  = (void *)0;
     }
     if (g_mvg.gpu_allocated) {
         (void)o65m_vg_lite_free(&g_mvg.gpu_buf);
         g_mvg.gpu_allocated = 0u;
+    }
+    if (g_mvg.backdrop_buf_allocated) {
+        (void)o65m_vg_lite_free(&g_mvg.backdrop_buf);
+        g_mvg.backdrop_buf_allocated = 0u;
     }
     g_mvg.demo_mode = MVG_MODE_NONE;
 }
@@ -696,6 +744,33 @@ static void mvg_open_demo(uint32_t mode)
     CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(root, MVG_STYLE_BG_OPA, 235u, 0u);
     CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_CLEAR_FLAG)(root, MVG_FLAG_SCROLLABLE);
 
+    if (g_mvg.backdrop_valid) {
+        mvg_zero(&g_mvg.backdrop_buf, (uint32_t)sizeof(g_mvg.backdrop_buf));
+        g_mvg.backdrop_buf.width    = MVG_CANVAS_W;
+        g_mvg.backdrop_buf.height   = MVG_CANVAS_H;
+        g_mvg.backdrop_buf.format   = VG_LITE_BGRA8888;
+        g_mvg.backdrop_buf.mem_mode = VG_LITE_LINEAR;
+        if (o65m_vg_lite_allocate(&g_mvg.backdrop_buf) == VG_LITE_SUCCESS && g_mvg.backdrop_buf.memory) {
+            void *bimg;
+            g_mvg.backdrop_buf_allocated = 1u;
+            mvg_prepare_backdrop_layer();
+            mvg_zero(&g_mvg.backdrop_dsc, (uint32_t)sizeof(g_mvg.backdrop_dsc));
+            g_mvg.backdrop_dsc.magic     = MVG_LV_IMG_MAGIC;
+            g_mvg.backdrop_dsc.cf        = MVG_LV_CF_ARGB8888;
+            g_mvg.backdrop_dsc.w         = MVG_CANVAS_W;
+            g_mvg.backdrop_dsc.h         = MVG_CANVAS_H;
+            g_mvg.backdrop_dsc.stride    = (uint16_t)g_mvg.backdrop_buf.stride;
+            g_mvg.backdrop_dsc.data_size = (uint32_t)g_mvg.backdrop_buf.stride * MVG_CANVAS_H;
+            g_mvg.backdrop_dsc.data      = (const uint8_t *)g_mvg.backdrop_buf.memory;
+            bimg = CALL_FW(fn_lv_image_create_t, FW_LV_IMAGE_CREATE)(root, (const void *)0);
+            if (bimg) {
+                g_mvg.backdrop_img = bimg;
+                CALL_FW(fn_lv_image_set_src_t, FW_LV_IMAGE_SET_SRC)(bimg, &g_mvg.backdrop_dsc);
+                CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bimg, MVG_ALIGN_CENTER, 0, -24);
+            }
+        }
+    }
+
     img = CALL_FW(fn_lv_image_create_t, FW_LV_IMAGE_CREATE)(root, (const void *)0);
     if (img) {
         g_mvg.overlay_img = img;
@@ -725,7 +800,7 @@ static void mvg_open_demo(uint32_t mode)
                 lbl, (const void *)(uintptr_t)FW_STYLE_MISANS_MEDIUM_24);
             CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
                 lbl, MVG_STYLE_TEXT_COLOR, 0xFFFFFFu, 0u);
-            CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(lbl, "点击图形形变 · 点此关闭");
+            CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(lbl, "Tap shape | Close");
             CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(lbl, MVG_ALIGN_CENTER, 0, 0);
         }
     }
@@ -909,7 +984,7 @@ static int32_t ui_on_event(const struct canopus_context_v1 *ctx,
     } else if (event->event_id == EV_DEMO_MORPH_TOGGLES) {
         mvg_open_demo(MVG_MODE_MORPH_TOGGLES);
     } else if (event->event_id == EV_DEMO_DYNAMIC_TOAST) {
-        (void)mvg_api_show_pill("VelaMotion · 60 FPS 弹簧", 2400u);
+        (void)mvg_api_show_pill("VelaMotion 60 FPS", 2400u);
     }
     return render_ui(ctx, ui);
 }

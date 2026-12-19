@@ -42,7 +42,7 @@
 #include "o65m_frosted_glass.h"
 
 #define FG_MODULE_ID      "frosted_glass"
-#define FG_MODULE_VERSION "1.0.0"
+#define FG_MODULE_VERSION "1.0.1"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -98,10 +98,6 @@
 #define FG_STYLE_RADIUS                12u
 #define FG_STYLE_BG_COLOR              28u
 #define FG_STYLE_BG_OPA                29u
-#define FG_STYLE_BORDER_COLOR          38u
-#define FG_STYLE_BORDER_OPA            39u
-#define FG_STYLE_BORDER_WIDTH          40u
-#define FG_STYLE_CLIP_CORNER           15u
 #define FG_STYLE_TEXT_COLOR            88u
 
 /* Canopus Manager UI Event IDs */
@@ -933,11 +929,9 @@ static void fg_open_preview(void)
         CALL_FW(fn_lv_obj_remove_style_all_t, FW_LV_OBJ_REMOVE_STYLE_ALL)(card);
         CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(card, 324, 384);
         CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(card, FG_ALIGN_CENTER, 0, 0);
-        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(card, FG_STYLE_RADIUS, 36u, 0u);
-        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(card, FG_STYLE_CLIP_CORNER, 1u, 0u);
-        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(card, FG_STYLE_BORDER_COLOR, 0xFFFFFFu, 0u);
-        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(card, FG_STYLE_BORDER_OPA, 140u, 0u);
-        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(card, FG_STYLE_BORDER_WIDTH, 2u, 0u);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(card, FG_STYLE_RADIUS, 28u, 0u);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(card, FG_STYLE_BG_COLOR, 0x1E293Bu, 0u);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(card, FG_STYLE_BG_OPA, 220u, 0u);
         CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_ADD_FLAG)(card, FG_FLAG_CLICKABLE);
         CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
             card, (void *)fg_on_preview_click, FG_EVENT_CLICKED, (void *)0);
@@ -951,11 +945,11 @@ static void fg_open_preview(void)
 
         lbl = CALL_FW(fn_lv_label_create_t, FW_LV_LABEL_CREATE)(card, (const void *)0);
         if (lbl) {
-            pos = fg_append_str(info, 0u, sizeof(info), "Q12 液态玻璃 · ");
+            pos = fg_append_str(info, 0u, sizeof(info), "Q12 Frosted ");
             pos = fg_append_u32(info, pos, sizeof(info), g_fg.last_cost_ms);
-            pos = fg_append_str(info, pos, sizeof(info), " ms\n半径 r=");
+            pos = fg_append_str(info, pos, sizeof(info), " ms\nr=");
             pos = fg_append_u32(info, pos, sizeof(info), g_fg.radius);
-            (void)fg_append_str(info, pos, sizeof(info), " · 点击关闭");
+            (void)fg_append_str(info, pos, sizeof(info), " | Tap close");
             CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(
                 lbl, (const void *)(uintptr_t)FW_STYLE_MISANS_MEDIUM_24);
             CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
