@@ -63,7 +63,7 @@
   - `rec_export v1.3.0`（`canopus/modules/rec-export-o65m/`）通过 `task_create`（`0x605c8811`）+ `waitpid`（`0x605c569d`）+ `curl_main`（`0x60769255`）以 `prio = 60` 后台拉起明文 HTTP `curl -T` 上传：采用 `--limit-rate 100k` 稳态限速 + `-H "Expect:"` 跳过 `Expect: 100-continue` RTT 停顿 + `500 ms` 文件间冷却间隔 + `20 KB` 栈（防止 `bt-net` / NuttX IOB 耗尽重启；所有 `argv_curl` 字符串字面量严格保留在 `SHF_STRINGS` `.rodata.str1.1` 以通过 Canopus `elf-verifier`），并在表端提供「修改电脑接收 IP」编辑子页与基于 `failed_list.txt` 持久化的「仅导出失败的录音」重试能力（同步支持 `PUSH_FAILED` / `LIST_FAILED` 蓝牙命令），并在 `v1.3.0` 中配合 `rec_server.py` `/upload_status/<name>?size=<N>` 与 `.part` + `Content-Range`（`curl -C <offset> -T`）实现大文件断点续传、已传秒过与动态 `--max-time`（300–7200 s）。
   - 宿主机/Termux 零依赖中转 [`rec_export_server/rec_server.py`](../rec_export_server/rec_server.py) 除 `/upload/<name>` 与 `/files/<name>` 外，新增 `/videos/<name>`（`GET`/`HEAD` + `Accept-Ranges: bytes` / `206 Partial Content`）、`/videos.json` 与 `/proxy?url=<http_or_https_url>` TLS 卸载流式转发（默认仅允许 `127.0.0.1`/`::1` 回环访问以适配 Termux `bt-net`，局域网需显式传 `--allow-lan-proxy`）。
 
-### 2. 硬件视频播放器（`video_player v2.1.4+`）跨应用调用、码流规范与在线视频客户端架构
+### 2. 硬件视频播放器（`video_player v2.1.5+`）跨应用调用、码流规范与在线视频客户端架构
 
 完整 IPC 协议与 JS SDK 参见 [`canopus/modules/video-player-o65m/README.md`](../canopus/modules/video-player-o65m/README.md) 与实战样例 [`iptv_quickapp/`](../iptv_quickapp/)。
 
@@ -73,7 +73,7 @@
 
 - **快应用接入**：直接复用 `iptv_quickapp/src/common/vp_client.js`，向 `internal://files/vp_cmd.json` 发送指令并轮询 `internal://files/vp_status.json`：
   - `ping`：探活并续期 `ttl_sec` 租约（验证 `st.service === "video_player"` 与 `st.version`）；
-  - `play`：支持 `internal://files/...`、`internal://cache/...`、`/data/...` 本地文件，以及 `http://` / `https://` / `rtsp://` / `rtmp://` 网络流（URL 最长 `1023` 字节）；支持全屏（默认 `0,0,432,514`）或内嵌窗口 `(x, y, w, h)`、`hud`（`0/1`）、`touch_pass`（`1` 时触控穿透给底层快应用手势层）、`loop`、`volume`（`0..100`）、`ttl_sec`（防僵尸浮层看门狗）、以及 `referer` / `user_agent` / `cookie` / `headers` / `reconnect` / `options`；
+  - `play`：支持 `internal://files/...`、`internal://cache/...`、`/data/...` 本地文件，以及 `http://` / `https://` / `rtsp://` / `rtmp://` 网络流（URL 最长 `1535` 字节，支持可选点播时长 `duration`）；支持全屏（默认 `0,0,432,514`）或内嵌窗口 `(x, y, w, h)`、`hud`（`0/1`）、`touch_pass`（`1` 时触控穿透给底层快应用手势层）、`loop`、`volume`（`0..100`）、`ttl_sec`（防僵尸浮层看门狗）、以及 `referer` / `user_agent` / `cookie` / `headers` / `reconnect` / `options`；
   - 播控指令：`pause`、`resume`、`seek`（`sec` / `delta`）、`volume`、`rect`（播放中动态缩放/移动浮层，不重启 VPU）、`hud`、`toast`（顶层半透明药丸提示）、`stop`。
 - **原生模块 / WAMR 守护进程接入**：直接向 `/data/canopus/vp_cmd.json` 写入同类 JSON 指令即可复用，无需自行操作 `lvx_video_*` 或 MPU 切分。
 
@@ -82,7 +82,7 @@
 1. **模块升级后必须重启手表**：Canopus Supervisor（`CAN-P0-005`）不支持对已常驻内存的模块做热替换。通过商店或 `canopus-push` 升级 `video_player` 后，必须重启一次手表才会加载新版 ELF（可通过 `vp_status.json` 的 `version` 字段核对）。
 2. **严格遵守内存预算（`vpu5m` 5 MB 堆）**：播放期间 `video_player` 会动态切出 5 MB Non-Cacheable MPU 堆给 Hantro VPU。前台快应用应保持轻量（避免缓存大图/超大列表），并在 `onBackPress` / `onHide` / `onDestroy` 中**务必调用 `stop` / `destroy()`** 释放浮层与 VPU 堆，同时开启 `ttl_sec`（建议 `10–20 s`）防快应用异常退出后残留僵尸浮层。
 3. **网络流探测内存限制（`v2.1.3+` 已内置）**：`mediad`（`movie_async@Video0`）对网络流默认 `probesize = 5 MB`，与 `vpu5m` 叠加会触发 `mm_malloc` OOM panic。`v2.1.3+` 已自动为所有网络流注入 `probesize=262144` 与 `analyzeduration=1000000`，业务侧无需重复配置，但升级后切记重启生效。
-4. **退场与亮屏锁保护（`v2.1.4+`）**：停止播放前必须先同步执行 `media_graph_send_command("devsink@display", "flush", "eos", NULL, 0)` 再调 `lvx_video_stop`，并在 `1500 ms` 后恢复 MPU Cacheable 属性；`v2.1.4+` 已修复 `screen_turn_on` / `wakelock_create` 签名并在 `pause` / `eof` / `stop` 时自动释放亮屏锁，恢复正常自动息屏与遮盖息屏。
+4. **退场、二次起播与亮屏锁保护（`v2.1.5+`）**：停止播放前先同步 `flush` 再 `lvx_video_stop`，`v2.1.5+` 在停播后自动等待 `600 ms` 冷却期再拉起下一条 `play`（避免 0 ms 撞上 `mediad` 异步释放导致二次起播卡加载），并实时校验硬件 MPU R15 防止休眠唤醒后失配；`vp_client.js` 已内置串行发送队列防 `vp_cmd.json` 覆写丢指令；`v2.1.4+` 修复了 `screen_turn_on` / `wakelock_create` 签名并在 `pause` / `eof` / `stop` 时释放亮屏锁。
 
 #### 2.3 推荐编码格式与码流规格（Hantro x170 VPU + `o65m`）
 

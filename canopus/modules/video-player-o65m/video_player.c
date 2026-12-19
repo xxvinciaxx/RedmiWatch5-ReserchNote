@@ -22,7 +22,7 @@
 #include "canopus_ui.h"
 
 #define VP_MODULE_ID      "video_player"
-#define VP_MODULE_VERSION "2.1.4"
+#define VP_MODULE_VERSION "2.1.5"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -269,11 +269,14 @@ typedef int (*fn_media_graph_send_cmd_t)(const char *, const char *, const char 
 #define VP_IPC_POLL_MS        250u
 #define VP_IPC_SCAN_DIV       6u     /* Scan /data/quickapp/files every ~1.5s */
 
+/* Post-stop mediad teardown cooldown before 2nd play can safely reopen Video0 */
+#define VP_REOPEN_COOLDOWN_MS 600u
+
 /* Static .bss buffer capacities (kept off LVGL timer stack to prevent overflow) */
-#define VP_PATH_MAX           1024u  /* Fits Bilibili/CDN signed URLs (550-900 B) */
-#define VP_OPT_MAX            1024u  /* Escaped FFmpeg AVDictionary options string */
-#define VP_HDR_MAX            512u   /* Single HTTP header/cookie/UA/referer scratch */
-#define VP_IPC_MAX            2560u  /* Full vp_cmd.json payload buffer */
+#define VP_PATH_MAX           1536u  /* Fits long Bilibili/CDN signed URLs */
+#define VP_OPT_MAX            2048u  /* Escaped FFmpeg AVDictionary options string */
+#define VP_HDR_MAX            1024u  /* Single HTTP header/cookie/UA/referer scratch */
+#define VP_IPC_MAX            4096u  /* Full vp_cmd.json payload buffer */
 
 /* Canopus UI event IDs */
 enum {
@@ -307,6 +310,7 @@ struct vp_play_cfg {
     uint32_t volume_pct;
     uint32_t touch_pass;
     uint32_t ttl_sec;
+    uint32_t duration_sec;
 };
 
 static const char *const k_video_candidates[] = {
@@ -709,6 +713,7 @@ static int32_t open_video_overlay(const char *path, const char *options, const s
 static void vp_ipc_write_status(void);
 static void vp_restore_mpu_cacheable(void);
 static void on_async_exit_timer(void *t);
+static void on_reopen_cooldown_timer(void *t);
 
 static void refresh_ui_now(void)
 {
@@ -758,6 +763,8 @@ static void *make_pill_button(void *parent, int32_t w, int32_t h,
 
 static int32_t g_last_stop_rc = 99;
 static void *g_async_exit_timer = 0;
+static void *g_reopen_timer = 0;
+static uint32_t g_reopen_cooling = 0u;
 
 static void vp_clamp_rect(int32_t *x, int32_t *y, int32_t *w, int32_t *h)
 {
@@ -972,10 +979,16 @@ static void vp_show_toast(const char *text, uint32_t duration_ms)
 
 static void close_video_overlay(void)
 {
+    uint32_t had_video = (g_vp.video_obj != 0) ? 1u : 0u;
     if (g_async_exit_timer) {
         CALL_FW(fn_lv_timer_del_t, FW_LV_TIMER_DEL)(g_async_exit_timer);
         g_async_exit_timer = 0;
     }
+    if (g_reopen_timer) {
+        CALL_FW(fn_lv_timer_del_t, FW_LV_TIMER_DEL)(g_reopen_timer);
+        g_reopen_timer = 0;
+    }
+    g_reopen_cooling = 0u;
     if (g_vp.diag_timer) {
         CALL_FW(fn_lv_timer_del_t, FW_LV_TIMER_DEL)(g_vp.diag_timer);
         g_vp.diag_timer = 0;
@@ -1016,6 +1029,14 @@ static void close_video_overlay(void)
     g_vp.hud_visible = 0u;
     g_vp.ipc_idle_ticks = 0u;
     vp_restore_mpu_cacheable();
+    if (had_video) {
+        g_reopen_cooling = 1u;
+        g_reopen_timer = CALL_FW(fn_lv_timer_create_t, FW_LV_TIMER_CREATE)(
+            on_reopen_cooldown_timer, VP_REOPEN_COOLDOWN_MS, 0);
+        if (!g_reopen_timer) {
+            g_reopen_cooling = 0u;
+        }
+    }
     vp_log("video_player: overlay closed & Vtun_Video released");
     vp_ipc_write_status();
     refresh_ui_now();
@@ -1070,32 +1091,45 @@ static void set_hud_visible(uint32_t show)
     }
 }
 
+static void vp_launch_pending_play(void)
+{
+    struct vp_play_cfg next_cfg;
+    int32_t rc;
+    if (!g_vp.has_pending_play || g_vp.overlay || g_vp.exiting) return;
+    (void)vp_append_str(s_next_path, 0u, sizeof(s_next_path), g_vp.pending_path);
+    (void)vp_append_str(s_next_opt, 0u, sizeof(s_next_opt), g_vp.pending_opt);
+    next_cfg = g_vp.pending_cfg;
+    g_vp.has_pending_play = 0u;
+    rc = open_video_overlay(s_next_path, s_next_opt, &next_cfg);
+    if (rc != 0) {
+        vp_set_msg(rc, (rc == -8) ? "mpu_map_failed" : "open_failed");
+    } else {
+        vp_set_msg(0, "ok");
+    }
+    vp_ipc_write_status();
+    refresh_ui_now();
+}
+
+static void on_reopen_cooldown_timer(void *t)
+{
+    CALL_FW(fn_lv_timer_del_t, FW_LV_TIMER_DEL)(t);
+    if (g_reopen_timer == t) {
+        g_reopen_timer = 0;
+    }
+    g_reopen_cooling = 0u;
+    vp_launch_pending_play();
+}
+
 static void on_async_exit_timer(void *t)
 {
-    uint32_t run_pending = g_vp.has_pending_play;
-    struct vp_play_cfg next_cfg;
-
     CALL_FW(fn_lv_timer_del_t, FW_LV_TIMER_DEL)(t);
     if (g_async_exit_timer == t) {
         g_async_exit_timer = 0;
     }
-    if (run_pending) {
-        (void)vp_append_str(s_next_path, 0u, sizeof(s_next_path), g_vp.pending_path);
-        (void)vp_append_str(s_next_opt, 0u, sizeof(s_next_opt), g_vp.pending_opt);
-        next_cfg = g_vp.pending_cfg;
-        g_vp.has_pending_play = 0u;
-    }
     close_video_overlay();
-
-    if (run_pending) {
-        int32_t rc = open_video_overlay(s_next_path, s_next_opt, &next_cfg);
-        if (rc != 0) {
-            vp_set_msg(rc, "open_failed");
-        } else {
-            vp_set_msg(0, "ok");
-        }
-        vp_ipc_write_status();
-        refresh_ui_now();
+    /* Wait for VP_REOPEN_COOLDOWN_MS if mediad just stopped a live video */
+    if (!g_reopen_cooling) {
+        vp_launch_pending_play();
     }
 }
 
@@ -1185,6 +1219,22 @@ static uintptr_t vp_fw_addr(uint32_t off)
 
 static uint32_t g_mpu_nc_active = 0u;
 
+static int vp_mpu_r15_is_mapped(uint32_t b0)
+{
+    volatile uint32_t *mpu_rnr  = (volatile uint32_t *)(uintptr_t)0xE000ED98u;
+    volatile uint32_t *mpu_rbar = (volatile uint32_t *)(uintptr_t)0xE000ED9Cu;
+    volatile uint32_t *mpu_rlar = (volatile uint32_t *)(uintptr_t)0xE000EDA0u;
+    uint32_t saved_rnr, rbar, rlar;
+    __asm__ volatile ("cpsid i" ::: "memory");
+    saved_rnr = *mpu_rnr;
+    *mpu_rnr = 15u;
+    rbar = *mpu_rbar;
+    rlar = *mpu_rlar;
+    *mpu_rnr = saved_rnr;
+    __asm__ volatile ("cpsie i" ::: "memory");
+    return ((rlar & 1u) != 0u && (rbar & ~31u) == b0) ? 1 : 0;
+}
+
 static int vp_map_exact_slice_noncacheable(uint32_t b0, uint32_t b1)
 {
     volatile uint32_t *mpu_ctrl = (volatile uint32_t *)(uintptr_t)0xE000ED94u;
@@ -1265,6 +1315,13 @@ static void vp_do_restore_mpu_now(void)
     uint32_t saved_ctrl, saved_rnr;
 
     if (!g_mpu_nc_active) return;
+    if (!vp_mpu_r15_is_mapped(g_vpu_b0)) {
+        if (g_orig_uncache_heap) {
+            *(void *volatile *)(uintptr_t)0x61be288cu = g_orig_uncache_heap;
+        }
+        g_mpu_nc_active = 0u;
+        return;
+    }
 
     __asm__ volatile ("cpsid i" ::: "memory");
     if (g_orig_uncache_heap) {
@@ -1348,6 +1405,10 @@ static void vp_apply_route_a_patch(void)
     }
 
     if (g_vpu_heap && g_vpu_buf) {
+        if (g_mpu_nc_active && !vp_mpu_r15_is_mapped(g_vpu_b0)) {
+            /* Sleep-resume mpu_init() cleared R15; force fresh Non-Cacheable remap */
+            g_mpu_nc_active = 0u;
+        }
         if (!g_mpu_nc_active) {
             if (vp_map_exact_slice_noncacheable(g_vpu_b0, g_vpu_b1) != 0) {
                 g_patch_a_status = 998u;
@@ -1515,8 +1576,11 @@ static int32_t open_video_overlay(const char *path, const char *options, const s
         (void)vp_append_str(g_vp.active_opt_buf, 0u, sizeof(g_vp.active_opt_buf), options ? options : "");
     }
     g_vp.active_dur_sec = vp_is_network_url(g_vp.active_path_buf)
-                              ? 0u
+                              ? cfg->duration_sec
                               : vp_probe_mp4_duration(g_vp.active_path_buf);
+    if (g_vp.active_dur_sec == 0u && cfg->duration_sec > 0u) {
+        g_vp.active_dur_sec = cfg->duration_sec;
+    }
 
     top_layer = CALL_FW(fn_lv_layer_top_t, FW_LV_LAYER_TOP)(0);
     if (!top_layer) return -4;
@@ -1551,6 +1615,10 @@ static int32_t open_video_overlay(const char *path, const char *options, const s
     g_vp.video_obj = vid;
 
     vp_apply_route_a_patch();
+    if (g_patch_a_status == 998u || g_patch_a_status == 999u) {
+        close_video_overlay();
+        return -8;
+    }
     if (g_vp.active_opt_buf[0] != '\0') {
         src_ctx = CALL_FW(fn_lvx_video_set_src_opt_t, FW_LVX_VIDEO_SET_SRC_OPT)(
             vid, g_vp.active_path_buf, g_vp.active_opt_buf);
@@ -1987,6 +2055,7 @@ static int vp_resolve_path(const char *raw_path, const char *pkg, uint32_t is_gl
 static const char *vp_state_str(void)
 {
     if (g_vp.exiting) return "exiting";
+    if (g_reopen_cooling && g_vp.has_pending_play) return "loading";
     if (!g_vp.overlay || !g_vp.is_playing) {
         return (g_vp.last_err != 0) ? "error" : "idle";
     }
@@ -2134,21 +2203,24 @@ static void vp_ipc_dispatch(const char *json, const char *dir_path,
         cfg.ttl_sec = 0u;
         if (vp_json_get_i32(json, "ttl_sec", &v) && v > 0) cfg.ttl_sec = (uint32_t)v;
 
-        /* If an overlay is already active or exiting, defer open until graceful stop finishes */
-        if (g_vp.overlay || g_vp.exiting) {
+        cfg.duration_sec = 0u;
+        if (vp_json_get_i32(json, "duration", &v) && v > 0) cfg.duration_sec = (uint32_t)v;
+
+        /* Defer open if an overlay is active, exiting, or in post-stop mediad cooldown */
+        if (g_vp.overlay || g_vp.exiting || g_reopen_cooling) {
             (void)vp_append_str(g_vp.pending_path, 0u, sizeof(g_vp.pending_path), s_full_path);
             (void)vp_append_str(g_vp.pending_opt, 0u, sizeof(g_vp.pending_opt), s_tmp_opt);
             g_vp.pending_cfg = cfg;
             g_vp.has_pending_play = 1u;
             vp_set_msg(0, "switching");
-            if (!g_vp.exiting) request_graceful_exit();
+            if (g_vp.overlay && !g_vp.exiting) request_graceful_exit();
             else vp_ipc_write_status();
             return;
         }
 
         {
             int32_t rc = open_video_overlay(s_full_path, s_tmp_opt, &cfg);
-            if (rc != 0) vp_set_msg(rc, "open_failed");
+            if (rc != 0) vp_set_msg(rc, (rc == -8) ? "mpu_map_failed" : "open_failed");
             else vp_set_msg(0, "ok");
         }
         vp_ipc_write_status();
@@ -2612,6 +2684,7 @@ static int32_t ui_on_event(const struct canopus_context_v1 *ctx,
             cfg.volume_pct = g_vp.volume_pct;
             cfg.touch_pass = 0u;
             cfg.ttl_sec = 0u;
+            cfg.duration_sec = 0u;
             (void)open_video_overlay(g_vp.local_path, 0, &cfg);
         }
         return render_ui(ctx, ui);
@@ -2717,6 +2790,11 @@ static int32_t vp_deactivate(const struct canopus_context_v1 *ctx)
     vp_ipc_stop_timer();
     g_vp.has_pending_play = 0u;
     close_video_overlay();
+    if (g_reopen_timer) {
+        CALL_FW(fn_lv_timer_del_t, FW_LV_TIMER_DEL)(g_reopen_timer);
+        g_reopen_timer = 0;
+    }
+    g_reopen_cooling = 0u;
     if (ctx != 0 && ctx->ui != 0 && ctx->ui->set_entry != 0) {
         (void)ctx->ui->set_entry(ctx, 0);
     }

@@ -1,5 +1,5 @@
 /**
- * vp_client.js — QuickApp JS SDK for Canopus video_player v2.0.0 (o65m)
+ * vp_client.js — QuickApp JS SDK for Canopus video_player v2.1.5 (o65m)
  *
  * Usage in Vela QuickApp (.ux):
  *   import VideoCapability from '../common/vp_client.js'
@@ -27,6 +27,7 @@ import file from '@system.file'
 
 const CMD_URI = 'internal://files/vp_cmd.json'
 const STATUS_URI = 'internal://files/vp_status.json'
+const IPC_MIN_GAP_MS = 280
 
 function writeTextFile(uri, text) {
   return new Promise((resolve, reject) => {
@@ -51,17 +52,69 @@ function readTextFile(uri) {
 
 export default class VideoCapability {
   constructor() {
-    this._seq = 0
+    /* Monotonic timestamp-based seed prevents stale vp_status.json seq hits on re-entry */
+    this._seq = Math.max(1, Math.floor(Date.now() / 100) % 100000000)
     this._pollTimer = null
     this._hbTimer = null
     this._ttlSec = 0
     this._lastStatus = null
+    this._queue = []
+    this._draining = false
+    this._lastSendTs = 0
   }
 
-  _send(payload) {
-    this._seq += 1
-    const body = Object.assign({ seq: this._seq }, payload)
-    return writeTextFile(CMD_URI, JSON.stringify(body)).then(() => this._seq)
+  _send(payload, priority = false) {
+    return new Promise((resolve, reject) => {
+      if (priority) {
+        /* Drop pending lower-priority commands (e.g. ping/toast) before urgent stop */
+        while (this._queue.length > 0) {
+          const dropped = this._queue.shift()
+          dropped.resolve(this._seq)
+        }
+        this._queue.unshift({ payload, resolve, reject })
+      } else {
+        /* Coalesce redundant queued ping/toast/volume/rect to keep IPC responsive */
+        if (payload.cmd === 'ping') {
+          const hasOther = this._queue.length > 0
+          if (hasOther) {
+            resolve(this._seq)
+            return
+          }
+        }
+        this._queue.push({ payload, resolve, reject })
+      }
+      this._drainQueue()
+    })
+  }
+
+  _drainQueue() {
+    if (this._draining || this._queue.length === 0) return
+    this._draining = true
+    const item = this._queue.shift()
+    const now = Date.now()
+    const waitMs = Math.max(0, IPC_MIN_GAP_MS - (now - this._lastSendTs))
+
+    const run = () => {
+      this._seq += 1
+      const seq = this._seq
+      const body = Object.assign({ seq }, item.payload)
+      this._lastSendTs = Date.now()
+      writeTextFile(CMD_URI, JSON.stringify(body))
+        .then(() => item.resolve(seq))
+        .catch((err) => item.reject(err))
+        .finally(() => {
+          this._draining = false
+          if (this._queue.length > 0) {
+            this._drainQueue()
+          }
+        })
+    }
+
+    if (waitMs > 0) {
+      setTimeout(run, waitMs)
+    } else {
+      run()
+    }
   }
 
   readStatus() {
@@ -85,7 +138,7 @@ export default class VideoCapability {
       return new Promise((resolve) => {
         const tick = () => {
           this.readStatus().then((st) => {
-            if (st && st.service === 'video_player' && st.seq >= seq) {
+            if (st && st.service === 'video_player' && st.seq === seq) {
               resolve(st)
               return
             }
@@ -114,6 +167,13 @@ export default class VideoCapability {
    * @param {number} [opts.volume]   0..100
    * @param {number} [opts.touchPass=0] 1 to pass touches through overlay (only when hud=0)
    * @param {number} [opts.ttlSec=10] Watchdog lease in seconds (0 disables); auto-heartbeats while active
+   * @param {number} [opts.duration] Optional known VOD duration in seconds (for HUD progress & seek clamp)
+   * @param {string} [opts.referer]    HTTP Referer header (e.g. "https://www.bilibili.com/")
+   * @param {string} [opts.userAgent]  HTTP User-Agent header override
+   * @param {string} [opts.cookie]     HTTP Cookie header value
+   * @param {string} [opts.headers]    Extra raw HTTP headers (CRLF-separated)
+   * @param {number} [opts.reconnect]  1/0 enable FFmpeg HTTP auto-reconnect (default 1 for http/https)
+   * @param {string} [opts.options]    Advanced raw FFmpeg key=val:key2=val2 options
    */
   play(opts) {
     if (!opts || !opts.path) {
@@ -131,6 +191,13 @@ export default class VideoCapability {
     if (typeof opts.loop !== 'undefined') payload.loop = opts.loop ? 1 : 0
     if (typeof opts.volume === 'number') payload.volume = Math.max(0, Math.min(100, Math.round(opts.volume)))
     if (typeof opts.touchPass !== 'undefined') payload.touch_pass = opts.touchPass ? 1 : 0
+    if (typeof opts.duration === 'number' && opts.duration > 0) payload.duration = Math.round(opts.duration)
+    if (typeof opts.referer === 'string' && opts.referer) payload.referer = opts.referer
+    if (typeof opts.userAgent === 'string' && opts.userAgent) payload.user_agent = opts.userAgent
+    if (typeof opts.cookie === 'string' && opts.cookie) payload.cookie = opts.cookie
+    if (typeof opts.headers === 'string' && opts.headers) payload.headers = opts.headers
+    if (typeof opts.reconnect !== 'undefined') payload.reconnect = opts.reconnect ? 1 : 0
+    if (typeof opts.options === 'string' && opts.options) payload.options = opts.options
 
     const ttl = typeof opts.ttlSec === 'number' ? Math.max(0, Math.round(opts.ttlSec)) : 10
     payload.ttl_sec = ttl
@@ -180,7 +247,7 @@ export default class VideoCapability {
 
   stop() {
     this._stopHeartbeat()
-    return this._send({ cmd: 'stop' })
+    return this._send({ cmd: 'stop' }, true)
   }
 
   startPolling(onStatus, intervalMs = 500) {
@@ -221,6 +288,6 @@ export default class VideoCapability {
   destroy() {
     this.stopPolling()
     this._stopHeartbeat()
-    return this._send({ cmd: 'stop' }).catch(() => {})
+    return this._send({ cmd: 'stop' }, true).catch(() => {})
   }
 }

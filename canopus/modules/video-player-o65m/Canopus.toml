@@ -2,13 +2,13 @@ schema = 1
 
 [module]
 id = "video_player"
-version = "2.1.4"
-version_code = 36
+version = "2.1.5"
+version_code = 37
 kind = "target"
 language = "c"
 lifecycle = "removable"
 canopus_abi = "2"
-description = "Hardware H.264/AAC video playback capability service v2.1.4 for QuickApps (File IPC, 1024B CDN URLs, custom HTTP Referer/UA/Cookie/Headers & reconnect via lvx_video_set_src_opt, fullscreen/embedded overlay, seek/volume/HUD, watchdog) for REDMI Watch 5 eSIM (o65m 3.110.078)"
+description = "Hardware H.264/AAC video playback capability service v2.1.5 for QuickApps (File IPC, 1536B CDN URLs, custom HTTP Referer/UA/Cookie/Headers & reconnect via lvx_video_set_src_opt, fullscreen/embedded overlay, seek/volume/HUD, watchdog) for REDMI Watch 5 eSIM (o65m 3.110.078)"
 
 [build]
 sources = ["video_player.c"]
