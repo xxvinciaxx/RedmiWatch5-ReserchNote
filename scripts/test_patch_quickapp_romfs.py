@@ -210,6 +210,16 @@ class TestPatchQuickappRomfs(unittest.TestCase):
             self.assertIn("/quickapp/ui_boost.wasm", u_both)
             self.assertIn("/quickapp/canopus_supervisor.elf", u_both)
             self.assertIn("/quickapp/cpc_boot_init.wasm", u_both)
+            self.assertIn("if cmp /quickapp/.rom_rev /data/.rom_rev > /dev/null; then", u_both)
+            self.assertIn("rm /data/canopus/supervisor.elf", u_both)
+            self.assertIn("rm /data/canopus/canopus_store_bridge.wasm", u_both)
+            self.assertIn("rm /data/canopus/manager_icon.bin", u_both)
+            self.assertIn("rm /data/quickapp/files/com.hrv.o65m/hrv_daemon.override.wasm", u_both)
+            self.assertIn("cp /quickapp/.rom_rev /data/.rom_rev", u_both)
+            rev_both = root_both.get_file(".rom_rev")
+            self.assertIsNotNone(rev_both)
+            self.assertEqual(len(rev_both.data), 17)
+            self.assertTrue(rev_both.data.endswith(b"\n"))
 
             # Canopus without UI boost
             patched_only, _ = pq.transform_quickapp_romfs(
@@ -225,6 +235,9 @@ class TestPatchQuickappRomfs(unittest.TestCase):
             self.assertLessEqual(self._max_nsh_if_depth(u_only), 2)
             self.assertIn("sleep 15", u_only)
             self.assertNotIn("ui_boost.wasm", u_only)
+            rev_only = root_only.get_file(".rom_rev")
+            self.assertIsNotNone(rev_only)
+            self.assertNotEqual(rev_both.data, rev_only.data)
 
             # Header validation checks
             with self.assertRaises(ValueError):

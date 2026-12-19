@@ -2,6 +2,7 @@ use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -496,6 +497,20 @@ pub fn verify_quickapp_romfs(buf: &[u8], max_size: usize) -> Result<RomfsSummary
     })
 }
 
+pub fn compute_rom_rev(payloads: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut hasher = Sha256::new();
+    for (name, data) in payloads {
+        hasher.update(name.as_bytes());
+        hasher.update(b"\0");
+        hasher.update((data.len() as u64).to_le_bytes());
+        hasher.update(data);
+    }
+    let digest = hasher.finalize();
+    let mut rev = hex::encode(&digest[..8]);
+    rev.push('\n');
+    rev.into_bytes()
+}
+
 pub fn build_u_sh(
     has_ui_boost: bool,
     has_canopus: bool,
@@ -567,6 +582,40 @@ pub fn build_u_sh(
             "sleep 3",
         ]);
     }
+
+    // First-boot OTA revision sync (NuttX NSH <= 2 nested ifs):
+    // When /quickapp/.rom_rev differs from /data/.rom_rev (fresh flash or slim/ddelta OTA),
+    // purge stale /data hot-overrides and icon cache once so new ROMFS payloads take effect,
+    // while preserving developer /data overrides across normal reboots on the same firmware.
+    lines.extend_from_slice(&[
+        "if [ -f /tmp/.u_rom_sync ]; then",
+        "  rm /tmp/.u_rom_sync",
+        "fi",
+        "if cmp /quickapp/.rom_rev /data/.rom_rev > /dev/null; then",
+        "  echo 0 > /tmp/.u_rom_ok",
+        "else",
+        "  echo 1 > /tmp/.u_rom_sync",
+        "fi",
+        "if [ -f /tmp/.u_rom_sync ]; then",
+        "  if [ -f /data/canopus/supervisor.elf ]; then",
+        "    rm /data/canopus/supervisor.elf",
+        "  fi",
+        "  if [ -f /data/canopus/cpc_boot_init.wasm ]; then",
+        "    rm /data/canopus/cpc_boot_init.wasm",
+        "  fi",
+        "  if [ -f /data/canopus/canopus_store_bridge.wasm ]; then",
+        "    rm /data/canopus/canopus_store_bridge.wasm",
+        "  fi",
+        "  if [ -f /data/canopus/manager_icon.bin ]; then",
+        "    rm /data/canopus/manager_icon.bin",
+        "  fi",
+        "  if [ -f /data/quickapp/files/com.hrv.o65m/hrv_daemon.override.wasm ]; then",
+        "    rm /data/quickapp/files/com.hrv.o65m/hrv_daemon.override.wasm",
+        "  fi",
+        "  cp /quickapp/.rom_rev /data/.rom_rev",
+        "  rm /tmp/.u_rom_sync",
+        "fi",
+    ]);
 
     // Phase 2 (t=15s): Load Canopus core so launcher/modules are ready right away
     if has_canopus {
@@ -1053,6 +1102,35 @@ pub fn transform_quickapp_romfs(
         || opts.hrv_daemon_wasm_path.is_some()
         || opts.canopus_supervisor_path.is_some()
     {
+        let has_full_u_sh = opts.canopus_supervisor_path.is_some()
+            || opts.hrv_daemon_wasm_path.is_some()
+            || opts.canopus_store_bridge_wasm_path.is_some();
+        if has_full_u_sh {
+            let mut rev_inputs: Vec<(&str, Vec<u8>)> = Vec::new();
+            for name in [
+                "ui_boost.wasm",
+                "hrv_daemon.wasm",
+                "canopus_supervisor.elf",
+                "manager_icon.bin",
+                "cpc_boot_init.wasm",
+                "canopus_store_bridge.wasm",
+            ] {
+                if let Some(f) = root.get_file(name) {
+                    rev_inputs.push((name, f.data.clone()));
+                }
+            }
+            let rev_refs: Vec<(&str, &[u8])> = rev_inputs
+                .iter()
+                .map(|(n, d)| (*n, d.as_slice()))
+                .collect();
+            let rom_rev = compute_rom_rev(&rev_refs);
+            let rev_str = String::from_utf8_lossy(&rom_rev).trim().to_string();
+            root.set_file(".rom_rev", rom_rev, false);
+            notes.push(format!(
+                "  + Embedded ROMFS revision stamp: /quickapp/.rom_rev ({rev_str})"
+            ));
+        }
+
         let u_sh = build_u_sh(
             opts.ui_boost_wasm_path.is_some(),
             opts.canopus_supervisor_path.is_some(),
@@ -1162,5 +1240,34 @@ mod tests {
         assert!(!canopus_clean.contains("ui_boost.wasm"));
         assert!(canopus_clean.contains("manager_icon.bin"));
         assert!(canopus_clean.contains("cpc_boot_init.wasm"));
+        assert!(canopus_clean.contains("if cmp /quickapp/.rom_rev /data/.rom_rev > /dev/null; then"));
+        assert!(canopus_clean.contains("rm /data/canopus/supervisor.elf"));
+        assert!(canopus_clean.contains("rm /data/canopus/cpc_boot_init.wasm"));
+        assert!(canopus_clean.contains("rm /data/canopus/canopus_store_bridge.wasm"));
+        assert!(canopus_clean.contains("rm /data/canopus/manager_icon.bin"));
+        assert!(canopus_clean.contains("rm /data/quickapp/files/com.hrv.o65m/hrv_daemon.override.wasm"));
+        assert!(canopus_clean.contains("cp /quickapp/.rom_rev /data/.rom_rev"));
+
+        // Verify NuttX NSH max if nesting depth <= 2
+        let mut depth = 0i32;
+        let mut max_depth = 0i32;
+        for line in canopus_clean.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("if ") {
+                depth += 1;
+                max_depth = max_depth.max(depth);
+            } else if trimmed == "fi" {
+                depth -= 1;
+            }
+        }
+        assert_eq!(depth, 0);
+        assert!(max_depth <= 2, "NSH if nesting depth {max_depth} exceeds 2");
+
+        // Verify compute_rom_rev determinism and sensitivity
+        let r1 = compute_rom_rev(&[("canopus_supervisor.elf", b"v1")]);
+        let r2 = compute_rom_rev(&[("canopus_supervisor.elf", b"v2")]);
+        assert_eq!(r1.len(), 17);
+        assert!(r1.ends_with(b"\n"));
+        assert_ne!(r1, r2);
     }
 }

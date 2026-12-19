@@ -350,6 +350,17 @@ def verify_quickapp_romfs(buf: bytes, max_size: int = STOCK_QUICKAPP_MAX_SIZE) -
     }
 
 
+def compute_rom_rev(payloads: List[Tuple[str, bytes]]) -> bytes:
+    """Compute deterministic 16-hex ROMFS payload revision stamp matching o65m-pack."""
+    h = hashlib.sha256()
+    for name, data in payloads:
+        h.update(name.encode("utf-8"))
+        h.update(b"\x00")
+        h.update(struct.pack("<Q", len(data)))
+        h.update(data)
+    return (h.hexdigest()[:16] + "\n").encode("utf-8")
+
+
 def _build_u_sh(
     *,
     has_ui_boost: bool,
@@ -419,6 +430,38 @@ def _build_u_sh(
                 "sleep 3",
             ]
         )
+
+    lines.extend(
+        [
+            "if [ -f /tmp/.u_rom_sync ]; then",
+            "  rm /tmp/.u_rom_sync",
+            "fi",
+            "if cmp /quickapp/.rom_rev /data/.rom_rev > /dev/null; then",
+            "  echo 0 > /tmp/.u_rom_ok",
+            "else",
+            "  echo 1 > /tmp/.u_rom_sync",
+            "fi",
+            "if [ -f /tmp/.u_rom_sync ]; then",
+            "  if [ -f /data/canopus/supervisor.elf ]; then",
+            "    rm /data/canopus/supervisor.elf",
+            "  fi",
+            "  if [ -f /data/canopus/cpc_boot_init.wasm ]; then",
+            "    rm /data/canopus/cpc_boot_init.wasm",
+            "  fi",
+            "  if [ -f /data/canopus/canopus_store_bridge.wasm ]; then",
+            "    rm /data/canopus/canopus_store_bridge.wasm",
+            "  fi",
+            "  if [ -f /data/canopus/manager_icon.bin ]; then",
+            "    rm /data/canopus/manager_icon.bin",
+            "  fi",
+            "  if [ -f /data/quickapp/files/com.hrv.o65m/hrv_daemon.override.wasm ]; then",
+            "    rm /data/quickapp/files/com.hrv.o65m/hrv_daemon.override.wasm",
+            "  fi",
+            "  cp /quickapp/.rom_rev /data/.rom_rev",
+            "  rm /tmp/.u_rom_sync",
+            "fi",
+        ]
+    )
 
     if has_canopus:
         lines.extend(
@@ -740,6 +783,25 @@ def transform_quickapp_romfs(
             notes.append(f"  + Embedded Canopus boot init: /quickapp/cpc_boot_init.wasm ({len(init_wasm):,} B)")
 
     if ui_boost_wasm_path or hrv_daemon_wasm_path or canopus_supervisor_path:
+        if hrv_daemon_wasm_path or canopus_supervisor_path:
+            rev_inputs: List[Tuple[str, bytes]] = []
+            for name in (
+                "ui_boost.wasm",
+                "hrv_daemon.wasm",
+                "canopus_supervisor.elf",
+                "manager_icon.bin",
+                "cpc_boot_init.wasm",
+                "canopus_store_bridge.wasm",
+            ):
+                f_entry = root.get_file(name)
+                if f_entry is not None:
+                    rev_inputs.append((name, f_entry.data))
+            rom_rev = compute_rom_rev(rev_inputs)
+            root.set_file(".rom_rev", rom_rev, executable=False)
+            notes.append(
+                f"  + Embedded ROMFS revision stamp: /quickapp/.rom_rev ({rom_rev.decode().strip()})"
+            )
+
         u_sh = _build_u_sh(
             has_ui_boost=bool(ui_boost_wasm_path),
             has_canopus=bool(canopus_supervisor_path),
