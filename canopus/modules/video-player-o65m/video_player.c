@@ -22,7 +22,7 @@
 #include "canopus_ui.h"
 
 #define VP_MODULE_ID      "video_player"
-#define VP_MODULE_VERSION "2.1.1"
+#define VP_MODULE_VERSION "2.1.2"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -322,6 +322,7 @@ static struct {
     uint64_t last_ui_ev_ms;
 
     /* Service config & defaults */
+    uint32_t prepared;
     uint32_t ipc_enabled;
     uint32_t default_loop;
     uint32_t volume_pct;
@@ -2670,12 +2671,16 @@ static int32_t vp_prepare(const struct canopus_context_v1 *ctx)
     g_vp.volume_pct = 80u;
     g_vp.rect_w = VP_SCREEN_W;
     g_vp.rect_h = VP_SCREEN_H;
+    g_vp.prepared = 1u;
     vp_set_msg(0, "ready");
     return 0;
 }
 
 static int32_t vp_activate(const struct canopus_context_v1 *ctx)
 {
+    if (!g_vp.prepared) {
+        (void)vp_prepare(ctx);
+    }
     g_vp.ctx = ctx;
     if (ctx != 0 && ctx->ui != 0 && ctx->ui->set_entry != 0) {
         (void)ctx->ui->set_entry(ctx, &s_ui_entry);
