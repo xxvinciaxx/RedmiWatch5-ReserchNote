@@ -23,7 +23,7 @@
 #include "vmot_demos.h"
 
 #define MVG_MODULE_ID      "motion_vg"
-#define MVG_MODULE_VERSION "0.1.1"
+#define MVG_MODULE_VERSION "0.1.2"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -176,6 +176,7 @@ typedef struct {
     int32_t                          ipc_timer_id;
 } mvg_state_t;
 
+typedef char mvg_assert_path_size_t[(sizeof(vg_lite_path_t) == 0x48u) ? 1 : -1];
 static mvg_state_t g_mvg;
 
 /* --------------------------------------------------------------------------
@@ -295,7 +296,7 @@ static int32_t mvg_api_draw_vmot(vg_lite_buffer_t *target,
     path->path            = g_mvg.path_slots[slot];
     path->path_changed    = 1;
     path->pdata_internal  = 0;
-    path->path_type       = 0u;
+    path->path_type       = VG_LITE_DRAW_FILL_PATH;
     path->add_end         = 0u;
 
     if (matrix) {
@@ -303,7 +304,7 @@ static int32_t mvg_api_draw_vmot(vg_lite_buffer_t *target,
     } else {
         mvg_mat_identity(mat);
     }
-    return (int32_t)o65m_vg_lite_draw(target, path, VG_LITE_FILL_EVEN_ODD, mat, blend, color);
+    return (int32_t)o65m_vg_lite_draw(target, path, VG_LITE_FILL_NON_ZERO, mat, blend, color);
 }
 
 static int32_t mvg_api_draw_capsule(vg_lite_buffer_t *target,
@@ -337,11 +338,11 @@ static int32_t mvg_api_draw_capsule(vg_lite_buffer_t *target,
     path->path            = g_mvg.path_slots[slot];
     path->path_changed    = 1;
     path->pdata_internal  = 0;
-    path->path_type       = 0u;
+    path->path_type       = VG_LITE_DRAW_FILL_PATH;
     path->add_end         = 0u;
 
     mvg_mat_identity(mat);
-    return (int32_t)o65m_vg_lite_draw(target, path, VG_LITE_FILL_EVEN_ODD, mat, blend, fill_color);
+    return (int32_t)o65m_vg_lite_draw(target, path, VG_LITE_FILL_NON_ZERO, mat, blend, fill_color);
 }
 
 /* --------------------------------------------------------------------------

@@ -90,9 +90,10 @@ enum {
     VG_LITE_TILED  = 8u,
 };
 
+/* Verified from vela_ap.bin LVGL vg_lite_draw caller @ 0x609ca4f4 (mov.w r2, #0x1900) */
 typedef enum {
-    VG_LITE_FILL_NON_ZERO = 0,
-    VG_LITE_FILL_EVEN_ODD = 1,
+    VG_LITE_FILL_NON_ZERO = 0x1900,
+    VG_LITE_FILL_EVEN_ODD = 0x1901,
 } vg_lite_fill_t;
 
 typedef enum {
@@ -122,12 +123,20 @@ typedef enum {
     VG_LITE_FP32 = 3,
 } vg_lite_format_t;
 
+/* Verified from vela_ap.bin vg_lite_init_path @ 0x60faacc4 & vg_lite_draw @ 0x60faae1c */
 typedef enum {
-    VG_LITE_HIGH   = 0,
-    VG_LITE_UPPER  = 1,
+    VG_LITE_HIGH   = 2,
+    VG_LITE_UPPER  = 3,
     VG_LITE_MEDIUM = 2,
-    VG_LITE_LOW    = 3,
+    VG_LITE_LOW    = 0,
 } vg_lite_quality_t;
+
+enum {
+    VG_LITE_DRAW_ZERO       = 0u,
+    VG_LITE_DRAW_STROKE     = 1u,
+    VG_LITE_DRAW_FILL_PATH  = 2u,
+    VG_LITE_DRAW_FILL_STROKE = 3u,
+};
 
 /* VLE Path Command Opcodes (for vg_lite_path_t.path buffer) */
 enum {
@@ -200,17 +209,34 @@ typedef struct {
     vg_lite_buffer_t  image;
 } vg_lite_linear_gradient_t;
 
+/*
+ * Exact 72-byte (0x48) `vg_lite_path_t` layout verified from `vg_lite_init_path` @ 0x60faacc4
+ * and `vg_lite_draw` @ 0x60faade0 in unpacked `vela_ap.bin`:
+ *   +0x00..+0x0f: bounding_box[4] (16 B)
+ *   +0x10: quality        (uint8_t: 2=VG_LITE_HIGH; 1 is rejected!)
+ *   +0x11: format         (uint8_t: 3=VG_LITE_FP32)
+ *   +0x14..+0x27: uploaded[5] (20 B)
+ *   +0x28: path_length    (uint32_t, bytes)
+ *   +0x2c: path           (void *, FP32 VLE command buffer)
+ *   +0x30: path_changed   (int8_t, 1)
+ *   +0x31: pdata_internal (int8_t, 0)
+ *   +0x32: path_type      (uint8_t, 2=VG_LITE_DRAW_FILL_PATH)
+ *   +0x33: add_end        (uint8_t, 0)
+ *   +0x34..+0x47: stroke / tail (20 B) -> total 0x48 bytes
+ */
 typedef struct {
-    float             bounding_box[4];
-    vg_lite_quality_t quality;
-    vg_lite_format_t  format;
-    uint32_t          uploaded[3]; /* vg_lite_path_point_ptr / handle / address */
-    uint32_t          path_length;
-    void             *path;
-    int8_t            path_changed;
-    int8_t            pdata_internal;
-    uint32_t          path_type;
-    uint32_t          add_end;
+    float             bounding_box[4]; /* +0x00 */
+    uint8_t           quality;         /* +0x10 */
+    uint8_t           format;          /* +0x11 */
+    uint8_t           _pad_12[2];      /* +0x12 */
+    uint32_t          uploaded[5];     /* +0x14 */
+    uint32_t          path_length;     /* +0x28 */
+    void             *path;            /* +0x2c */
+    int8_t            path_changed;    /* +0x30 */
+    int8_t            pdata_internal;  /* +0x31 */
+    uint8_t           path_type;       /* +0x32 */
+    uint8_t           add_end;         /* +0x33 */
+    uint8_t           _tail_34[0x14];  /* +0x34 .. +0x47 */
 } vg_lite_path_t;
 
 /* --------------------------------------------------------------------------

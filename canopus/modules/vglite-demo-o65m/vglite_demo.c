@@ -266,7 +266,7 @@ static void vg_init_static_path(vg_lite_path_t *p, const vg_vle_word_t *vle,
     p->path            = (void *)(uintptr_t)vle;
     p->path_changed    = 1;
     p->pdata_internal  = 0;
-    p->path_type       = 0u;
+    p->path_type       = VG_LITE_DRAW_FILL_PATH;
     p->add_end         = 0u;
 }
 
