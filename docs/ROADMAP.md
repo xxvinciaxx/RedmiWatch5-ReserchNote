@@ -12,7 +12,7 @@
 | 防变砖保护 | 两级安全模式 + 错峰启动 | 已发布 (`v1.2.0+`) | +30s 错峰启动、单组件 `.loading` 自愈、90 秒内连续 2 次异常重启自动熔断至纯净原厂状态 |
 | Canopus 生态 | Supervisor + Native Manager + 模块商店 | 已发布 | 完整移植 Canopus 至 `o65m`，支持表端 `com.canopus.store` 一键校验安装与 Cloudflare Pages 主源分发 |
 | 影音与导出 | `video_player v2.1.2` + `iptv_quickapp` | 已发布 | Hantro x170 硬解 + VG-Lite 渲染 + File IPC 嵌入式硬解播放服务 |
-| 影音与导出 | `rec_export v1.2.2` + Termux 明文 HTTP 影音中转站 | 已完成 (`v1.2.2`) | 解除 `120 KB/s` 限速并跳过 `Expect: 100-continue`，新增手表端直改电脑 IP 子页（免调试桥）、`/videos/`（Range 206）明文视频托管与 `/proxy` TLS 卸载代理 |
+| 影音与导出 | `rec_export v1.2.3` + Termux 明文 HTTP 影音中转站 | 已完成 (`v1.2.3`) | `100 KB/s` 稳态限速 + `500 ms` 批次冷却防 `bt-net` IOB 溢出，跳过 `Expect: 100-continue`，新增手表端直改电脑 IP 子页（免调试桥）、`/videos/`（Range 206）明文视频托管与 `/proxy` TLS 卸载代理 |
 | 性能与体验 | `cpu_freq v1.3.1` + `ui_boost v2.4` + `scrollbar` | 已发布 | eSIM 安全 `500 MHz` 动态升频（息屏零唤醒）、原生 LVGL 滚动条解锁 |
 | 健康监测 | `hrv_daemon.wasm` + `com.hrv.o65m` + 趋势看板 | 已发布 | 独立沙箱 HRV 后台引擎 + 零后台薄 UI 快应用 + Docker 一键趋势看板 |
 | 安装器架构 | Canopus 安装器通用 `[resources]` 流式落盘 | 已合入 `feat/o65m` | 8 KB 分块流式拷贝与回读校验，移除慢速联网 `ReFetch` |

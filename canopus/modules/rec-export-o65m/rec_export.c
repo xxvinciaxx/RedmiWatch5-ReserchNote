@@ -34,7 +34,7 @@
 #include <stdint.h>
 
 #define REC_MODULE_ID        "rec_export"
-#define REC_MODULE_VERSION   "1.2.2"
+#define REC_MODULE_VERSION   "1.2.3"
 #define REC_DIR_PATH         "/data/app/recorder"
 #define REC_URL_CFG_FILE     "server_url.txt"
 #define REC_DEFAULT_URL      "http://127.0.0.1:8768"
@@ -93,8 +93,8 @@
 #define NUTTX_WNOHANG        1
 
 #define CURL_TASK_PRIO       60
-#define CURL_TASK_STACK      16384
-#define CURL_POLL_MS         200u
+#define CURL_TASK_STACK      20480
+#define CURL_POLL_MS         500u
 
 /* Canopus Manager UI views & event IDs */
 #define REC_VIEW_MAIN        0u
@@ -186,6 +186,7 @@ struct rec_state {
     rec_push_state_t push_state;
     int32_t          curl_pid;
     int32_t          curl_timer_id;
+    uint8_t          push_cooldown;
     char             curl_src_path[REC_PATH_MAX];
     char             curl_dst_url[REC_URL_MAX + REC_NAME_MAX + 16u];
 
@@ -205,6 +206,8 @@ static struct rec_state g_rec;
 static int32_t render_ui(const struct canopus_context_v1 *ctx,
                          struct canopus_ui_context_v1 *ui);
 static void rec_start_next_push(void);
+static void rec_on_curl_poll(const struct canopus_context_v1 *ctx,
+                             int32_t timer_id, void *user_data);
 
 /* ---- Minimal freestanding helpers (zero external libc symbols) ---- */
 
@@ -492,7 +495,8 @@ static void rec_ensure_init(const struct canopus_context_v1 *ctx)
         g_rec.pump_rem = 0u;
         g_rec.curl_pid = -1;
         g_rec.curl_timer_id = -1;
-        g_rec.push_state = REC_PUSH_IDLE;
+        g_rec.push_cooldown = 0u;
+    g_rec.push_state = REC_PUSH_IDLE;
         g_rec.push_total = 0u;
         g_rec.push_index = 0u;
         g_rec.push_ok = 0u;
@@ -735,6 +739,26 @@ static void rec_refresh_ui_if_open(void)
     }
 }
 
+static void rec_ensure_curl_timer(void)
+{
+    if (g_rec.curl_timer_id >= 0) {
+        return;
+    }
+    if (g_rec.ctx != 0 && g_rec.ctx->time != 0 &&
+        g_rec.ctx->time->timer_create != 0 && g_rec.ctx->time->timer_start != 0) {
+        int32_t tid = g_rec.ctx->time->timer_create(
+            g_rec.ctx, CURL_POLL_MS, 1, rec_on_curl_poll, 0);
+        if (tid >= 0) {
+            g_rec.curl_timer_id = tid;
+            if (canopus_services_has(g_rec.ctx, CANOPUS_SVC_TIME, 2u) &&
+                g_rec.ctx->time->timer_set_background != 0) {
+                (void)g_rec.ctx->time->timer_set_background(g_rec.ctx, tid, 1);
+            }
+            (void)g_rec.ctx->time->timer_start(g_rec.ctx, tid);
+        }
+    }
+}
+
 static void rec_on_curl_poll(const struct canopus_context_v1 *ctx,
                              int32_t timer_id, void *user_data)
 {
@@ -743,6 +767,22 @@ static void rec_on_curl_poll(const struct canopus_context_v1 *ctx,
     (void)ctx;
     (void)timer_id;
     (void)user_data;
+
+    /* Inter-file cooldown tick: let NuttX TCP/IOB/bt-net TX buffers drain
+     * cleanly before spawning the next curl task. */
+    if (g_rec.push_cooldown > 0u) {
+        g_rec.push_cooldown--;
+        if (g_rec.push_cooldown == 0u && g_rec.push_state == REC_PUSH_RUNNING) {
+            if (g_rec.push_index < g_rec.push_total) {
+                rec_start_next_push();
+            } else {
+                g_rec.push_state = (g_rec.push_fail == 0u) ? REC_PUSH_DONE : REC_PUSH_ERROR;
+                rec_stop_curl_timer();
+            }
+            rec_refresh_ui_if_open();
+        }
+        return;
+    }
 
     if (g_rec.curl_pid <= 0) {
         rec_stop_curl_timer();
@@ -755,7 +795,6 @@ static void rec_on_curl_poll(const struct canopus_context_v1 *ctx,
     }
 
     g_rec.curl_pid = -1;
-    rec_stop_curl_timer();
 
     if (pid > 0 && status == 0) {
         g_rec.push_ok++;
@@ -765,9 +804,12 @@ static void rec_on_curl_poll(const struct canopus_context_v1 *ctx,
     g_rec.push_index++;
 
     if (g_rec.push_index < g_rec.push_total) {
-        rec_start_next_push();
+        /* Wait 1 full poll interval (500 ms) before starting next file,
+         * reusing the existing periodic timer without destroying it mid-callback. */
+        g_rec.push_cooldown = 1u;
     } else {
         g_rec.push_state = (g_rec.push_fail == 0u) ? REC_PUSH_DONE : REC_PUSH_ERROR;
+        rec_stop_curl_timer();
     }
     rec_refresh_ui_if_open();
 }
@@ -777,7 +819,7 @@ static void rec_start_next_push(void)
     /* Populate argv from SHF_STRINGS literals (.rodata.str1.1) so ASCII flag
      * bytes such as "t-ra" (0x61722d74) or "--ma" (0x616d2d2d) never land in
      * .data and trigger Canopus elf-verifier's firmware-range scan. */
-    static char *argv_curl[12];
+    static char *argv_curl[14];
     const char *fname;
     uint32_t pos = 0u;
     int pid;
@@ -803,12 +845,14 @@ static void rec_start_next_push(void)
         argv_curl[3]  = (char *)(uintptr_t)"15";
         argv_curl[4]  = (char *)(uintptr_t)"--max-time";
         argv_curl[5]  = (char *)(uintptr_t)"300";
-        argv_curl[6]  = (char *)(uintptr_t)"-H";
-        argv_curl[7]  = (char *)(uintptr_t)"Expect:";
-        argv_curl[8]  = (char *)(uintptr_t)"-T";
-        argv_curl[9]  = g_rec.curl_src_path;
-        argv_curl[10] = g_rec.curl_dst_url;
-        argv_curl[11] = 0;
+        argv_curl[6]  = (char *)(uintptr_t)"--limit-rate";
+        argv_curl[7]  = (char *)(uintptr_t)"100k";
+        argv_curl[8]  = (char *)(uintptr_t)"-H";
+        argv_curl[9]  = (char *)(uintptr_t)"Expect:";
+        argv_curl[10] = (char *)(uintptr_t)"-T";
+        argv_curl[11] = g_rec.curl_src_path;
+        argv_curl[12] = g_rec.curl_dst_url;
+        argv_curl[13] = 0;
 
         pid = CALL_FW(fn_task_create_t, FW_TASK_CREATE)(
             "rec_push",
@@ -823,25 +867,14 @@ static void rec_start_next_push(void)
         }
 
         g_rec.curl_pid = pid;
+        g_rec.push_cooldown = 0u;
         g_rec.push_state = REC_PUSH_RUNNING;
-        rec_stop_curl_timer();
-        if (g_rec.ctx != 0 && g_rec.ctx->time != 0 &&
-            g_rec.ctx->time->timer_create != 0 && g_rec.ctx->time->timer_start != 0) {
-            int32_t tid = g_rec.ctx->time->timer_create(
-                g_rec.ctx, CURL_POLL_MS, 1, rec_on_curl_poll, 0);
-            if (tid >= 0) {
-                g_rec.curl_timer_id = tid;
-                if (canopus_services_has(g_rec.ctx, CANOPUS_SVC_TIME, 2u) &&
-                    g_rec.ctx->time->timer_set_background != 0) {
-                    (void)g_rec.ctx->time->timer_set_background(g_rec.ctx, tid, 1);
-                }
-                (void)g_rec.ctx->time->timer_start(g_rec.ctx, tid);
-            }
-        }
+        rec_ensure_curl_timer();
         return;
     }
 
     g_rec.push_state = (g_rec.push_fail == 0u) ? REC_PUSH_DONE : REC_PUSH_ERROR;
+    rec_stop_curl_timer();
 }
 
 static int rec_begin_push_single(const char *name, const char *override_url)
@@ -1846,7 +1879,7 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
         struct canopus_ui_action_row_props_v1 act1 = {
             sizeof(act1),
             "一键高速导出全部录音", rec_strlen("一键高速导出全部录音"),
-            "经蓝牙网络推送至手机 Termux / 电脑 (~120KB/s)",
+            "经蓝牙网络推送至手机 Termux / 电脑 (~100KB/s)",
             rec_strlen("经蓝牙网络推送至手机 Termux / 电脑 (~120KB/s)"),
             EV_PUSH_ALL, can_push
         };
