@@ -62,7 +62,53 @@
   - `rec_export v1.3.0`（`canopus/modules/rec-export-o65m/`）通过 `task_create`（`0x605c8811`）+ `waitpid`（`0x605c569d`）+ `curl_main`（`0x60769255`）以 `prio = 60` 后台拉起明文 HTTP `curl -T` 上传：采用 `--limit-rate 100k` 稳态限速 + `-H "Expect:"` 跳过 `Expect: 100-continue` RTT 停顿 + `500 ms` 文件间冷却间隔 + `20 KB` 栈（防止 `bt-net` / NuttX IOB 耗尽重启；所有 `argv_curl` 字符串字面量严格保留在 `SHF_STRINGS` `.rodata.str1.1` 以通过 Canopus `elf-verifier`），并在表端提供「修改电脑接收 IP」编辑子页与基于 `failed_list.txt` 持久化的「仅导出失败的录音」重试能力（同步支持 `PUSH_FAILED` / `LIST_FAILED` 蓝牙命令），并在 `v1.3.0` 中配合 `rec_server.py` `/upload_status/<name>?size=<N>` 与 `.part` + `Content-Range`（`curl -C <offset> -T`）实现大文件断点续传、已传秒过与动态 `--max-time`（300–7200 s）。
   - 宿主机/Termux 零依赖中转 [`rec_export_server/rec_server.py`](../rec_export_server/rec_server.py) 除 `/upload/<name>` 与 `/files/<name>` 外，新增 `/videos/<name>`（`GET`/`HEAD` + `Accept-Ranges: bytes` / `206 Partial Content`）、`/videos.json` 与 `/proxy?url=<http_or_https_url>` TLS 卸载流式转发（默认仅允许 `127.0.0.1`/`::1` 回环访问以适配 Termux `bt-net`，局域网需显式传 `--allow-lan-proxy`）。
 
-### 2. 本地编译、测试与调试命令
+### 2. 硬件视频播放器（`video_player v2.1.3+`）跨应用调用、码流规范与在线视频客户端架构
+
+完整 IPC 协议与 JS SDK 参见 [`canopus/modules/video-player-o65m/README.md`](../canopus/modules/video-player-o65m/README.md) 与实战样例 [`iptv_quickapp/`](../iptv_quickapp/)。
+
+#### 2.1 跨应用调用方式（File IPC，无需改固件）
+
+任意快应用或原生模块都可通过读写约定的 JSON 文件调用 `video_player` 硬解服务（模块激活后以 `150 ms` 间隔监听当前调用方目录的 `vp_cmd.json`，每 `450 ms` 扫描 `/data/quickapp/files/<包名>/vp_cmd.json` 与全局 `/data/canopus/vp_cmd.json`，消费后立即 `unlink` 并原子写回 `vp_status.json`）：
+
+- **快应用接入**：直接复用 `iptv_quickapp/src/common/vp_client.js`，向 `internal://files/vp_cmd.json` 发送指令并轮询 `internal://files/vp_status.json`：
+  - `ping`：探活并续期 `ttl_sec` 租约（验证 `st.service === "video_player"` 与 `st.version`）；
+  - `play`：支持 `internal://files/...`、`internal://cache/...`、`/data/...` 本地文件，以及 `http://` / `https://` / `rtsp://` / `rtmp://` 网络流（URL 最长 `1023` 字节）；支持全屏（默认 `0,0,432,514`）或内嵌窗口 `(x, y, w, h)`、`hud`（`0/1`）、`touch_pass`（`1` 时触控穿透给底层快应用手势层）、`loop`、`volume`（`0..100`）、`ttl_sec`（防僵尸浮层看门狗）、以及 `referer` / `user_agent` / `cookie` / `headers` / `reconnect` / `options`；
+  - 播控指令：`pause`、`resume`、`seek`（`sec` / `delta`）、`volume`、`rect`（播放中动态缩放/移动浮层，不重启 VPU）、`hud`、`toast`（顶层半透明药丸提示）、`stop`。
+- **原生模块 / WAMR 守护进程接入**：直接向 `/data/canopus/vp_cmd.json` 写入同类 JSON 指令即可复用，无需自行操作 `lvx_video_*` 或 MPU 切分。
+
+#### 2.2 合理使用与稳定性红线
+
+1. **模块升级后必须重启手表**：Canopus Supervisor（`CAN-P0-005`）不支持对已常驻内存的模块做热替换。通过商店或 `canopus-push` 升级 `video_player` 后，必须重启一次手表才会加载新版 ELF（可通过 `vp_status.json` 的 `version` 字段核对）。
+2. **严格遵守内存预算（`vpu5m` 5 MB 堆）**：播放期间 `video_player` 会动态切出 5 MB Non-Cacheable MPU 堆给 Hantro VPU。前台快应用应保持轻量（避免缓存大图/超大列表），并在 `onBackPress` / `onHide` / `onDestroy` 中**务必调用 `stop` / `destroy()`** 释放浮层与 VPU 堆，同时开启 `ttl_sec`（建议 `10–20 s`）防快应用异常退出后残留僵尸浮层。
+3. **网络流探测内存限制（`v2.1.3+` 已内置）**：`mediad`（`movie_async@Video0`）对网络流默认 `probesize = 5 MB`，与 `vpu5m` 叠加会触发 `mm_malloc` OOM panic。`v2.1.3+` 已自动为所有网络流注入 `probesize=262144` 与 `analyzeduration=1000000`，业务侧无需重复配置，但升级后切记重启生效。
+4. **退场保护**：停止播放前必须先同步执行 `media_graph_send_command("devsink@display", "flush", "eos", NULL, 0)` 再调 `lvx_video_stop`，并在 `1500 ms` 后恢复 MPU Cacheable 属性——通过 `video_player` IPC `stop` 调用已自动保证该顺序。
+
+#### 2.3 推荐编码格式与码流规格（Hantro x170 VPU + `o65m`）
+
+| 维度 | 推荐规格（最稳） | 兼容上限 / 避坑提醒 |
+| :--- | :--- | :--- |
+| **视频编码** | **H.264 (AVC)**，`Baseline` 或 `Main Profile`，8-bit `yuv420p`，`refs=2..3`，GOP `1–2 s` | **不支持** H.265 (HEVC)、AV1、VP9、10-bit；高 Profile + 多参考帧易撑爆 5 MB VPU DPB |
+| **音频编码** | **AAC-LC**（44.1 / 48 kHz，单声道或立体声，`48–96 kbps`） | 避开 AC-3 / EAC-3 / Opus-in-MP4；固件仅内置 `libfdk_aac` |
+| **分辨率与帧率** | **360p / 480p**（贴合 `432×514` 屏幕，如 `432×240`、`480×270`、`640×360` @ `24–30 fps`） | 本地文件最高可到低码率 720p；**不要直接喂 1080p**（DPB 易 OOM） |
+| **码率（`bt-net` 在线流）** | **总码率 `300–600 kbps`**（视频 `250–500 kbps` + 音频 `48–64 kbps`） | `bt-net` 稳态带宽约 `100–150 KB/s`（`800–1200 kbps`），超过易卡顿或缓冲积压 |
+| **码率（本地 Flash MP4）** | **`800 kbps – 2 Mbps`**（强烈建议 `-movflags +faststart` 把 `moov` 放文件头） | 避免把 `moov` 放文件尾导致首帧慢或网络点播反复 seek |
+| **封装容器** | `.mp4`（单文件音视频合流）、MPEG-TS（`.ts`）、HLS（`.m3u8` + H.264/AAC `.ts`）、HTTP-FLV | `Video0` 为单输入管线，**不支持 DASH 音视频分离双流（`.m4s`）直接播放** |
+
+#### 2.4 开发在线视频客户端（如 B 站 / 网盘播放器）的 HTTPS 协议栈方案
+
+面向 B 站这类需要 **HTTPS + 防盗链 Header（`Referer` / `User-Agent` / `Cookie`）** 的在线视频站点，在 `o65m` 上完全可行，建议按场景在三种架构中选择：
+
+1. **方案 A：内置 `curl` 拉取缓存 + `video_player` 本地播放（纯手表独立、免外部服务器）**
+   - 固件已内置带完整 TLS/HTTPS 能力的 `curl`（`0x60769255`），原生模块或 WAMR 守护进程可直接用 `curl` 带 `-H "Referer: ..."` / `-b "SESSDATA=..."` / `--limit-rate 100k` 将低码率单文件 MP4（例如 B 站 `playurl` 接口传 `fnval=1&qn=16` 获取 360P H.264+AAC 单文件）下载到 `/data/quickapp/cache/<包名>/`，再交由 `video_player` 本地零 TLS 硬解播放。
+   - **优势**：把 **TLS 内存峰值** 与 **VPU 5 MB 堆** 完全错峰隔离，彻底避免并发 OOM，且支持断点续传与离线回看。
+2. **方案 B：手机 Termux `rec_server.py /proxy` 做 HTTPS TLS 卸载（推荐在线流式播放）**
+   - 快应用用 `@system.fetch` 调站点 API 拿到 `https://` MP4/HLS 直链后，将其拼成 `http://127.0.0.1:8768/proxy?url=<urlencoded>` 交给 `video_player`（同时照常传 `referer` / `user_agent` / `cookie`，`/proxy` 会自动透传 `Range` 与请求头）。
+   - **优势**：由手机侧完成 TLS 1.3 握手与加解密，手表端走纯明文 `bt-net` 硬解，**零 TLS 内存/CPU 负担、无需电脑/公网服务器**。
+3. **方案 C：手表直连 `https://` 或局域网转码（按片源形态抉择）**
+   - **手表直连 `https://`**：`video_player v2.1.3+` 支持直接传 `https://` URL 与 `referer`/`user_agent`/`cookie`，但仅建议用于低码率 360P H.264+AAC 单流（Cortex-M55 并发跑 TLS + VPU 堆余量较紧）。
+   - **局域网轻量转码**（如自宅服务器 / PC 跑 FFmpeg）：当片源是 **DASH 音视频分离（`m4s`）**、**H.265/AV1** 或 **1080p 高码率直播源** 时，由服务端实时转封装/转码为 `480×270`~`640×360` H.264+AAC（`400–600 kbps`）明文 HTTP/HLS 流喂给手表，是 IPTV 与高清站点的最佳体验方案。
+
+### 3. 本地编译、测试与调试命令
 
 ```bash
 cd tools/o65m-pack && cargo test && cargo build --release && cd ../..
@@ -81,7 +127,7 @@ cargo run -p canopus-cli -- build --manifest modules/sleep-h4-o65m/Canopus.toml 
 cargo run -p canopus-cli -- package --manifest modules/sleep-h4-o65m/Canopus.toml
 ```
 
-### 3. NuttX 真机调试禁忌
+### 4. NuttX 真机调试禁忌
 
 - `ls` 仅支持 `ls -l`（不支持 `ls -la`）。
 - 严禁通过 `debug_agent` 执行 `uorb_listener -l`。
