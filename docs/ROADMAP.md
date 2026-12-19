@@ -21,6 +21,7 @@
 | 增量分发 | `slim` / `ddelta` 增量 OTA 镜像与 25 MiB 门禁 | 已完成 | 常规 `*_slim.zip` 与 `*_ddelta.zip` 随站托管（`/ota/manifest.json`），构建期自动校验单文件 `< 25 MiB` |
 | OTA 一致性 | `/quickapp/.rom_rev` 首启热覆盖自动清理 | 已完成 | 开机通过 NSH `cmp` 检测新固件，首启自动清理旧 `/data` 热覆盖与图标缓存，避免旧版遮蔽 OTA 更新，同时保留同版本开发热调试 |
 | 固件变体 | HyperOS 4 稳妥日常杂交版（`clean_mod-hybrid-os4`） | 已完成 | 基于无 HRV/原厂调频的 `debloat_canopus_gnss_clean_mod` 叠加 HyperOS 4 音效、字体、充电动画、53 个 OS4 桌面/入口图标（`grasslte` 49 枚 + 红米手表 7 `q65` 原生「活力指标」与「元气值」4 枚）、506 个 `q65` 原生应用内图标与热图标零解压，并自动产出 `code_slim` 增量热更包 |
+| CI/CD 基础设施 | GitHub Actions 原生 Node 24 迁移与商店门禁 | 已完成 | 全仓工作流动作全面升级至原生 Node 24 主版本（`checkout@v5` / `setup-python@v6` / `setup-node@v6` / `cache@v5` / `upload-artifact@v6` / `download-artifact@v7` / `wrangler-action@v4` / Docker Actions v4/v6/v7），新增商店清单与模块资源完整性单测 |
 
 ## 二、进行中 / 待真机实测（In Progress）
 
@@ -40,5 +41,4 @@
 - **HyperOS 4 原生健康套件 Stage 2（桌面原厂入口接管）**：在 `sleep_h4` / `pressure_h4` / `breath_h4` 真机稳定后，评估通过 Canopus 接管 `com.xiaomi.miwear.{sleep,pressure,breath}` 桌面入口，彻底消除双图标且不改动 `vela_ap.bin` 代码段。
 - **HRV 数据开放导出与生态对接（已完成基础导出引擎）**：已落地零依赖 `scripts/hrv_open_export.py` 与看板 `/api/export` 一键导出，支持标准 CSV / JSON、Intervals.icu Wellness CSV、Apple Health XML 与 Android Health Connect JSON（含离线直转手表 `hrv_history.jsonl`）；后续继续推进 CanopusConnect 手机端直连同步。
 - **`o65m` 原生表盘 `MASS` 大资源离线通道**：探索利用原生表盘 `MASS` 高速通道下发大体积资源包，由常驻 Supervisor / Manager 在本地搬运至 `/data/canopus/m.<id>/`。
-- **CI/CD 升级至原生 Node 24**：将 4 条 GitHub Actions 流水线从已弃用的 Node 20 动作版本平滑迁移至 Node 24。
 - **社区反馈闭环**：通过本站 [反馈与许愿池](/feedback/) 持续收集普通用户的 Bug 报告与高票功能建议，按优先级排入迭代。

@@ -36,10 +36,10 @@ jobs:
       packages: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -47,7 +47,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache o65m-pack cargo build
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry
@@ -68,7 +68,7 @@ jobs:
         run: cargo build --release --manifest-path tools/o65m-pack/Cargo.toml
 
       - name: Download built HRV RPK
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: hrv-quickapp-rpk
           path: in_rpk
@@ -134,13 +134,13 @@ jobs:
             --output out/vital_flow_cycling_hr_120917345996.bin
 
       - name: Cache HyperOS 4 grasslte mcu_res_ota.zip
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .cache/hyperos4_mcu
           key: hyperos4-grasslte-mcu-OS4.0.196.0.VOFAECNXM
 
       - name: Cache HyperOS 4 q65 firmware (Redmi Watch 7 4.100.125)
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .cache/hyperos4_q65
           key: hyperos4-q65-4.100.125
@@ -151,7 +151,7 @@ jobs:
           Q65_URL: ${{ inputs.q65_url }}
         run: |
           python3 -m pip install --quiet pillow
-          python3 -m unittest scripts.test_hrv_open_export scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site -v
+          python3 -m unittest scripts.test_hrv_open_export scripts.test_build_canopus_store_manifest scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site -v
           EXTRA_ARGS=()
           if [ -n "$HYPEROS4_URL" ]; then
             EXTRA_ARGS+=(--grasslte-url "$HYPEROS4_URL")
@@ -225,7 +225,7 @@ jobs:
 
       - name: Upload firmware & watchface artifact (non-release runs, uncompressed STORE)
         if: "!(startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true))"
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: firmware-and-watchface
           path: out/*
@@ -242,21 +242,21 @@ jobs:
 
       - name: Download Canopus Store RPK artifact
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: canopus-store-rpk
           path: release_assets
 
       - name: Download Debug Bridge RPK artifact
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: debug-quickapp-rpk
           path: release_assets
 
       - name: Download Canopus module artifact
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: canopus-modules
           path: release_assets
@@ -344,7 +344,7 @@ jobs:
 
       - name: Deploy static module catalog to Cloudflare Pages
         if: steps.cf_check.outputs.ready == 'true'
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -513,10 +513,10 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 20
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: "20"
 
@@ -578,7 +578,7 @@ jobs:
           ls -lh dist/*.rpk
 
       - name: Upload RPK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: hrv-quickapp-rpk
           path: hrv_quickapp/dist/*.rpk
@@ -591,10 +591,10 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 20
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: "20"
 
@@ -628,7 +628,7 @@ jobs:
           ls -lh dist/*.rpk
 
       - name: Upload Canopus Store RPK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: canopus-store-rpk
           path: canopus_store/dist/*.rpk
@@ -641,10 +641,10 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 20
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: "20"
 
@@ -678,7 +678,7 @@ jobs:
           ls -lh dist/*.rpk
 
       - name: Upload Debug Bridge RPK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: debug-quickapp-rpk
           path: debug_quickapp/dist/*.rpk
@@ -691,10 +691,10 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Checkout Canopus SDK & CLI (feat/o65m)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: xxvinciaxx/Canopus
           ref: feat/o65m
@@ -704,7 +704,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Canopus CLI cargo build
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry
@@ -774,7 +774,7 @@ jobs:
           ls -lh out_canopus/
 
       - name: Upload Canopus module artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: canopus-modules
           path: out_canopus/*.canopus
@@ -791,7 +791,7 @@ jobs:
       packages: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Syntax-check Python server & entrypoint
         run: |
@@ -801,14 +801,14 @@ jobs:
             deploy/hrv-server/entrypoint.py
 
       - name: Setup QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
 
       - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -816,7 +816,7 @@ jobs:
 
       - name: Extract Docker metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ghcr.io/xxvinciaxx/redmiwatch5-hrv-server
           tags: |
@@ -825,7 +825,7 @@ jobs:
             type=sha,prefix=sha-
 
       - name: Build & push multi-arch Docker image (amd64 + arm64)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: deploy/hrv-server/Dockerfile
