@@ -11,6 +11,8 @@
 - **大多数用户首选（稳妥日常版，不含 HRV）**：`3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip`
   - 包含系统精简、Canopus 原生模块框架、模块商店桥接与完整 GNSS / 快应用 GPS 修复。
   - **100% 保留原厂 CPU 调频策略**，无调试钩子、不含 HRV 后台，eSIM 稳定性与续航最稳。
+- **稳妥日常 + HyperOS 4 杂交版（不含 HRV）**：`3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip`
+  - 以稳妥日常版为基底（精简 + Canopus + GNSS 修复、**不含 HRV、无调试、100% 原厂调频**），叠加 HyperOS 4 音效、MiSans v4.009 字体、57 帧充电动画、51 个 OS4 图标与 66 个热图标零解压提速。
 - **想要更跟手流畅、不需要 HRV（极客纯净版）**：`3.110.078_o65m_debloat_canopus_gnss_mod.zip`
   - 在日常版基础上加入 `ui_boost` 500 MHz 动态升频（息屏零唤醒）与 `boot.sh` 调试钩子。
 - **需要 HRV 监测（全功能预装版）**：`3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip`
@@ -28,11 +30,12 @@
 
 > **一句话速记**：原厂 `3.110.078` 第一次刷选 **`ddelta`**，以后每次升级、降级或换版本（非 `hybrid`）一律用 **`slim`**，遇到异常或从 `hybrid` 退回常规版就用**全量包**。直接前往 [在线下载页 (`/releases/`)](https://canopus-store-o65m.pages.dev/releases/) 即可按类型一键下载。
 
-### 全部 12 个固件变体速查
+### 全部 13 个固件变体速查
 
 | 固件包名 | 预装 HRV | 精简预装 | Canopus 生态 | GNSS / GPS 修复 | 调频与定位 | 适合谁 |
 | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
 | `3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip` | 否 | 是 | 是 | 是 | 原厂调频 / 无调试 | **首选日常版**：最稳、支持插件与 GPS 修复 |
+| `3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip` | 否 | 是 | 是 | 是 | 原厂调频 / 无调试 + HyperOS 4 | **日常杂交版**：无 HRV 稳妥基底 + OS4 视听/字体/图标 |
 | `3.110.078_o65m_debloat_canopus_clean_mod.zip` | 否 | 是 | 是 | 否 | 原厂调频 / 无调试 | 日常稳定版（不需要 GNSS 修复） |
 | `3.110.078_o65m_debloat_canopus_gnss_mod.zip` | 否 | 是 | 是 | 是 | 500MHz 动态升频 + 调试 | **极客纯净版**：要流畅与插件，不要 HRV |
 | `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip` | 是 | 是 | 是 | 是 | 500MHz 动态升频 + 调试 | **全功能极客版**：全套能力 + 内置 HRV |

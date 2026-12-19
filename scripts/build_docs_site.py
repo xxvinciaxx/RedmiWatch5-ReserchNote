@@ -915,6 +915,11 @@ def render_releases_page(github_repo: str, ver: str) -> str:
             "精简预装 + Canopus 生态 + GNSS/GPS 修复 + 100% 原厂调频，最稳最省电。",
         ),
         (
+            "稳妥日常 HyperOS 4 杂交版（不含 HRV）",
+            "3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip",
+            "稳妥日常版基底（无 HRV / 无调试 / 原厂调频）+ HyperOS 4 音效、字体、充电动画与图标。",
+        ),
+        (
             "极客纯净版（500MHz 升频，不含 HRV）",
             "3.110.078_o65m_debloat_canopus_gnss_mod.zip",
             "日常版基础上加入息屏零唤醒 ui_boost 动态升频与调试桥钩子。",
@@ -999,6 +1004,7 @@ def render_releases_page(github_repo: str, ver: str) -> str:
     }}
     function friendlyName(name) {{
       if (name.indexOf("mod-hybrid-dangerous_code_slim") >= 0) return "Hybrid-Dangerous 仅代码热更（已装 Hybrid 专用）";
+      if (name.indexOf("debloat_canopus_gnss_clean_mod-hybrid-os4_code_slim") >= 0) return "稳妥日常 HyperOS 4 杂交仅代码热更（已装 Hybrid 专用）";
       if (name.indexOf("mod-hybrid-private_code_slim") >= 0) return "Hybrid-Private 仅代码热更（已装 Hybrid 专用）";
       if (name.indexOf("debloat_canopus_gnss_clean_mod") >= 0) return "稳妥日常版（首选）";
       if (name.indexOf("debloat_canopus_clean_mod") >= 0) return "日常稳定版（无 GNSS）";
