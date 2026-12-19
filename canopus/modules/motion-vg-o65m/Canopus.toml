@@ -1,0 +1,28 @@
+schema = 1
+
+[module]
+id = "motion_vg"
+version = "0.1.0"
+version_code = 1
+kind = "target"
+language = "c"
+lifecycle = "removable"
+canopus_abi = "2"
+description = "VelaMotion v0.1: Interruptible spring physics + Vivante VG-Lite 2.5D hardware vector morphing (.vmot) + Liquid Glass motion engine for REDMI Watch 5 eSIM (o65m 3.110.078)"
+
+[build]
+sources = ["motion_vg.c"]
+# Verified o65m 3.110.078 firmware addresses not yet in target symbols/:
+allowed_constants = [
+  "0x609b07f1",
+  "0x60aa214d",
+  "0x60aa2655",
+  "0x60faade1",
+  "0x60fae939",
+  "0x60faec45",
+  "0x60faf0c5",
+  "0x60faf7b9",
+]
+
+[targets]
+include = ["redmi-watch-5-esim-3.110.078"]

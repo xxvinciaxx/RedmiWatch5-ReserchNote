@@ -84,6 +84,7 @@
 | `scrollbar` | 原生滚动条增强 | 解锁系统隐藏的原生 LVGL 滚动条，支持自动淡出或常驻显示 | 任意 `canopus` 固件 |
 | `vglite_demo` | VG-Lite 2.5D GPU 演示 | 直调原厂 Vivante VG-Lite 硬件矢量 GPU 自检与 30 FPS 贝塞尔动画 | 任意 `canopus` 固件 |
 | `frosted_glass` | 实时液态玻璃引擎 | 移植红米手表 7（q65）HyperOS 4 Q12 线性空间实时高斯模糊，支持拦截系统静态模糊浮层、实时液态玻璃卡片预览，并向原生应用 / Canopus 模块 / 快应用开放模糊能力 | 任意 `canopus` 固件 |
+| `motion_vg` | VelaMotion 动效引擎 | 基于 Vivante VG-Lite 硬件矢量 GPU 与可打断弹簧物理的 60 FPS 动效引擎，内置液态玻璃灵动胶囊、矢量形变开关演示与快应用灵动药丸通知 | 任意 `canopus` 固件 |
 | `rec_export` | 录音机高速导出服务 | 走 `bt-net` 明文 HTTP 满速推送原厂录音（`v1.3.0+` `100 KB/s` 稳态高速推送，支持大文件 HTTP 断点续传、已传秒过、手表端直改电脑 IP 与「仅导出失败的录音」重试，提速 5–8 倍），兼容蓝牙 L2 导出 | 任意 `canopus` 固件 |
 | `ext_res` | 外部资源加载器 | 配合 `hybrid-dangerous` 实验版自动拉取外置 `breath.res` | 仅 `hybrid-dangerous` 实验版 |
 | `sleep_h4` | HyperOS 4 风格睡眠（桌面原生） | 直接读取原厂睡眠与分期数据（不改算法），提供 H4 视觉前端与桌面图标 | 任意 `canopus` 固件（`feat/o65m`） |

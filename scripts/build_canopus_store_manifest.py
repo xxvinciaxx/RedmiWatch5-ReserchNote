@@ -65,6 +65,12 @@ MODULE_DISPLAY_META: dict[str, dict[str, object]] = {
         "requires_uiboost": False,
         "order": 70,
     },
+    "motion_vg": {
+        "title": "VelaMotion 动效引擎",
+        "description": "基于 Vivante VG-Lite 硬件矢量 GPU + 可打断阻尼弹簧物理的 60 FPS 现代动效引擎，支持 .vmot 贝塞尔形变、联动液态玻璃灵动胶囊与快应用灵动药丸通知。",
+        "requires_uiboost": False,
+        "order": 80,
+    },
 }
 
 # Retired modules kept in-repo for archival reference only (never published to store).
