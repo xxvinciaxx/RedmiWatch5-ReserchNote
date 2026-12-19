@@ -34,7 +34,7 @@
 #include <stdint.h>
 
 #define REC_MODULE_ID        "rec_export"
-#define REC_MODULE_VERSION   "1.2.1"
+#define REC_MODULE_VERSION   "1.2.2"
 #define REC_DIR_PATH         "/data/app/recorder"
 #define REC_URL_CFG_FILE     "server_url.txt"
 #define REC_DEFAULT_URL      "http://127.0.0.1:8768"
@@ -96,10 +96,24 @@
 #define CURL_TASK_STACK      16384
 #define CURL_POLL_MS         200u
 
-/* Canopus Manager UI event IDs */
+/* Canopus Manager UI views & event IDs */
+#define REC_VIEW_MAIN        0u
+#define REC_VIEW_EDIT_IP     1u
+
 #define EV_PUSH_ALL          401u
 #define EV_REFRESH_LIST      402u
 #define EV_RESET_URL         403u
+#define EV_OPEN_IP_EDITOR    404u
+#define EV_IP_CYCLE_SUBNET   410u
+#define EV_IP_NEXT_OCT       411u
+#define EV_IP_ADD_100        412u
+#define EV_IP_ADD_10         413u
+#define EV_IP_ADD_1          414u
+#define EV_IP_SUB_1          415u
+#define EV_IP_SUB_10         416u
+#define EV_IP_ZERO_OCT       417u
+#define EV_IP_SAVE           418u
+#define EV_IP_CANCEL         419u
 
 #define CALL_FW(type, addr)  ((type)(uintptr_t)(addr))
 
@@ -174,6 +188,16 @@ struct rec_state {
     int32_t          curl_timer_id;
     char             curl_src_path[REC_PATH_MAX];
     char             curl_dst_url[REC_URL_MAX + REC_NAME_MAX + 16u];
+
+    /* On-watch IPv4 receiver editor state (no debug bridge required) */
+    uint8_t          ui_view;
+    uint8_t          ip_oct[4];
+    uint8_t          ip_sel;
+    uint16_t         ip_port;
+    char             ui_ip_preview[96];
+    char             ui_ip_subnet_sub[64];
+    char             ui_ip_oct_sub[64];
+    char             ui_ip_url_buf[64];
 };
 
 static struct rec_state g_rec;
@@ -1397,6 +1421,304 @@ static void rec_on_connect_msg(const struct canopus_context_v1 *ctx,
     }
 }
 
+/* ---- On-watch IPv4 editor helpers (zero libc, zero stack bloat) ---- */
+
+static void rec_parse_ip_for_editor(const char *url)
+{
+    uint32_t i = 0u;
+    uint32_t oct[4] = {192u, 168u, 1u, 100u};
+    uint32_t port = 8768u;
+    uint32_t seg;
+    int valid = 0;
+
+    if (url != 0) {
+        if (rec_starts_with(url, "http://")) {
+            i = 7u;
+        } else if (rec_starts_with(url, "https://")) {
+            i = 8u;
+        }
+        if (i > 0u) {
+            valid = 1;
+            for (seg = 0u; seg < 4u; seg++) {
+                uint32_t v = 0u;
+                uint32_t digits = 0u;
+                while (url[i] >= '0' && url[i] <= '9') {
+                    v = v * 10u + (uint32_t)(url[i] - '0');
+                    digits++;
+                    i++;
+                    if (v > 255u) {
+                        valid = 0;
+                        break;
+                    }
+                }
+                if (!valid || digits == 0u) {
+                    valid = 0;
+                    break;
+                }
+                oct[seg] = v;
+                if (seg < 3u) {
+                    if (url[i] != '.') {
+                        valid = 0;
+                        break;
+                    }
+                    i++;
+                }
+            }
+            if (valid && url[i] == ':') {
+                uint32_t p = 0u;
+                uint32_t pdig = 0u;
+                i++;
+                while (url[i] >= '0' && url[i] <= '9') {
+                    p = p * 10u + (uint32_t)(url[i] - '0');
+                    pdig++;
+                    i++;
+                    if (p > 65535u) {
+                        break;
+                    }
+                }
+                if (pdig > 0u && p >= 1u && p <= 65535u) {
+                    port = p;
+                }
+            }
+        }
+    }
+
+    /* If currently default Termux loopback 127.0.0.1, start on common LAN preset */
+    if (!valid || (oct[0] == 127u && oct[1] == 0u && oct[2] == 0u && oct[3] == 1u)) {
+        g_rec.ip_oct[0] = 192u;
+        g_rec.ip_oct[1] = 168u;
+        g_rec.ip_oct[2] = 1u;
+        g_rec.ip_oct[3] = 100u;
+        g_rec.ip_port = 8768u;
+    } else {
+        g_rec.ip_oct[0] = (uint8_t)oct[0];
+        g_rec.ip_oct[1] = (uint8_t)oct[1];
+        g_rec.ip_oct[2] = (uint8_t)oct[2];
+        g_rec.ip_oct[3] = (uint8_t)oct[3];
+        g_rec.ip_port = (uint16_t)port;
+    }
+    g_rec.ip_sel = 3u;
+}
+
+static void rec_cycle_ip_subnet(void)
+{
+    static const uint8_t k_presets[5][3] = {
+        {192u, 168u,  1u},
+        {192u, 168u,  0u},
+        {192u, 168u, 31u},
+        {192u, 168u, 50u},
+        { 10u,   0u,  0u},
+    };
+    uint32_t idx = 0u;
+    uint32_t i;
+
+    for (i = 0u; i < 5u; i++) {
+        if (g_rec.ip_oct[0] == k_presets[i][0] &&
+            g_rec.ip_oct[1] == k_presets[i][1] &&
+            g_rec.ip_oct[2] == k_presets[i][2]) {
+            idx = (i + 1u) % 5u;
+            break;
+        }
+    }
+    g_rec.ip_oct[0] = k_presets[idx][0];
+    g_rec.ip_oct[1] = k_presets[idx][1];
+    g_rec.ip_oct[2] = k_presets[idx][2];
+    g_rec.ip_sel = 3u;
+}
+
+static void rec_adjust_ip_oct(int32_t delta)
+{
+    uint32_t sel = (g_rec.ip_sel < 4u) ? (uint32_t)g_rec.ip_sel : 3u;
+    int32_t v = (int32_t)g_rec.ip_oct[sel] + delta;
+    if (v < 0) {
+        v = 0;
+    } else if (v > 255) {
+        v = 255;
+    }
+    g_rec.ip_oct[sel] = (uint8_t)v;
+}
+
+static void rec_format_ip_url(char *dst, uint32_t cap, int highlight_sel)
+{
+    uint32_t pos = 0u;
+    uint32_t i;
+    uint32_t port = (g_rec.ip_port >= 1u) ? (uint32_t)g_rec.ip_port : 8768u;
+
+    dst[0] = '\0';
+    pos = rec_append_str(dst, pos, cap, "http://");
+    for (i = 0u; i < 4u; i++) {
+        if (i > 0u) {
+            pos = rec_append_str(dst, pos, cap, ".");
+        }
+        if (highlight_sel && i == (uint32_t)g_rec.ip_sel) {
+            pos = rec_append_str(dst, pos, cap, "[");
+            pos = rec_append_u32(dst, pos, cap, (uint32_t)g_rec.ip_oct[i]);
+            pos = rec_append_str(dst, pos, cap, "]");
+        } else {
+            pos = rec_append_u32(dst, pos, cap, (uint32_t)g_rec.ip_oct[i]);
+        }
+    }
+    pos = rec_append_str(dst, pos, cap, ":");
+    (void)rec_append_u32(dst, pos, cap, port);
+}
+
+static int32_t render_ip_editor_ui(const struct canopus_context_v1 *ctx,
+                                   struct canopus_ui_context_v1 *ui)
+{
+    struct canopus_ui_tree_v1 *tree = 0;
+    uint32_t pos;
+    uint32_t sel = (g_rec.ip_sel < 4u) ? (uint32_t)g_rec.ip_sel : 3u;
+    int32_t rc;
+
+    if (ctx == 0 || ctx->ui == 0 || ui == 0) {
+        return -1;
+    }
+    rc = ctx->ui->tree_begin(ui, &tree);
+    if (rc != CANOPUS_UI_OK || tree == 0) {
+        return rc;
+    }
+
+    rec_format_ip_url(g_rec.ui_ip_preview, (uint32_t)sizeof(g_rec.ui_ip_preview), 1);
+
+    g_rec.ui_ip_subnet_sub[0] = '\0';
+    pos = rec_append_str(g_rec.ui_ip_subnet_sub, 0u, (uint32_t)sizeof(g_rec.ui_ip_subnet_sub),
+                         "当前 ");
+    pos = rec_append_u32(g_rec.ui_ip_subnet_sub, pos, (uint32_t)sizeof(g_rec.ui_ip_subnet_sub),
+                         (uint32_t)g_rec.ip_oct[0]);
+    pos = rec_append_str(g_rec.ui_ip_subnet_sub, pos, (uint32_t)sizeof(g_rec.ui_ip_subnet_sub),
+                         ".");
+    pos = rec_append_u32(g_rec.ui_ip_subnet_sub, pos, (uint32_t)sizeof(g_rec.ui_ip_subnet_sub),
+                         (uint32_t)g_rec.ip_oct[1]);
+    pos = rec_append_str(g_rec.ui_ip_subnet_sub, pos, (uint32_t)sizeof(g_rec.ui_ip_subnet_sub),
+                         ".");
+    pos = rec_append_u32(g_rec.ui_ip_subnet_sub, pos, (uint32_t)sizeof(g_rec.ui_ip_subnet_sub),
+                         (uint32_t)g_rec.ip_oct[2]);
+    (void)rec_append_str(g_rec.ui_ip_subnet_sub, pos, (uint32_t)sizeof(g_rec.ui_ip_subnet_sub),
+                         ".x (点此轮换常用网段)");
+
+    g_rec.ui_ip_oct_sub[0] = '\0';
+    pos = rec_append_str(g_rec.ui_ip_oct_sub, 0u, (uint32_t)sizeof(g_rec.ui_ip_oct_sub),
+                         "当前编辑: 第 ");
+    pos = rec_append_u32(g_rec.ui_ip_oct_sub, pos, (uint32_t)sizeof(g_rec.ui_ip_oct_sub),
+                         sel + 1u);
+    pos = rec_append_str(g_rec.ui_ip_oct_sub, pos, (uint32_t)sizeof(g_rec.ui_ip_oct_sub),
+                         " 段 = ");
+    (void)rec_append_u32(g_rec.ui_ip_oct_sub, pos, (uint32_t)sizeof(g_rec.ui_ip_oct_sub),
+                         (uint32_t)g_rec.ip_oct[sel]);
+
+    {
+        struct canopus_ui_navigation_page_props_v1 page = {
+            sizeof(page), "修改电脑 IP", rec_strlen("修改电脑 IP")
+        };
+        rc = ctx->ui->navigation_page(tree, 1u, &page);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_section_props_v1 sec = {
+            sizeof(sec), "输入电脑局域网地址", rec_strlen("输入电脑局域网地址")
+        };
+        rc = ctx->ui->section(tree, 20u, &sec);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_status_row_props_v1 st = {
+            sizeof(st), "目标地址", rec_strlen("目标地址"),
+            g_rec.ui_ip_preview, rec_strlen(g_rec.ui_ip_preview)
+        };
+        rc = ctx->ui->status_row(tree, 21u, &st);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 a = {
+            sizeof(a), "切换常用网段", rec_strlen("切换常用网段"),
+            g_rec.ui_ip_subnet_sub, rec_strlen(g_rec.ui_ip_subnet_sub),
+            EV_IP_CYCLE_SUBNET, 1u
+        };
+        rc = ctx->ui->action_row(tree, 22u, &a);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 a = {
+            sizeof(a), "切换修改第 1-4 段", rec_strlen("切换修改第 1-4 段"),
+            g_rec.ui_ip_oct_sub, rec_strlen(g_rec.ui_ip_oct_sub),
+            EV_IP_NEXT_OCT, 1u
+        };
+        rc = ctx->ui->action_row(tree, 23u, &a);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 a = {
+            sizeof(a), "+100", rec_strlen("+100"),
+            "当前段加 100 (上限 255)", rec_strlen("当前段加 100 (上限 255)"),
+            EV_IP_ADD_100, 1u
+        };
+        rc = ctx->ui->action_row(tree, 24u, &a);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 a = {
+            sizeof(a), "+10", rec_strlen("+10"),
+            "当前段加 10", rec_strlen("当前段加 10"),
+            EV_IP_ADD_10, 1u
+        };
+        rc = ctx->ui->action_row(tree, 25u, &a);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 a = {
+            sizeof(a), "+1", rec_strlen("+1"),
+            "当前段加 1", rec_strlen("当前段加 1"),
+            EV_IP_ADD_1, 1u
+        };
+        rc = ctx->ui->action_row(tree, 26u, &a);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 a = {
+            sizeof(a), "-1", rec_strlen("-1"),
+            "当前段减 1", rec_strlen("当前段减 1"),
+            EV_IP_SUB_1, 1u
+        };
+        rc = ctx->ui->action_row(tree, 27u, &a);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 a = {
+            sizeof(a), "-10", rec_strlen("-10"),
+            "当前段减 10", rec_strlen("当前段减 10"),
+            EV_IP_SUB_10, 1u
+        };
+        rc = ctx->ui->action_row(tree, 28u, &a);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 a = {
+            sizeof(a), "当前段归零 (设为 0)", rec_strlen("当前段归零 (设为 0)"),
+            "清零后重新累加", rec_strlen("清零后重新累加"),
+            EV_IP_ZERO_OCT, 1u
+        };
+        rc = ctx->ui->action_row(tree, 29u, &a);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 a = {
+            sizeof(a), "保存并使用此电脑 IP", rec_strlen("保存并使用此电脑 IP"),
+            "持久化写入配置并返回", rec_strlen("持久化写入配置并返回"),
+            EV_IP_SAVE, 1u
+        };
+        rc = ctx->ui->action_row(tree, 30u, &a);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 a = {
+            sizeof(a), "取消返回", rec_strlen("取消返回"),
+            "放弃本次修改", rec_strlen("放弃本次修改"),
+            EV_IP_CANCEL, 1u
+        };
+        rc = ctx->ui->action_row(tree, 31u, &a);
+    }
+
+    if (rc == CANOPUS_UI_OK) {
+        rc = ctx->ui->end(tree);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        rc = ctx->ui->end(tree);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        return ctx->ui->tree_commit(tree);
+    }
+    ctx->ui->tree_abort(tree);
+    return rc;
+}
+
 /* ---- Canopus Manager Native UI ("录音导出") ---- */
 
 static int32_t render_ui(const struct canopus_context_v1 *ctx,
@@ -1409,6 +1731,9 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
 
     if (ctx == 0 || ctx->ui == 0 || ui == 0) {
         return -1;
+    }
+    if (g_rec.ui_view == REC_VIEW_EDIT_IP) {
+        return render_ip_editor_ui(ctx, ui);
     }
     rc = ctx->ui->tree_begin(ui, &tree);
     if (rc != CANOPUS_UI_OK || tree == 0) {
@@ -1538,6 +1863,16 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
         rc = ctx->ui->action_row(tree, 15u, &act2);
     }
     if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 act_ip = {
+            sizeof(act_ip),
+            "修改电脑接收 IP", rec_strlen("修改电脑接收 IP"),
+            "无需调试桥，表端直接设置局域网地址",
+            rec_strlen("无需调试桥，表端直接设置局域网地址"),
+            EV_OPEN_IP_EDITOR, 1u
+        };
+        rc = ctx->ui->action_row(tree, 16u, &act_ip);
+    }
+    if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_action_row_props_v1 act3 = {
             sizeof(act3),
             "恢复默认 Termux 地址", rec_strlen("恢复默认 Termux 地址"),
@@ -1545,7 +1880,7 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
             rec_strlen("重置为 http://127.0.0.1:8768"),
             EV_RESET_URL, 1u
         };
-        rc = ctx->ui->action_row(tree, 16u, &act3);
+        rc = ctx->ui->action_row(tree, 17u, &act3);
     }
 
     if (rc == CANOPUS_UI_OK) {
@@ -1568,6 +1903,7 @@ static int32_t ui_on_open(const struct canopus_context_v1 *ctx,
     rec_ensure_init(ctx);
     g_rec.ui_ctx = ui;
     g_rec.ui_open = 1u;
+    g_rec.ui_view = REC_VIEW_MAIN;
     rec_scan_summary();
     return render_ui(ctx, ui);
 }
@@ -1593,6 +1929,31 @@ static int32_t ui_on_event(const struct canopus_context_v1 *ctx,
         rec_scan_summary();
     } else if (event->event_id == EV_RESET_URL) {
         (void)rec_save_server_url(ctx, REC_DEFAULT_URL);
+    } else if (event->event_id == EV_OPEN_IP_EDITOR) {
+        rec_parse_ip_for_editor(g_rec.server_url);
+        g_rec.ui_view = REC_VIEW_EDIT_IP;
+    } else if (event->event_id == EV_IP_CYCLE_SUBNET) {
+        rec_cycle_ip_subnet();
+    } else if (event->event_id == EV_IP_NEXT_OCT) {
+        g_rec.ip_sel = (uint8_t)((g_rec.ip_sel + 1u) & 3u);
+    } else if (event->event_id == EV_IP_ADD_100) {
+        rec_adjust_ip_oct(100);
+    } else if (event->event_id == EV_IP_ADD_10) {
+        rec_adjust_ip_oct(10);
+    } else if (event->event_id == EV_IP_ADD_1) {
+        rec_adjust_ip_oct(1);
+    } else if (event->event_id == EV_IP_SUB_1) {
+        rec_adjust_ip_oct(-1);
+    } else if (event->event_id == EV_IP_SUB_10) {
+        rec_adjust_ip_oct(-10);
+    } else if (event->event_id == EV_IP_ZERO_OCT) {
+        g_rec.ip_oct[g_rec.ip_sel & 3u] = 0u;
+    } else if (event->event_id == EV_IP_SAVE) {
+        rec_format_ip_url(g_rec.ui_ip_url_buf, (uint32_t)sizeof(g_rec.ui_ip_url_buf), 0);
+        (void)rec_save_server_url(ctx, g_rec.ui_ip_url_buf);
+        g_rec.ui_view = REC_VIEW_MAIN;
+    } else if (event->event_id == EV_IP_CANCEL) {
+        g_rec.ui_view = REC_VIEW_MAIN;
     }
     return render_ui(ctx, ui);
 }
@@ -1600,9 +1961,12 @@ static int32_t ui_on_event(const struct canopus_context_v1 *ctx,
 static int32_t ui_on_back(const struct canopus_context_v1 *ctx,
                           struct canopus_ui_context_v1 *ui, void *user_data)
 {
-    (void)ctx;
-    (void)ui;
     (void)user_data;
+    if (g_rec.ui_view == REC_VIEW_EDIT_IP) {
+        g_rec.ui_view = REC_VIEW_MAIN;
+        (void)render_ui(ctx, ui);
+        return 0;
+    }
     return 1;
 }
 
@@ -1611,6 +1975,7 @@ static void ui_on_close(const struct canopus_context_v1 *ctx, void *user_data)
     (void)ctx;
     (void)user_data;
     g_rec.ui_open = 0u;
+    g_rec.ui_view = REC_VIEW_MAIN;
     g_rec.ui_ctx = 0;
 }
 
