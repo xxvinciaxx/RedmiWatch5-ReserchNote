@@ -79,7 +79,7 @@ Copying raw `q65` `.bin` payloads directly into `o65m` would cause every replace
    - `vela_system.bin` <- 100 native WhatsApp icons overlaid on top of `grasslte` charging animation
    - `vela_misc.bin` <- `ca-certificates.crt` + 93 `zoneinfo` + 10 `run_course` overlaid on top of `grasslte` sounds
 3. **`egmi_res_tool.py patch-icons` (`grasslte` + zero-CPU-decompression)**:
-   - Overlays 51 `grasslte` launcher icons (`launcher.res` + `<app>.res` `launcher.bin`)
+   - Overlays 50 `grasslte` launcher icons (excluding `vitality.bin` so Vitality is not overwritten by the 3-ring `activities` icon) (`launcher.res` + `<app>.res` `launcher.bin`)
    - Applies `--uncompress-hot-ui` (66 icons for `hybrid-os4` / `hybrid-private`, final `vela_app.bin` = `96,090,112` B) or `--externalize-res breath.res --uncompress-widgets` (829 icons for `hybrid-dangerous`, final `vela_app.bin` = `92,539,904` B), automatically uncompressing the newly ported `q65` hot-UI/widget icons as well.
 
 ---

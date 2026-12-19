@@ -12,7 +12,7 @@
   - 包含系统精简、Canopus 原生模块框架、模块商店桥接与完整 GNSS / 快应用 GPS 修复。
   - **100% 保留原厂 CPU 调频策略**，无调试钩子、不含 HRV 后台，eSIM 稳定性与续航最稳。
 - **稳妥日常 + HyperOS 4 杂交版（不含 HRV）**：`3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip`
-  - 以稳妥日常版为基底（精简 + Canopus + GNSS 修复、**不含 HRV、无调试、100% 原厂调频**），叠加 HyperOS 4 音效、MiSans v4.009 字体、57 帧充电动画、51 个 OS4 图标与 66 个热图标零解压提速。
+  - 以稳妥日常版为基底（精简 + Canopus + GNSS 修复、**不含 HRV、无调试、100% 原厂调频**），叠加 HyperOS 4 音效、MiSans v4.009 字体、57 帧充电动画、50 个 OS4 桌面图标、506 个红米手表 7（q65）原生应用内图标与 66 个热图标零解压提速。
 - **想要更跟手流畅、不需要 HRV（极客纯净版）**：`3.110.078_o65m_debloat_canopus_gnss_mod.zip`
   - 在日常版基础上加入 `ui_boost` 500 MHz 动态升频（息屏零唤醒）与按需唤醒的 `boot.sh` 调试桥（开机默认休眠零蓝牙唤醒，在「调试桥」快应用中一键唤醒/休眠）。
 - **需要 HRV 监测（全功能预装版）**：`3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip`

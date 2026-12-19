@@ -101,7 +101,7 @@ LAUNCHER_RES_ICON_MAP: Dict[str, str] = {
     "stopwatch.bin": "chronograph",
     "timer.bin": "timer",
     "todolist.bin": "todolist",
-    "vitality.bin": "activities",
+    # Do not map "vitality.bin" (Vitality / 元气值) to "activities" (3-ring Activity icon in activities.res)
     "weather.bin": "weather",
     "wechatpay.bin": "wxpay",
     "womenhealth.bin": "womenhealth",
@@ -513,7 +513,7 @@ def cmd_patch_icons(args: argparse.Namespace) -> int:
     replaced_launcher_res = 0
     replaced_app_res = 0
 
-    # 1. Patch launcher.res (30 matching 96x96 grid icons)
+    # 1. Patch launcher.res (29 matching 96x96 grid icons)
     l_file = o_root.get_file("launcher.res")
     if l_file is None:
         raise FileNotFoundError("launcher.res missing in o65m vela_app.bin")

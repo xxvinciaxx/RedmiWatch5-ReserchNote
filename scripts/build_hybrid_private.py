@@ -13,7 +13,7 @@ assets + all verified optimizations:
   - `vela_system.bin` : 57-frame 464x464 RLE-I8 HyperOS 4 charging animation (`grasslte`)
                         + optional 100 `q65` native WhatsApp icons (LZ4 -> raw I8)
   - `vela_app.bin`    : optional 506 `q65` native 432x514 EGMI icons (LZ4 -> RLE-I8)
-                        + 51 `grasslte` HyperOS 4 launcher icons
+                        + 50 `grasslte` HyperOS 4 launcher icons
                         + `--uncompress-hot-ui` / `--uncompress-widgets`
 
 If `--grasslte` (`mcu_res_ota.zip`) is missing, automatically fetches ONLY the
