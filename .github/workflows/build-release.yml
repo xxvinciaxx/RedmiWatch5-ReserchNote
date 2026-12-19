@@ -367,7 +367,7 @@ jobs:
           ### 中文下载指南（不知道下哪个？看这里）
 
           - **绝大多数用户推荐（最稳 / 省心日常版，不含 HRV）**：下载 `3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip`（精简 + Canopus 插件框架 + 完整 GPS/GNSS 修复，100% 保留原厂 CPU 调频、无调试后门、**未预装 HRV 后台与快应用**，eSIM 与续航最稳）。
-          - **想要 HyperOS 4 视听体验的稳妥日常版（不含 HRV）**：下载 `3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip`（在首选日常版基础上集成 HyperOS 4 音效、MiSans v4.009 字体、57 帧充电动画、50 个 OS4 桌面图标与 66 个热图标零解压提速；**不含 HRV、无调试后门、100% 原厂调频**）。
+          - **想要 HyperOS 4 视听体验的稳妥日常版（不含 HRV）**：下载 `3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip`（在首选日常版基础上集成 HyperOS 4 音效、MiSans v4.009 字体、57 帧充电动画、53 个 OS4 桌面/入口图标（含红米手表 7 q65 原生「活力指标」与「元气值」桌面及应用图标）与 66 个热图标零解压提速；**不含 HRV、无调试后门、100% 原厂调频**）。
           - **折腾 / 追求流畅但不需要 HRV（极客纯净版）**：下载 `3.110.078_o65m_debloat_canopus_gnss_mod.zip`（精简 + Canopus + 完整 GPS/GNSS 修复 + `ui_boost` 500MHz 动态升频 + `boot.sh` 调试钩子，不含 HRV）。
           - **需要 HRV 监测（一步到位预装版）**：下载 `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip`（在极客纯净版基础上**预装独立沙箱 `hrv_daemon.wasm` 后台引擎与 `HRV监测` 快应用**；不再提供 Canopus 后装版 `hrv_engine`）。
           - **HRV 选包与架构说明**：HRV 后台已统一收口至固件预装的独立 `iwasm` 沙箱守护进程 `hrv_daemon.wasm`（原 Canopus `hrv_engine` 模块因共享 LVGL 主线程与栈、故障域无隔离且双引擎维护成本过高，现已正式下线归档，详见 `canopus/modules/hrv-engine-o65m/README.md`）。**需要 HRV 请直接刷文件名含 `_hrv_` 的版本；不需要 HRV 请直接刷不含 `_hrv_` 的版本**（含 `_hrv_` 版本也可通过放置 `/data/no_hrv` 随时关闭）。
@@ -388,7 +388,7 @@ jobs:
           | `3.110.078_o65m_debloat_mod.zip` | **否**（未装） | 是 | 否 | 否 | 500MHz 动态升频 / 无调试 | 仅需精简系统 + 滑动升频（不含 HRV 后台） |
           | `3.110.078_o65m_base_mod.zip` | **否**（未装） | 否 | 否 | 否 | 仅基础 AP 补丁 / 无调试 | 保留全部原厂预装与原厂调频（不含 HRV 后台） |
           | `3.110.078_o65m_hrv_debloat_canopus_gnss_mod-private.zip` | **是**（已预装） | 是 | 是 | 是 | 500MHz 动态升频 + 调试钩子 + 个人定制 | **作者按个人需求定制的开发版**（含骑行心率广播、设置顶栏与指南针快捷入口改动，不一定适合所有人） |
-          | `3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-private.zip` | **是**（已预装） | 是 | 是 | 是 | 500MHz 升频 + 调试 + 个人定制 + HyperOS 4 杂交 | **Private 全功能 + HyperOS 4 杂交全优化版**（集成 OS4 音效、MiSans v4.009 字体、57 帧充电动画、50 个 OS4 桌面图标与 66 个热图标零解压提速） |
+          | `3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-private.zip` | **是**（已预装） | 是 | 是 | 是 | 500MHz 升频 + 调试 + 个人定制 + HyperOS 4 杂交 | **Private 全功能 + HyperOS 4 杂交全优化版**（集成 OS4 音效、MiSans v4.009 字体、57 帧充电动画、53 个 OS4 桌面/入口图标（含红米手表 7 q65 原生活力指标与元气值图标）与 66 个热图标零解压提速） |
           | `3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-dangerous.zip` | **是**（已预装） | **激进精简** | 是 | 是 | **极高风险试验项** | **⚠️ 极高风险 / 激进精简（仅作者自测，普通用户切勿刷入！）**：在 `hybrid-private` 基础上叠加未经长期实机验证的激进改动（关闭 `power_log` / `OFONO_RIL_TRACE` / 9 处 `event_track` 与 `log_uploader` 遥测、8ms 触摸轮询、255KB FreeType 缓存、关闭 TileView 滑动透明度重绘、外置 `breath.res` 配合 `ext_res` 模块 + 829 张小部件素材全量解压缩），待作者实机验证稳定后再择优合入常规版本 |
 
           - **高速增量刷机包（推荐已在 `3.110.078` 底包上的用户）**：

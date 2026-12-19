@@ -13,7 +13,8 @@ assets + all verified optimizations:
   - `vela_system.bin` : 57-frame 464x464 RLE-I8 HyperOS 4 charging animation (`grasslte`)
                         + optional 100 `q65` native WhatsApp icons (LZ4 -> raw I8)
   - `vela_app.bin`    : optional 506 `q65` native 432x514 EGMI icons (LZ4 -> RLE-I8)
-                        + 50 `grasslte` HyperOS 4 launcher icons
+                        + 4 `q65` scaled launcher icons (activities + vitality)
+                        + 49 `grasslte` HyperOS 4 launcher icons (50 without `--q65`)
                         + `--uncompress-hot-ui` / `--uncompress-widgets`
 
 If `--grasslte` (`mcu_res_ota.zip`) is missing, automatically fetches ONLY the
@@ -291,6 +292,9 @@ def main() -> int:
             "--out",
             str(patched_dir / "vela_app.bin"),
         ]
+        if args.q65 is not None:
+            # Preserve q65's Redmi Watch 7 HyperOS 4 activities.res launcher.bin icon
+            egmi_cmd.extend(["--skip-app-res", "activities.res"])
         if args.no_externalize_breath:
             egmi_cmd.append("--uncompress-hot-ui")
         else:

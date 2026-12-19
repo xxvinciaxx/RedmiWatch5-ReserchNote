@@ -535,8 +535,11 @@ def cmd_patch_icons(args: argparse.Namespace) -> int:
 
     o_root.set_file("launcher.res", build_egmi_res(l_app_hash, l_entries), executable=l_file.executable)
 
-    # 2. Patch <app>.res (21 matching launcher.bin entries)
+    # 2. Patch <app>.res (up to 21 matching launcher.bin entries, honoring --skip-app-res)
+    skip_app_res = set(getattr(args, "skip_app_res", []) or [])
     for res_name, os4_key in sorted(APP_RES_LAUNCHER_MAP.items()):
+        if res_name in skip_app_res:
+            continue
         rf = o_root.get_file(res_name)
         if rf is None or os4_key not in os4_icons:
             continue
@@ -653,6 +656,13 @@ def main() -> int:
         "--export-external-dir",
         type=Path,
         help="Export externalized .res files + manifest.json (SHA-256) to this directory for GitHub/Cloudflare hosting",
+    )
+    p_pat.add_argument(
+        "--skip-app-res",
+        action="append",
+        default=[],
+        metavar="RES_NAME",
+        help="Skip overwriting launcher.bin in the given <app>.res (e.g. activities.res already patched from q65)",
     )
     p_pat.set_defaults(func=cmd_patch_icons)
 

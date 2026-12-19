@@ -17,7 +17,7 @@
 
 - **CI 主力打包器**：[`tools/o65m-pack/`](../tools/o65m-pack/) 基于 `rayon` 并行修补 `vela_ap.bin` / `vela_sensor.bin` / `vela_quickapp.bin`，零拷贝重组全部 OTA `.zip` 变体，内建 `genromfs -a 512` 校验与两级防变砖 `u.sh` 脚本生成。
 - **Python 参考补丁**：[`scripts/patch_o65m_3110078.py`](../scripts/patch_o65m_3110078.py) 与 [`scripts/patch_quickapp_romfs.py`](../scripts/patch_quickapp_romfs.py) 与 Rust 引擎保持字节级一致。
-- **HyperOS 4 杂交资源构建器**：[`scripts/build_hybrid_private.py`](../scripts/build_hybrid_private.py) 可基于任意基线 OTA（如 `debloat_canopus_gnss_clean_mod` 生成公开发布的 `clean_mod-hybrid-os4`，或基于 `private` / `dangerous-base` 生成个人杂交包）无损保留 `vela_ap.bin` / `vela_sensor.bin` / `vela_quickapp.bin`，仅替换 4 个资源分区，并由发布流水线自动产出 `< 25 MiB` 的 `*_code_slim.zip` 仅代码热更包。
+- **HyperOS 4 杂交资源构建器**：[`scripts/build_hybrid_private.py`](../scripts/build_hybrid_private.py) 可基于任意基线 OTA（如 `debloat_canopus_gnss_clean_mod` 生成公开发布的 `clean_mod-hybrid-os4`，或基于 `private` / `dangerous-base` 生成个人杂交包）无损保留 `vela_ap.bin` / `vela_sensor.bin` / `vela_quickapp.bin`，仅替换 4 个资源分区（含红米手表 7 `q65` 原生 506 枚应用内图标 + 活力指标/元气值桌面图标、`grasslte` 49 枚 OS4 桌面图标与热图标零解压），并由发布流水线自动产出 `< 25 MiB` 的 `*_code_slim.zip` 仅代码热更包。
 - **OTA 首启覆盖自洁（`/quickapp/.rom_rev` + NSH `cmp`）**：打包器在 `/quickapp/.rom_rev` 写入本次内置 ELF/WASM/图标的 16 位 SHA-256 指纹。每次开机 `u.sh` 通过 NuttX NSH 内置 `cmp /quickapp/.rom_rev /data/.rom_rev` 检测固件版本变化：仅在刷入新固件的首次开机自动清除 `/data/canopus/{supervisor.elf,cpc_boot_init.wasm,canopus_store_bridge.wasm,manager_icon.bin}` 与 `/data/quickapp/files/com.hrv.o65m/hrv_daemon.override.wasm` 并更新 `/data/.rom_rev`；同版本常规重启不动 `/data`，从而同时保证 OTA 更新不被旧残留遮蔽且保留开发期热覆盖调试能力。
 
 | 补丁项 | 目标镜像与地址 | 核心改动 |

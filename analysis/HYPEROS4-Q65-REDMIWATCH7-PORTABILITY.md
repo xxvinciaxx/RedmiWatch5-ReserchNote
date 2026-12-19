@@ -75,11 +75,11 @@ Copying raw `q65` `.bin` payloads directly into `o65m` would cause every replace
    - `vela_font.bin` <- `MiSans v4.009` + `SportVF` + `MiClockCondensed`
    - `vela_system.bin` <- 57-frame 464×464 HyperOS 4 charging animation
 2. **`port_q65_assets.py` (`q65`, `--in-place-bins-dir`)**:
-   - `vela_app.bin` <- 506 native `432 × 514` HyperOS 4 EGMI icons (lossless LZ4->RLE/raw)
+   - `vela_app.bin` <- 506 native `432 × 514` HyperOS 4 EGMI icons (lossless LZ4->RLE/raw) + 4 scaled `q65` HyperOS 4 launcher icons (`launcher.res/vitality_scale.bin` 96×96 & `activities.res/launcher.bin` 144×144 for Activities, `launcher.res/vitality.bin` 96×96 & `vitality.res/vitality_app.bin` 144×144 for Vitality, from `112×112`)
    - `vela_system.bin` <- 100 native WhatsApp icons overlaid on top of `grasslte` charging animation
    - `vela_misc.bin` <- `ca-certificates.crt` + 93 `zoneinfo` + 10 `run_course` overlaid on top of `grasslte` sounds
 3. **`egmi_res_tool.py patch-icons` (`grasslte` + zero-CPU-decompression)**:
-   - Overlays 50 `grasslte` launcher icons (excluding `vitality.bin` so Vitality is not overwritten by the 3-ring `activities` icon) (`launcher.res` + `<app>.res` `launcher.bin`)
+   - Overlays 49 `grasslte` launcher icons (passing `--skip-app-res activities.res` when `--q65` is enabled so `q65`'s `activities` and `vitality` icons are preserved)
    - Applies `--uncompress-hot-ui` (66 icons for `hybrid-os4` / `hybrid-private`, final `vela_app.bin` = `96,090,112` B) or `--externalize-res breath.res --uncompress-widgets` (829 icons for `hybrid-dangerous`, final `vela_app.bin` = `92,539,904` B), automatically uncompressing the newly ported `q65` hot-UI/widget icons as well.
 
 ---

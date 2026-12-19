@@ -20,7 +20,7 @@
 | 协作与文档 | 双端文档站 + Coding Agent 全仓上下文指南 | 已完成 | 提供 `/user/`、`/dev/`、`/agent/`、`/roadmap/` 与免登录反馈墙，方便外部开发者直接用 Coding Agent 上手 |
 | 增量分发 | `slim` / `ddelta` 增量 OTA 镜像与 25 MiB 门禁 | 已完成 | 常规 `*_slim.zip` 与 `*_ddelta.zip` 随站托管（`/ota/manifest.json`），构建期自动校验单文件 `< 25 MiB` |
 | OTA 一致性 | `/quickapp/.rom_rev` 首启热覆盖自动清理 | 已完成 | 开机通过 NSH `cmp` 检测新固件，首启自动清理旧 `/data` 热覆盖与图标缓存，避免旧版遮蔽 OTA 更新，同时保留同版本开发热调试 |
-| 固件变体 | HyperOS 4 稳妥日常杂交版（`clean_mod-hybrid-os4`） | 已完成 | 基于无 HRV/原厂调频的 `debloat_canopus_gnss_clean_mod` 叠加 HyperOS 4 音效、字体、充电动画、50 个 OS4 桌面图标（修复元气值图标误映射）、506 个 `q65` 原生应用内图标与热图标零解压，并自动产出 `code_slim` 增量热更包 |
+| 固件变体 | HyperOS 4 稳妥日常杂交版（`clean_mod-hybrid-os4`） | 已完成 | 基于无 HRV/原厂调频的 `debloat_canopus_gnss_clean_mod` 叠加 HyperOS 4 音效、字体、充电动画、53 个 OS4 桌面/入口图标（`grasslte` 49 枚 + 红米手表 7 `q65` 原生「活力指标」与「元气值」4 枚）、506 个 `q65` 原生应用内图标与热图标零解压，并自动产出 `code_slim` 增量热更包 |
 
 ## 二、进行中 / 待真机实测（In Progress）
 

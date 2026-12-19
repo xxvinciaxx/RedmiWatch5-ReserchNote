@@ -51,6 +51,7 @@ from egmi_res_tool import (  # noqa: E402
     bkdr1313,
     build_egmi_res,
     decode_lvgl_v9_i8_any,
+    encode_lvgl_v9_i8,
     lv_rle_compress,
     lv_rle_decompress,
     parse_egmi_res,
@@ -88,6 +89,17 @@ Q65_MOD_ALIASES: Dict[str, str] = {
     "pressure": "stress",
     "charge": "charging",
 }
+
+# Cross-resolution launcher icon overlays from Redmi Watch 7 (q65, 112x112) -> o65m (96x96 / 144x144):
+# (target_res_name, target_entry_name, q65_resource_path)
+Q65_SCALED_LAUNCHER_ICONS: Tuple[Tuple[str, str, str], ...] = (
+    # com.xiaomi.miwear.activities (活力指标): launcher grid uses vitality_scale.bin (96x96)
+    ("launcher.res", "vitality_scale.bin", "health/activities/launcher.bin"),
+    ("activities.res", "launcher.bin", "health/activities/launcher.bin"),
+    # com.xiaomi.miwear.vitality (元气值): launcher grid uses vitality.bin (96x96)
+    ("launcher.res", "vitality.bin", "health/vitality/vitality_app.bin"),
+    ("vitality.res", "vitality_app.bin", "health/vitality/vitality_app.bin"),
+)
 
 
 # ---------------------------------------------------------------------------
@@ -194,6 +206,30 @@ def encode_lvgl_v9_i8_body_native(
     )
     comp_hdr = struct.pack("<III", LV_IMAGE_COMPRESS_RLE, len(comp), len(raw_with_sentinel))
     return hdr + comp_hdr + comp
+
+
+def decode_lvgl_v9_i8_to_pil(data: bytes):
+    """Decode LVGL v9 cf=10 (raw / RLE / LZ4) -> PIL RGBA Image (or None)."""
+    from PIL import Image
+
+    dec = decode_lvgl_v9_i8_body(data)
+    if dec is None:
+        return None
+    w, h, stride, _, body = dec
+    pal = body[:1024]
+    idx = body[1024:]
+    rgba = bytearray(w * h * 4)
+    p = 0
+    for y in range(h):
+        row = idx[y * stride : y * stride + w]
+        for b in row:
+            off = b * 4
+            rgba[p] = pal[off + 2]
+            rgba[p + 1] = pal[off + 1]
+            rgba[p + 2] = pal[off]
+            rgba[p + 3] = pal[off + 3]
+            p += 4
+    return Image.frombytes("RGBA", (w, h), bytes(rgba))
 
 
 # ---------------------------------------------------------------------------
@@ -334,6 +370,37 @@ def patch_egmi(
             replaced_total += mod_replaced
             per_module[node.name] = mod_replaced
 
+    # Cross-resolution Redmi Watch 7 (q65) HyperOS 4 launcher icons (activities + vitality)
+    from PIL import Image
+
+    scaled_replaced = 0
+    for res_name, entry_name, q65_path in Q65_SCALED_LAUNCHER_ICONS:
+        q_raw = q_files.get(q65_path)
+        rf = o_root.get_file(res_name)
+        if q_raw is None or rf is None:
+            continue
+        q_img = decode_lvgl_v9_i8_to_pil(q_raw)
+        if q_img is None:
+            continue
+        app_hash, entries = parse_egmi_res(rf.data)
+        target_hash = bkdr1313(entry_name)
+        if target_hash not in entries:
+            continue
+        o_dec = decode_lvgl_v9_i8_body(entries[target_hash])
+        if o_dec is None:
+            continue
+        ow, oh, _, ofl, _ = o_dec
+        resized = q_img.resize((ow, oh), Image.Resampling.LANCZOS)
+        new_pay = encode_lvgl_v9_i8(resized, compress=(ofl == LV_IMAGE_FLAGS_COMPRESSED))
+        rw, rh, _, rflags = decode_lvgl_v9_i8_any(new_pay)
+        assert (rw, rh) == (ow, oh)
+        assert rflags == (LV_IMAGE_FLAGS_COMPRESSED if ofl == LV_IMAGE_FLAGS_COMPRESSED else 0)
+        payload_delta += len(new_pay) - len(entries[target_hash])
+        entries[target_hash] = new_pay
+        o_root.set_file(res_name, build_egmi_res(app_hash, entries), executable=rf.executable)
+        scaled_replaced += 1
+        per_module[res_name] = per_module.get(res_name, 0) + 1
+
     rebuilt = build_romfs(vol_name, o_root, data_align=DATA_ALIGN, pad_align=IMAGE_PAD_ALIGN)
     if len(rebuilt) > O65M_STOCK_APP_MAX_SIZE:
         raise ValueError(
@@ -349,14 +416,16 @@ def patch_egmi(
     sha = hashlib.sha256(rebuilt).hexdigest()[:12]
     print(
         f"[Q65-EGMI] Built {out_path} ({len(rebuilt):,} B / ceiling {O65M_STOCK_APP_MAX_SIZE:,} B, "
-        f"delta={len(rebuilt) - len(o_raw):+,} B, vol={v_vol!r}, replaced={replaced_total} icons "
-        f"across {len(per_module)} .res, skipped_identical={skipped_same_pixels}, sha256={sha})"
+        f"delta={len(rebuilt) - len(o_raw):+,} B, vol={v_vol!r}, replaced={replaced_total} exact + "
+        f"{scaled_replaced} scaled launcher icons across {len(per_module)} .res, "
+        f"skipped_identical={skipped_same_pixels}, sha256={sha})"
     )
     return {
         "out": str(out_path),
         "size": len(rebuilt),
         "delta": len(rebuilt) - len(o_raw),
         "replaced": replaced_total,
+        "scaled_replaced": scaled_replaced,
         "skipped_identical": skipped_same_pixels,
         "modules": per_module,
     }
