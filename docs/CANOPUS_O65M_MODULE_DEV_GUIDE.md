@@ -167,6 +167,37 @@ static const struct canopus_ui_entry_v1 s_entry = {
 
 在 `activate(ctx)` 中调用 `ctx->ui->set_entry(ctx, &s_entry)` 后，Canopus Manager 的模块详情页会自动出现「打开界面」入口，并兼容 o65m 的 V8/V9 混合页面回调与三连击去重。
 
+#### 4.2.1 直接注册到手表主屏幕（桌面启动器图标，参考 `breath_h4` / `pressure_h4` / `sleep_h4`）
+
+若希望模块像原厂应用一样**直接出现在手表主屏幕（应用列表）**，无需自己碰底层 `app_install` / `app_launcher_add`，只需在 `ctx->ui->set_entry()` 之后调用 Supervisor 提供的 `CANOPUS_SVC_LAUNCHER` 服务（`ADR-CAN-011`）：
+
+```c
+static const struct canopus_app_entry_v1 s_launcher_entry = {
+    sizeof(struct canopus_app_entry_v1),
+    "我的应用",                                    /* UTF-8，1~23 字节 */
+    "/data/canopus/m.my_module/app_icon.bin",     /* 绝对路径 <= 95 字节；传 0 则用默认图标 */
+    0,                                            /* pages = NULL：托管 UI 模式 */
+    0u,                                           /* page_count = 0 */
+};
+
+static int32_t mod_activate(const struct canopus_context_v1 *ctx) {
+    int32_t rc = ctx->ui->set_entry(ctx, &s_entry);
+    if (rc == 0 && canopus_services_has(ctx, CANOPUS_SVC_LAUNCHER, 1) &&
+        ctx->launcher != 0 && ctx->launcher->register_app != 0) {
+        (void)ctx->launcher->register_app(ctx, &s_launcher_entry);
+    }
+    return rc;
+}
+```
+
+关键注意事项：
+- **自定义图标打包**：在 `Canopus.toml` 中添加 `[resources]` → `files = ["resources/app_icon.bin"]`（LVGL v9 二进制图像），安装后 Supervisor 会自动解包到 `/data/canopus/m.<module_id>/app_icon.bin`。不想做图可直接传 `0`（`NULL`）使用默认 Canopus 图标。
+- **两种页面模式**：
+  - **托管 UI 模式（推荐，`pages = NULL, page_count = 0`）**：点击桌面图标直接打开 `ui->set_entry` 注册的页面，完全兼容 `lifecycle = "removable"`，模块停用后点击不会崩溃。
+  - **原生页模式（进阶，`pages != NULL, page_count = 1..16`）**：可注册自定义精确目标固件页面描述符（不依赖 `ui->set_entry`），但描述符与回调必须存活到重启（模块需常驻）。
+- **分配与生命周期**：Supervisor 统一在 `0xCC..0xDB` 区间为 `module_id` 分配持久化 8 位 app ID（包名 `com.canopus.module.<module_id>`），系统共 8 个启动器槽位（`CANOPUS_LAUNCHER_ENTRIES = 8`）；注册在 UI 心跳中分两个 tick 异步完成（先 `app_install` 再 `launcher_add`）。**没有同步注销**：同一定义重复注册幂等返回同一 ID，修改定义返回 `ERR_BUSY`（需重启后生效）。Rust 模块同样支持（`canopus_runtime::launcher::register_app`）。
+- **完整参考工程**：见 `$CANOPUS_ROOT/modules/breath-h4-o65m/`、`pressure-h4-o65m/` 与 `sleep-h4-o65m/`。
+
 ### 4.3 范式 B：轻量后台 Hook / LVGL 巡检模块（参考 `scrollbar`）
 
 不需要独立 UI 页面、只需对系统现有界面或状态进行增强的模块（例如全局滚动条增强），可以在 `activate` 中创建一个低频 `lv_timer`（如 100–250 ms），在 UI 线程上下文里安全遍历 `lv_screen_active()` 与 `lv_layer_top()` 并动态调整对象样式：

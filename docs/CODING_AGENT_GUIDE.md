@@ -15,6 +15,29 @@
 阅读完成后，告诉我本次任务需要改动的文件清单与验证计划，再开始修改。
 ```
 
+### 专项 Prompt：开发直接出现在手表主屏幕的 Canopus 原生应用
+
+如果要让 Coding Agent 直接帮你写一个**带桌面图标、可在手表主屏幕（应用列表）直接打开**的 Canopus 原生应用，把下面这段提示词发给它（替换最后一行需求即可）：
+
+```text
+请先阅读 docs/CODING_AGENT_GUIDE.md、AGENTS.md 和 docs/CANOPUS_O65M_MODULE_DEV_GUIDE.md。
+目标平台是 REDMI Watch 5 eSIM（o65m，固件 3.110.078，target_id = redmi-watch-5-esim-3.110.078），基于 Canopus ABI 2。
+
+我要开发一个直接出现在手表主屏幕（桌面启动器）的 Canopus 原生应用：
+1. 参考 $CANOPUS_ROOT/modules/breath-h4-o65m/（以及 pressure-h4-o65m / sleep-h4-o65m）的结构实现。
+2. 默认采用 Managed UI 模式：先在 activate() 中调用 ctx->ui->set_entry(ctx, &s_ui_entry) 注册声明式 UI，再检查 canopus_services_has(ctx, CANOPUS_SVC_LAUNCHER, 1) 与 ctx->launcher->register_app，传入 canopus_app_entry_v1（pages = NULL, page_count = 0）将其注册到手表主屏幕。
+3. 图标路径使用 [resources].files 打包 LVGL v9 .bin 资源（解包后路径为 /data/canopus/m.<module_id>/<icon>.bin，总长 <= 95 字节），或先传 NULL 使用默认 Canopus 图标。
+4. 严格遵守 AGENTS.md 的全部红线：
+   - module.id 仅允许 ^[a-z][a-z0-9_]{0,15}$（<= 16 字符）；
+   - label UTF-8 <= 23 字节（含 NUL <= 24 字节）；
+   - 所有初始化放 activate()（Supervisor 不调用 prepare()）；on_back() 返回 1 关闭页面；
+   - NuttX O_CREAT=0x0004（禁止 0x0008），LV_EVENT_VALUE_CHANGED=29u；
+   - 通过 CAN-P1-011 静态校验（检查 .data 定长字符串是否撞进 [0x605C0000, 0x61AB6000)），严禁凭空猜测固件地址。
+5. 完成后使用 canopus build 与 canopus package 构建并校验 .canopus 包，并输出实际执行的验证命令与结果。
+
+【我的应用需求】：<在这里写你想做的应用功能、交互页面和图标名称>
+```
+
 ## 二、核心硬件与运行环境速查（Ground Truth）
 
 | 维度 | 已验证基线 |
@@ -35,6 +58,7 @@
 | 任务类型 | 必读上下文文件 | 核心代码目录 / 参考样本 |
 | :--- | :--- | :--- |
 | **开发 / 修改 Canopus 原生 C 模块** | `AGENTS.md`、`docs/CANOPUS_O65M_MODULE_DEV_GUIDE.md` | `canopus/modules/cpu-freq-o65m/`（声明式 UI）、`canopus/modules/rec-export-o65m/`（后台 `curl` + BLE L2）、`canopus/modules/video-player-o65m/`（VPU/Socket/IPC） |
+| **开发主屏幕独立 Canopus 原生应用（桌面图标）** | `AGENTS.md`、`docs/CANOPUS_O65M_MODULE_DEV_GUIDE.md`、`$CANOPUS_ROOT/docs/canopus-services-specification.md`（§2.13） | `$CANOPUS_ROOT/modules/breath-h4-o65m/`、`$CANOPUS_ROOT/modules/pressure-h4-o65m/`、`$CANOPUS_ROOT/modules/sleep-h4-o65m/` |
 | **修改固件二进制补丁 / OTA 打包器** | `docs/DEVELOPER_GUIDE.md`、`analysis/AP-PATCH-ACCEPTANCE-RECOVERY.md` | `tools/o65m-pack/`（Rust 主力引擎）、`scripts/patch_o65m_3110078.py`（Python 参考实现，需与 Rust 保持字节一致）、`scripts/patch_quickapp_romfs.py`、`scripts/build_incremental_ota.py` |
 | **开发表端 Vela 快应用（`.rpk`）** | `canopus/modules/video-player-o65m/README.md`（若需硬解播放） | `canopus_store/`、`hrv_quickapp/`、`debug_quickapp/`、`iptv_quickapp/` |
 | **开发 WAMR 原生守护进程（`.wasm`）** | `analysis/NATIVE-DEBUG-AND-WAMR.md` | `debug_bridge/`（利用固件内置 `iwasm` 导出的 691 个原生 C/POSIX/Socket 符号） |
@@ -52,6 +76,7 @@
    - `open()` 标志：`O_RDONLY=0x0001`、`O_WRONLY=0x0002`、`O_CREAT=0x0004`（**严禁写 `0x0008`**，那是 `O_EXCL`）、`O_TRUNC=0x0020`。
    - Supervisor **不会**调用 `descriptor->prepare()`，初始化与配置加载一律放在 `activate()`；`on_back()` 必须返回 `1` 才能让 Manager 关闭页面；`LV_EVENT_VALUE_CHANGED` 为 `29u`；UI 标签长度上限 `CANOPUS_UI_ENTRY_LABEL_MAX = 24` 字节。
    - 所有 LVGL 调用只能在 `miwear` UI 线程执行；单函数栈帧控制在 `< 512 B`，大缓冲区放 `static` / `.bss`。
+   - **主屏幕应用注册（`CANOPUS_SVC_LAUNCHER`）**：托管 UI 模式必须先调用 `ctx->ui->set_entry()`，再调用 `ctx->launcher->register_app(ctx, &entry)`（`pages=NULL, page_count=0`）；`label` 限 1–23 字节 UTF-8，`icon` 限 `<= 95` 字节绝对路径（通过 `Canopus.toml` `[resources].files` 打包后落在 `/data/canopus/m.<module_id>/`）或传 `NULL` 使用默认图标。系统共 8 个启动器槽位，注册分 2 个 UI tick 异步完成且不支持同步注销（修改定义会返回 `ERR_BUSY`，需重启生效）。
 4. **防卡死与 eSIM 稳定红线**：
    - **DVFS / eSIM**：严禁在 eSIM 可能开启时注册 `max < 500000` 的 `xr_dvfs_qos` 请求，也严禁直接写 `/proc/dvfs/clk_ap_main` 降压降频。
    - **视频管线退出**：调用 `lvx_video_stop` 前，必须先同步执行 `media_graph_send_command("devsink@display", "flush", "eos", NULL, 0)`（`0x60d8f39d`，`res` 必须传 `NULL, 0`），否则会触发 `mediad` 单线程自死锁。

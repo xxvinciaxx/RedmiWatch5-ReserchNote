@@ -66,6 +66,11 @@
     - NuttX VFS `open()` flags on `o65m`: `O_RDONLY=0x0001`, `O_WRONLY=0x0002`, `O_CREAT=0x0004` (NEVER `0x0008`, which is `O_EXCL`), `O_TRUNC=0x0020`.
     - `canopus_ui_entry_v1.on_back()` MUST return `1` to let Manager close the page (`0` means consumed by the module).
     - On `o65m`, `LV_EVENT_VALUE_CHANGED` is `29u` (shifted -1 from Band 11's `30u`, matching `LV_EVENT_DELETE=35u`).
+14. **`RULE-15` Home-Screen Launcher Registration (`CANOPUS_SVC_LAUNCHER`, ADR-CAN-011)**:
+    - Check `canopus_services_has(ctx, CANOPUS_SVC_LAUNCHER, 1)` and `ctx->launcher && ctx->launcher->register_app` before calling.
+    - **Managed UI mode (default, `lifecycle = "removable"` safe)**: call `ctx->ui->set_entry(ctx, &s_ui_entry)` FIRST, then `ctx->launcher->register_app(ctx, &s_launcher_entry)` with `pages = 0, page_count = 0u`. Calling `register_app` before `set_entry` fails with `ERR_STATE`.
+    - **Exact-target native page mode (advanced)**: supply `1..16` writable exact-target firmware page descriptors (`pages != 0`); descriptors, data, and callbacks MUST stay valid until reboot (module must remain resident).
+    - Constraints: `label` is 1..23 bytes UTF-8 (`CANOPUS_LAUNCHER_LABEL_MAX=24u`); `icon` is an absolute LVGL v9 image path `<= 95` bytes (`CANOPUS_LAUNCHER_ICON_MAX=96u`, e.g., `"/data/canopus/m.<module_id>/<icon>.bin"` bundled via `[resources].files`) or `0` (`NULL`) for default Canopus icon. Total system limit is `CANOPUS_LAUNCHER_ENTRIES=8u`; no synchronous unregister exists (re-registering an identical entry is idempotent; mutating it returns `ERR_BUSY`).
 
 ---
 
@@ -76,6 +81,7 @@
 | Requirement | Pattern | Reference Module |
 |---|---|---|
 | User toggles, radio tiers, status readouts | Declarative Canopus UI (`canopus_ui_entry_v1` + `ctx->ui->set_entry`) | `canopus/modules/cpu-freq-o65m/` |
+| Standalone watch home-screen app (desktop icon + UI) | Managed UI + `ctx->launcher->register_app` (`pages=0, page_count=0`) + `[resources].files` icon | `$CANOPUS_ROOT/modules/breath-h4-o65m/`, `pressure-h4-o65m/`, `sleep-h4-o65m/` |
 | System-wide UI tweak / background watcher (no page needed) | Headless `lv_timer` polling `lv_screen_active()` / `lv_layer_top()` | `scrollbar` (`scrollbar_enhancer.c`) |
 | Hardware VPU / GPU / BSD socket / uORB streaming | Target-bound native module + `symbols/*.json` | `canopus/modules/video-player-o65m/` |
 
@@ -187,6 +193,38 @@ CANOPUS_MODULE_ENTRY(s_descriptor)
 ```
 
 > Note: Putting `"redmi-watch-5-esim-3.110.078"` directly in `s_descriptor.target_id` places `"i-wa"` (`0x61772d69`) in `.data` if aligned on a 4-byte boundary. Either leave `target_id` as `""` and copy `CANOPUS_TARGET_ID` at runtime (as `video_player.c` does), or run the pre-flight check below and allowlist any colliding word.
+
+### 4.2b Registering a Managed UI Module on the Watch Home Screen
+
+In `Canopus.toml` (optional custom LVGL v9 icon bundled to `/data/canopus/m.<module_id>/`):
+
+```toml
+[resources]
+files = ["resources/app_icon.bin"]
+```
+
+In `mod_name.c` (inside `activate()`):
+
+```c
+static const struct canopus_app_entry_v1 s_launcher_entry = {
+    sizeof(struct canopus_app_entry_v1),
+    "My App",                                   /* UTF-8, 1..23 bytes */
+    "/data/canopus/m.mod_name/app_icon.bin",    /* or 0 (NULL) for default Canopus icon */
+    0,                                          /* Managed UI mode: pages = NULL */
+    0u,                                         /* page_count = 0 */
+};
+
+static int32_t mod_activate(const struct canopus_context_v1 *ctx) {
+    int32_t rc;
+    if (ctx == 0 || ctx->ui == 0) return -1;
+    rc = ctx->ui->set_entry(ctx, &s_ui_entry);
+    if (rc == 0 && canopus_services_has(ctx, CANOPUS_SVC_LAUNCHER, 1) &&
+        ctx->launcher != 0 && ctx->launcher->register_app != 0) {
+        (void)ctx->launcher->register_app(ctx, &s_launcher_entry);
+    }
+    return rc;
+}
+```
 
 ### 4.3 Symbol JSON Template (`redmi-watch-5-esim-3.110.078.<ns>.<name>.json`)
 
