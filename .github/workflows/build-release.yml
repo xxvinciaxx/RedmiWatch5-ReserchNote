@@ -274,7 +274,13 @@ jobs:
             --out-dir pages_dist \
             --github-repo "${GITHUB_REPOSITORY}" \
             --version "$TAG"
-          ls -lh pages_dist/ pages_dist/user/ pages_dist/dev/ pages_dist/external_res/
+          python3 scripts/stage_pages_ota.py \
+            --ota-dir out \
+            --pages-dir pages_dist \
+            --release-tag "$TAG" \
+            --github-repo "${GITHUB_REPOSITORY}" \
+            --pages-base-url "$PAGES_BASE_URL"
+          ls -lh pages_dist/ pages_dist/user/ pages_dist/dev/ pages_dist/ota/ pages_dist/external_res/
 
       - name: Check Cloudflare Pages credentials
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)

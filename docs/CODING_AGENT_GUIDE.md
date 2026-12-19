@@ -57,7 +57,10 @@
    - **视频管线退出**：调用 `lvx_video_stop` 前，必须先同步执行 `media_graph_send_command("devsink@display", "flush", "eos", NULL, 0)`（`0x60d8f39d`，`res` 必须传 `NULL, 0`），否则会触发 `mediad` 单线程自死锁。
    - **WAMR 多实例**：固件内 `iwasm` 与 `/etc/ofonod.aot` 共享全局 BSS，任何涉及 `iwasm` 的补丁不得破坏 `--fix-wamr-multi-instance`。
    - **NuttX NSH 调试禁忌**：脚本 `if` 嵌套不得超过 2 层（`CONFIG_NSH_NESTDEPTH=3`）；仅用 `ls -l`（无 `ls -la`）；严禁通过调试桥执行 `uorb_listener -l`；严禁对 Write-Only 缓存寄存器（`0xe000ef70` / `0xe000ef50`）执行 `mw`。
-5. **文档与受众边界**：
+5. **静态分发单文件 `< 25 MiB` 体积门禁**：
+   - 所有随站点托管的静态产物（包括 `pages_dist/ota/` 下的 `*_slim.zip` / `*_ddelta.zip` 增量 OTA 包与外置资源）单文件必须严格小于 **25 MiB（`26,214,400` 字节）**，由 `scripts/stage_pages_ota.py` 自动校验。
+   - 若未来多分区 `slim` 包体积逼近或超过 25 MiB，应按分区拆分为两个顺序刷入的 OTA 包（例如 `part1` 刷 `ap`/`sensor`，`part2` 刷 `quickapp`/`app`），单分区本身超 25 MiB 的 `*-hybrid-*` 包则仅走 GitHub Releases。
+6. **文档与受众边界**：
    - 任何功能新增、参数变更或模块发版，必须同步更新 `docs/USER_GUIDE.md`、`docs/DEVELOPER_GUIDE.md` 与 `docs/ROADMAP.md`。
    - `docs/USER_GUIDE.md` 面向普通玩家，**禁止出现十六进制地址、汇编或底层逆向细节**；公开文档中不要写入个人部署凭据或私有运维配置。
 

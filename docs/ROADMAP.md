@@ -17,6 +17,7 @@
 | 健康监测 | `hrv_daemon.wasm` + `com.hrv.o65m` + 趋势看板 | 已发布 | 独立沙箱 HRV 后台引擎 + 零后台薄 UI 快应用 + Docker 一键趋势看板 |
 | 安装器架构 | Canopus 安装器通用 `[resources]` 流式落盘 | 已合入 `feat/o65m` | 8 KB 分块流式拷贝与回读校验，移除慢速联网 `ReFetch` |
 | 协作与文档 | 双端文档站 + Coding Agent 全仓上下文指南 | 已完成 | 提供 `/user/`、`/dev/`、`/agent/`、`/roadmap/` 与免登录反馈墙，方便外部开发者直接用 Coding Agent 上手 |
+| 增量分发 | `slim` / `ddelta` 增量 OTA 镜像与 25 MiB 门禁 | 已完成 | 常规 `*_slim.zip` 与 `*_ddelta.zip` 随站托管（`/ota/manifest.json`），构建期自动校验单文件 `< 25 MiB` |
 
 ## 二、进行中 / 待真机实测（In Progress）
 

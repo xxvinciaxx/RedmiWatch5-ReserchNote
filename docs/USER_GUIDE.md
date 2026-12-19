@@ -6,7 +6,7 @@
 
 ## 一、30 秒选对固件包
 
-前往 [GitHub Releases 最新版本](https://github.com/xxvinciaxx/RedmiWatch5-ReserchNote/releases/latest) 下载对应 `.zip` 固件包，按你的需求任选其一：
+前往 [GitHub Releases 最新版本](https://github.com/xxvinciaxx/RedmiWatch5-ReserchNote/releases/latest) 下载对应 `.zip` 固件包，或直接从国内镜像索引 [`/ota/manifest.json`](https://canopus-store-o65m.pages.dev/ota/manifest.json) 获取常规版的 **`*_slim.zip`（约 12–19 MB）** 与 **`*_ddelta.zip`（约 1–8 MB）** 增量更新包，按你的需求任选其一：
 
 - **大多数用户首选（稳妥日常版，不含 HRV）**：`3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip`
   - 包含系统精简、Canopus 原生模块框架、模块商店桥接与完整 GNSS / 快应用 GPS 修复。
