@@ -14,7 +14,8 @@
 | 影音与导出 | `video_player v2.1.7` + `iptv_quickapp` | 已发布 | Hantro x170 硬解 + VG-Lite 渲染 + File IPC 嵌入式硬解播放服务（`v2.1.7` 放开本地与网络流 `options` 并新增 `outputWidth`/`outputHeight`/`extBufNum`，通过硬件下采样零固件 Patch 解锁 B 站 360P `640×360`） |
 | 影音与导出 | `rec_export v1.3.0` + Termux 明文 HTTP 影音中转站 | 已完成 (`v1.3.0`) | `100 KB/s` 稳态限速 + `500 ms` 批次冷却防 `bt-net` IOB 溢出，跳过 `Expect: 100-continue`，新增手表端直改电脑 IP 子页、大文件断点续传（`curl -C` + `.part` + 已传秒过）、「仅导出失败的录音」持久化重试（`PUSH_FAILED`/`LIST_FAILED`）、`/videos/`（Range 206）明文视频托管与 `/proxy` TLS 卸载代理 |
 | 性能与体验 | `cpu_freq v1.3.1` + `ui_boost v2.4` + `scrollbar` | 已发布 | eSIM 安全 `500 MHz` 动态升频（息屏零唤醒）、原生 LVGL 滚动条解锁 |
-| 健康监测 | `hrv_daemon.wasm` + `com.hrv.o65m` + 趋势看板 | 已发布 | 独立沙箱 HRV 后台引擎 + 零后台薄 UI 快应用 + Docker 一键趋势看板 |
+| 健康监测 | `hrv_daemon.wasm` + `com.hrv.o65m` + 趋势看板 | 已发布 | 独立沙箱 HRV 后台引擎（息屏自适应 `5s/15s` 低功耗轮询）+ 零后台薄 UI 快应用 + Docker 一键趋势看板 |
+| 待机续航 | `debug_agent.wasm` + `com.dbg.o65m v1.1.0` 按需唤醒 & `hrv_daemon` 低功耗 | 已完成 | 修复调试桥常驻 5s 重连导致夜间/摘表 `m1_pm_bt` 占锁与 `1.8%–4.9%/h` 异常掉电：改为开机默认待命休眠（息屏 `poll(-1)` 零唤醒）、快应用一键唤醒/休眠 + 可选开机自连 + `5s→60s` 退避与 5 分钟自动休眠兜底，并拉长 `hrv_daemon` 息屏轮询周期 |
 | 安装器架构 | Canopus 安装器通用 `[resources]` 流式落盘 | 已合入 `feat/o65m` | 8 KB 分块流式拷贝与回读校验，移除慢速联网 `ReFetch` |
 | 协作与文档 | 双端文档站 + Coding Agent 全仓上下文指南 | 已完成 | 提供 `/user/`、`/dev/`、`/agent/`、`/roadmap/` 与免登录反馈墙，方便外部开发者直接用 Coding Agent 上手 |
 | 增量分发 | `slim` / `ddelta` 增量 OTA 镜像与 25 MiB 门禁 | 已完成 | 常规 `*_slim.zip` 与 `*_ddelta.zip` 随站托管（`/ota/manifest.json`），构建期自动校验单文件 `< 25 MiB` |

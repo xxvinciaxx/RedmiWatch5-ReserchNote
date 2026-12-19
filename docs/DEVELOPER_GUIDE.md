@@ -33,10 +33,10 @@
 
 利用固件内置 `iwasm` 导出的 691 个原生 C / POSIX / Socket / `posix_spawn` / `insmod` 符号（源码位于 [`debug_bridge/`](../debug_bridge/)）：
 
-- `hrv_daemon.wasm`：独立沙箱 HRV 后台引擎（双通道 PPG 相干融合 + 腕温/睡眠分期 + 运动退避 + 静态 BSS + 有界 `usleep` 轮询，严禁 `poll()` 阻塞 latched uORB）。
+- `hrv_daemon.wasm`：独立沙箱 HRV 后台引擎（双通道 PPG 相干融合 + 腕温/睡眠分期 + 运动退避 + 静态 BSS + 自适应有界 `usleep` 轮询：亮屏 `500 ms`、息屏佩戴 `5 s`、睡眠/摘表/充电 `15 s`，严禁 `poll()` 阻塞多路传感器 latched uORB）。
 - `ui_boost.wasm`（v2.4）：基于 `/dev/uorb/screen_status0` 的息屏零唤醒动态调频守护（通过 `xr_dvfs_qos` 投票，避免直接写 `/proc/dvfs/clk_ap_main` 引发 eSIM 欠压）。
 - `canopus_store_bridge.wasm`：监听快应用暂存目录并经 `/dev/canopus` CPC2 协议完成原生安装激活。
-- `debug_agent.wasm` + [`debug_bridge/debug_server.py`](../debug_bridge/debug_server.py) + [`debug_quickapp/`](../debug_quickapp/)：经 `bt-net` 主动出站的反向 TCP `ap>` root 终端（开机钩子执行 `/data/quickapp/files/com.dbg.o65m/boot.sh`）。
+- `debug_agent.wasm` + [`debug_bridge/debug_server.py`](../debug_bridge/debug_server.py) + [`debug_quickapp/`](../debug_quickapp/)（v1.1.0）：经 `bt-net` 主动出站的按需唤醒反向 TCP `ap>` root 终端（开机默认待命休眠、零蓝牙唤醒，可通过快应用写入 `debug_cmd.txt` (`wake`/`sleep`) 一键切换并读取 `debug_status.json` 实时状态；可选 `auto_connect` 开启开机自连；活跃态息屏 `poll(-1)` 零唤醒挂起、亮屏 `5s×3 → 15s → 30s → 60s` 指数退避、连续 5 分钟不可达自动回休眠）。
 
 ## 三、Canopus `o65m` 原生模块开发
 

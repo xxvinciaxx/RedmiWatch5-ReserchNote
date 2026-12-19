@@ -1582,11 +1582,20 @@ static void idle_wait_events(const struct daemon_ctx_s *c, int64_t now) {
         }
     }
 
-    uint32_t sleep_ms = c->screen_on ? 500u : 1500u;
+    uint32_t sleep_ms;
+    if (c->screen_on) {
+        sleep_ms = 500u;
+    } else if (!c->is_wrist || c->is_charging || c->is_sleeping) {
+        sleep_ms = 15000u;
+    } else {
+        sleep_ms = 5000u;
+    }
     if (wake_target > 0) {
         int64_t rem_s = wake_target - now;
         if (rem_s <= 0) return;
-        if (rem_s == 1 && sleep_ms > 1000u) sleep_ms = 1000u;
+        if (rem_s * 1000LL < (int64_t)sleep_ms) {
+            sleep_ms = (uint32_t)(rem_s * 1000LL);
+        }
     }
     usleep(sleep_ms * 1000u);
 }

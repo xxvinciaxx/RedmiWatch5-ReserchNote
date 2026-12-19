@@ -63,3 +63,31 @@ export function decodeBase64ToBytes(b64) {
   }
   return out
 }
+
+export function parseDebugStatus(text) {
+  if (typeof text !== 'string' || !text.trim()) {
+    return { state: 'unknown', target: '', fails: 0, auto: false }
+  }
+  try {
+    const obj = JSON.parse(text.trim())
+    const state =
+      obj && (obj.state === 'standby' || obj.state === 'connecting' || obj.state === 'connected')
+        ? obj.state
+        : 'unknown'
+    return {
+      state,
+      target: obj && typeof obj.target === 'string' ? obj.target : '',
+      fails: obj && Number.isFinite(Number(obj.fails)) ? Number(obj.fails) : 0,
+      auto: Boolean(obj && Number(obj.auto) === 1),
+    }
+  } catch (e) {
+    return { state: 'unknown', target: '', fails: 0, auto: false }
+  }
+}
+
+export function formatDebugStateLabel(state) {
+  if (state === 'connected') return '已连接'
+  if (state === 'connecting') return '连接中'
+  if (state === 'standby') return '休眠中'
+  return '待命'
+}

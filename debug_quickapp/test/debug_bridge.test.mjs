@@ -6,6 +6,8 @@ import {
   formatDefaultTarget,
   decodeBase64ToBytes,
   validateDebugBundle,
+  parseDebugStatus,
+  formatDebugStateLabel,
 } from '../src/common/debug_core.js'
 
 test('formats LAN IP, staging URL, and reverse-TCP target', () => {
@@ -32,4 +34,21 @@ test('validates debug bundle fields and WASM magic', () => {
     validateDebugBundle({ bootSh: 'echo hi\n', wasmB64: Buffer.from('notwasm!!').toString('base64') }).ok,
     false
   )
+})
+
+test('parseDebugStatus handles standby, connecting, connected, and invalid payloads', () => {
+  assert.deepEqual(
+    parseDebugStatus('{"state":"standby","target":"192.168.1.124:9999","fails":0,"auto":0}\n'),
+    { state: 'standby', target: '192.168.1.124:9999', fails: 0, auto: false }
+  )
+  assert.deepEqual(
+    parseDebugStatus('{"state":"connected","target":"192.168.1.10:9999","fails":0,"auto":1}'),
+    { state: 'connected', target: '192.168.1.10:9999', fails: 0, auto: true }
+  )
+  assert.equal(parseDebugStatus('').state, 'unknown')
+  assert.equal(parseDebugStatus('not-json').state, 'unknown')
+  assert.equal(formatDebugStateLabel('standby'), '休眠中')
+  assert.equal(formatDebugStateLabel('connecting'), '连接中')
+  assert.equal(formatDebugStateLabel('connected'), '已连接')
+  assert.equal(formatDebugStateLabel('unknown'), '待命')
 })

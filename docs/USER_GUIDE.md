@@ -14,9 +14,9 @@
 - **稳妥日常 + HyperOS 4 杂交版（不含 HRV）**：`3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip`
   - 以稳妥日常版为基底（精简 + Canopus + GNSS 修复、**不含 HRV、无调试、100% 原厂调频**），叠加 HyperOS 4 音效、MiSans v4.009 字体、57 帧充电动画、51 个 OS4 图标与 66 个热图标零解压提速。
 - **想要更跟手流畅、不需要 HRV（极客纯净版）**：`3.110.078_o65m_debloat_canopus_gnss_mod.zip`
-  - 在日常版基础上加入 `ui_boost` 500 MHz 动态升频（息屏零唤醒）与 `boot.sh` 调试钩子。
+  - 在日常版基础上加入 `ui_boost` 500 MHz 动态升频（息屏零唤醒）与按需唤醒的 `boot.sh` 调试桥（开机默认休眠零蓝牙唤醒，在「调试桥」快应用中一键唤醒/休眠）。
 - **需要 HRV 监测（全功能预装版）**：`3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip`
-  - 在极客版基础上预装独立沙箱 **`hrv_daemon.wasm`** 与 **「HRV监测」** 快应用（随时可放置 `/data/no_hrv` 关停）。
+  - 在极客版基础上预装独立沙箱 **`hrv_daemon.wasm`**（息屏自适应低频休眠，睡眠/摘表/充电时 15s 级唤醒）与 **「HRV监测」** 快应用（随时可放置 `/data/no_hrv` 关停）。
 
 > **严禁普通用户刷入 `*-dangerous.zip`**：Releases 中的 `3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-dangerous.zip` 为**极高风险激进实验版**（含未长期验证的遥测裁剪、底层轮询改动及外置 `breath.res` 改造），仅限作者本人测试，日常主力手表切勿刷入。
 

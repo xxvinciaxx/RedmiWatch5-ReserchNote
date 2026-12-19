@@ -2,12 +2,12 @@
   <div class="root">
     <div class="header">
       <text class="page-title">调试桥</text>
-      <text class="badge">com.dbg.o65m</text>
+      <text class="badge badge-{{ agentState }}">{{ stateLabel }}</text>
     </div>
 
     <div class="panel">
       <div class="card">
-        <text class="host-label">宿主机地址（下发 {{ stagePort }} / TCP {{ tcpPort }}）</text>
+        <text class="host-label">宿主机（下发 {{ stagePort }} / TCP {{ tcpPort }}）</text>
         <text class="host-val">192.168.{{ oct3 }}.{{ oct4 }}</text>
         <div class="oct-row">
           <div class="oct-switch" onclick="toggleOctet">
@@ -23,15 +23,28 @@
       <text class="status-text">{{ statusMsg }}</text>
 
       <div class="btn-col">
-        <div class="install-btn {{ isBusy ? 'btn-disabled' : '' }}" onclick="installDebugBridge">
-          <text class="install-text">{{ isBusy ? '处理中…' : '安装 / 更新调试桥' }}</text>
+        <div
+          class="primary-btn {{ isAwake ? 'sleep-btn' : 'wake-btn' }} {{ isBusy ? 'btn-disabled' : '' }}"
+          onclick="toggleWakeSleep"
+        >
+          <text class="primary-text">{{ isAwake ? '休眠调试桥（省电）' : '唤醒调试桥' }}</text>
         </div>
+
         <div class="sub-btn-row">
-          <div class="sub-btn {{ isBusy ? 'btn-disabled' : '' }}" onclick="checkBootLog">
-            <text class="sub-text">刷新日志</text>
+          <div class="sub-btn {{ isBusy ? 'btn-disabled' : '' }}" onclick="toggleAutoConnect">
+            <text class="sub-text {{ autoConnect ? 'sub-text-on' : '' }}">开机自连: {{ autoConnect ? '开' : '关' }}</text>
           </div>
-          <div class="sub-btn-warn {{ isBusy ? 'btn-disabled' : '' }}" onclick="disableDebugBridge">
-            <text class="sub-text-warn">停用调试桥</text>
+          <div class="sub-btn-teal {{ isBusy ? 'btn-disabled' : '' }}" onclick="installDebugBridge">
+            <text class="sub-text-teal">{{ isBusy ? '处理中…' : '安装 / 更新' }}</text>
+          </div>
+        </div>
+
+        <div class="sub-btn-row-sm">
+          <div class="sub-btn-sm {{ isBusy ? 'btn-disabled' : '' }}" onclick="refreshAll">
+            <text class="sub-text-sm">刷新状态</text>
+          </div>
+          <div class="sub-btn-warn-sm {{ isBusy ? 'btn-disabled' : '' }}" onclick="disableDebugBridge">
+            <text class="sub-text-warn-sm">停用自启</text>
           </div>
         </div>
       </div>
@@ -54,9 +67,14 @@ import {
   formatStageUrl,
   formatDefaultTarget,
   validateDebugBundle,
+  parseDebugStatus,
+  formatDebugStateLabel,
 } from '../../common/debug_core.js'
 
 const HOST_KEY = 'dbg_bridge_host_v1'
+const CMD_URI = 'internal://files/debug_cmd.txt'
+const STATUS_URI = 'internal://files/debug_status.json'
+const AUTO_URI = 'internal://files/auto_connect'
 
 function fetchJson(url) {
   return new Promise((resolve, reject) => {
@@ -85,6 +103,20 @@ function fetchJson(url) {
       })
     } catch (e) {
       reject(e)
+    }
+  })
+}
+
+function readTextFileAsync(uri) {
+  return new Promise((resolve) => {
+    try {
+      file.readText({
+        uri,
+        success: (res) => resolve(res && res.text ? String(res.text) : ''),
+        fail: () => resolve(null),
+      })
+    } catch (e) {
+      resolve(null)
     }
   })
 }
@@ -150,8 +182,13 @@ export default {
     oct4: DEFAULT_OCT4,
     editOct: 4,
     isBusy: false,
-    statusMsg: '准备就绪',
+    agentState: 'unknown',
+    stateLabel: '待命',
+    isAwake: false,
+    autoConnect: false,
+    statusMsg: '默认开机休眠，需要调试时点「唤醒调试桥」',
     bottomHint: '电脑端需运行 debug_bridge/debug_server.py',
+    pollTimer: null,
   },
 
   onInit() {
@@ -159,7 +196,30 @@ export default {
   },
 
   onShow() {
-    this.checkBootLog()
+    this.refreshAll()
+    this.startStatusPolling()
+  },
+
+  onHide() {
+    this.stopStatusPolling()
+  },
+
+  onDestroy() {
+    this.stopStatusPolling()
+  },
+
+  startStatusPolling() {
+    this.stopStatusPolling()
+    this.pollTimer = setInterval(() => {
+      this.checkAgentStatus()
+    }, 1500)
+  },
+
+  stopStatusPolling() {
+    if (this.pollTimer !== null) {
+      clearInterval(this.pollTimer)
+      this.pollTimer = null
+    }
   },
 
   loadSavedHost() {
@@ -208,6 +268,35 @@ export default {
     this.saveHost()
   },
 
+  async refreshAll() {
+    await this.checkAutoFlag()
+    await this.checkAgentStatus()
+    this.checkBootLog()
+  },
+
+  async checkAutoFlag() {
+    const txt = await readTextFileAsync(AUTO_URI)
+    this.autoConnect = txt !== null
+  },
+
+  async checkAgentStatus() {
+    const txt = await readTextFileAsync(STATUS_URI)
+    const parsed = parseDebugStatus(txt || '')
+    this.agentState = parsed.state
+    this.stateLabel = formatDebugStateLabel(parsed.state)
+    this.isAwake = parsed.state === 'connecting' || parsed.state === 'connected'
+    if (parsed.state === 'connected') {
+      this.statusMsg = `已连向 ${parsed.target || formatDefaultTarget(this.oct3, this.oct4, DEBUG_TCP_PORT)}`
+    } else if (parsed.state === 'connecting') {
+      this.statusMsg =
+        parsed.fails > 0
+          ? `正在重连 ${parsed.target}（失败 ${parsed.fails} 次，5 分钟无响应自动休眠）`
+          : `正在连接 ${parsed.target || formatDefaultTarget(this.oct3, this.oct4, DEBUG_TCP_PORT)}…`
+    } else if (parsed.state === 'standby') {
+      this.statusMsg = '休眠待命中（零蓝牙唤醒），点上方按钮随时唤醒'
+    }
+  },
+
   checkBootLog() {
     try {
       file.readText({
@@ -229,6 +318,52 @@ export default {
     } catch (e) {}
   },
 
+  async toggleWakeSleep() {
+    if (this.isBusy) return
+    this.isBusy = true
+    try {
+      if (this.isAwake) {
+        await writeTextFileAsync(CMD_URI, 'sleep\n')
+        this.statusMsg = '已发送休眠指令（活跃会话断开后生效）'
+      } else {
+        const target = formatDefaultTarget(this.oct3, this.oct4, DEBUG_TCP_PORT)
+        await writeTextFileAsync('internal://files/debug_target.txt', `${target}\n`)
+        await writeTextFileAsync(CMD_URI, 'wake\n')
+        this.statusMsg = `已唤醒调试桥，正在连接 ${target}…`
+      }
+      try {
+        vibrator.vibrate({ mode: 'short' })
+      } catch (e) {}
+    } catch (e) {
+      this.statusMsg = e && e.message ? e.message : '指令写入失败'
+    } finally {
+      this.isBusy = false
+    }
+  },
+
+  async toggleAutoConnect() {
+    if (this.isBusy) return
+    this.isBusy = true
+    try {
+      if (this.autoConnect) {
+        await deleteFileAsync(AUTO_URI)
+        this.autoConnect = false
+        this.statusMsg = '已关闭开机自连：下次重启默认休眠省电'
+      } else {
+        await writeTextFileAsync(AUTO_URI, '1\n')
+        this.autoConnect = true
+        this.statusMsg = '已开启开机自连：下次重启自动尝试连接'
+      }
+      try {
+        vibrator.vibrate({ mode: 'short' })
+      } catch (e) {}
+    } catch (e) {
+      this.statusMsg = e && e.message ? e.message : '切换失败'
+    } finally {
+      this.isBusy = false
+    }
+  },
+
   async installDebugBridge() {
     if (this.isBusy) return
     this.isBusy = true
@@ -246,8 +381,8 @@ export default {
       await writeTextFileAsync('internal://files/debug_target.txt', target)
       this.statusMsg = '写入 debug_agent.wasm…'
       await writeBufferFileAsync('internal://files/debug_agent.wasm', check.bytes)
-      this.statusMsg = `调试桥已写入(${check.bytes.length}B)，请重启手表！`
-      this.bottomHint = `重启后将连向 ${target}`
+      this.statusMsg = `调试桥已写入(${check.bytes.length}B)，重启后生效！`
+      this.bottomHint = `目标 ${target}（默认开机休眠，点唤醒即连）`
       try {
         vibrator.vibrate({ mode: 'short' })
       } catch (e) {}
@@ -262,9 +397,12 @@ export default {
     if (this.isBusy) return
     this.isBusy = true
     try {
+      await writeTextFileAsync(CMD_URI, 'sleep\n')
       await deleteFileAsync('internal://files/boot.sh')
       await deleteFileAsync('internal://files/debug_target.txt')
-      this.statusMsg = '已移除 boot.sh 与目标配置，下次重启不启动'
+      await deleteFileAsync(AUTO_URI)
+      this.autoConnect = false
+      this.statusMsg = '已停用开机自启并请求休眠'
     } finally {
       this.isBusy = false
     }
@@ -278,7 +416,7 @@ export default {
   height: 100%;
   background-color: #000000;
   flex-direction: column;
-  padding: 24px 20px 18px 20px;
+  padding: 20px 20px 14px 20px;
 }
 
 .header {
@@ -286,21 +424,36 @@ export default {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 
 .page-title {
   color: #ffffff;
-  font-size: 28px;
+  font-size: 26px;
   font-weight: bold;
 }
 
 .badge {
+  color: #94a3b8;
+  background-color: #162028;
+  font-size: 16px;
+  padding: 4px 12px;
+  border-radius: 12px;
+}
+
+.badge-connected {
+  color: #4ade80;
+  background-color: #0b2b1a;
+}
+
+.badge-connecting {
+  color: #fbbf24;
+  background-color: #2b210d;
+}
+
+.badge-standby {
   color: #5eead4;
   background-color: #0d2b2e;
-  font-size: 16px;
-  padding: 4px 10px;
-  border-radius: 12px;
 }
 
 .panel {
@@ -314,23 +467,23 @@ export default {
 .card {
   width: 100%;
   background-color: #11181e;
-  border-radius: 22px;
-  padding: 14px 14px;
+  border-radius: 20px;
+  padding: 10px 12px;
   flex-direction: column;
   align-items: center;
 }
 
 .host-label {
   color: #8c9ba5;
-  font-size: 17px;
+  font-size: 16px;
 }
 
 .host-val {
   color: #ffffff;
-  font-size: 30px;
+  font-size: 28px;
   font-weight: bold;
-  margin-top: 4px;
-  margin-bottom: 10px;
+  margin-top: 2px;
+  margin-bottom: 8px;
 }
 
 .oct-row {
@@ -342,33 +495,33 @@ export default {
 
 .oct-switch {
   background-color: #1c2832;
-  border-radius: 16px;
-  padding: 8px 12px;
+  border-radius: 14px;
+  padding: 6px 10px;
 }
 
 .oct-switch-text {
   color: #5eead4;
-  font-size: 17px;
+  font-size: 16px;
 }
 
 .step-btn {
   background-color: #1e2a34;
-  border-radius: 16px;
-  width: 58px;
-  height: 44px;
+  border-radius: 14px;
+  width: 56px;
+  height: 40px;
   align-items: center;
   justify-content: center;
 }
 
 .step-text {
   color: #ffffff;
-  font-size: 19px;
+  font-size: 18px;
   font-weight: bold;
 }
 
 .status-text {
   color: #f0b44c;
-  font-size: 18px;
+  font-size: 16px;
   text-align: center;
   lines: 2;
 }
@@ -379,19 +532,26 @@ export default {
   align-items: center;
 }
 
-.install-btn {
+.primary-btn {
   width: 100%;
-  height: 58px;
-  background-color: #0f766e;
-  border-radius: 29px;
+  height: 52px;
+  border-radius: 26px;
   align-items: center;
   justify-content: center;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
-.install-text {
+.wake-btn {
+  background-color: #0f766e;
+}
+
+.sleep-btn {
+  background-color: #9a3412;
+}
+
+.primary-text {
   color: #ffffff;
-  font-size: 22px;
+  font-size: 21px;
   font-weight: bold;
 }
 
@@ -400,10 +560,11 @@ export default {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
+  margin-bottom: 6px;
 }
 
 .sub-btn {
-  width: 186px;
+  width: 188px;
   height: 42px;
   background-color: #1a242c;
   border-radius: 21px;
@@ -411,11 +572,51 @@ export default {
   justify-content: center;
 }
 
-.sub-btn-warn {
-  width: 186px;
+.sub-btn-teal {
+  width: 188px;
   height: 42px;
-  background-color: #2b1a1c;
+  background-color: #103338;
   border-radius: 21px;
+  align-items: center;
+  justify-content: center;
+}
+
+.sub-text {
+  color: #cbd5e1;
+  font-size: 17px;
+}
+
+.sub-text-on {
+  color: #4ade80;
+}
+
+.sub-text-teal {
+  color: #5eead4;
+  font-size: 17px;
+  font-weight: bold;
+}
+
+.sub-btn-row-sm {
+  width: 100%;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sub-btn-sm {
+  width: 188px;
+  height: 36px;
+  background-color: #141c22;
+  border-radius: 18px;
+  align-items: center;
+  justify-content: center;
+}
+
+.sub-btn-warn-sm {
+  width: 188px;
+  height: 36px;
+  background-color: #2b1a1c;
+  border-radius: 18px;
   align-items: center;
   justify-content: center;
 }
@@ -424,20 +625,20 @@ export default {
   background-color: #1c242b;
 }
 
-.sub-text {
-  color: #cbd5e1;
-  font-size: 18px;
+.sub-text-sm {
+  color: #94a3b8;
+  font-size: 16px;
 }
 
-.sub-text-warn {
+.sub-text-warn-sm {
   color: #fca5a5;
-  font-size: 18px;
+  font-size: 16px;
 }
 
 .hint-text {
   color: #7c8d99;
-  font-size: 15px;
+  font-size: 14px;
   text-align: center;
-  lines: 2;
+  lines: 1;
 }
 </style>
