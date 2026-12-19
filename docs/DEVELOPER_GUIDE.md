@@ -63,7 +63,7 @@
   - `rec_export v1.3.0`（`canopus/modules/rec-export-o65m/`）通过 `task_create`（`0x605c8811`）+ `waitpid`（`0x605c569d`）+ `curl_main`（`0x60769255`）以 `prio = 60` 后台拉起明文 HTTP `curl -T` 上传：采用 `--limit-rate 100k` 稳态限速 + `-H "Expect:"` 跳过 `Expect: 100-continue` RTT 停顿 + `500 ms` 文件间冷却间隔 + `20 KB` 栈（防止 `bt-net` / NuttX IOB 耗尽重启；所有 `argv_curl` 字符串字面量严格保留在 `SHF_STRINGS` `.rodata.str1.1` 以通过 Canopus `elf-verifier`），并在表端提供「修改电脑接收 IP」编辑子页与基于 `failed_list.txt` 持久化的「仅导出失败的录音」重试能力（同步支持 `PUSH_FAILED` / `LIST_FAILED` 蓝牙命令），并在 `v1.3.0` 中配合 `rec_server.py` `/upload_status/<name>?size=<N>` 与 `.part` + `Content-Range`（`curl -C <offset> -T`）实现大文件断点续传、已传秒过与动态 `--max-time`（300–7200 s）。
   - 宿主机/Termux 零依赖中转 [`rec_export_server/rec_server.py`](../rec_export_server/rec_server.py) 除 `/upload/<name>` 与 `/files/<name>` 外，新增 `/videos/<name>`（`GET`/`HEAD` + `Accept-Ranges: bytes` / `206 Partial Content`）、`/videos.json` 与 `/proxy?url=<http_or_https_url>` TLS 卸载流式转发（默认仅允许 `127.0.0.1`/`::1` 回环访问以适配 Termux `bt-net`，局域网需显式传 `--allow-lan-proxy`）。
 
-### 2. 硬件视频播放器（`video_player v2.1.5+`）跨应用调用、码流规范与在线视频客户端架构
+### 2. 硬件视频播放器（`video_player v2.1.7+`）跨应用调用、码流规范与在线视频客户端架构
 
 完整 IPC 协议与 JS SDK 参见 [`canopus/modules/video-player-o65m/README.md`](../canopus/modules/video-player-o65m/README.md) 与实战样例 [`iptv_quickapp/`](../iptv_quickapp/)。
 
@@ -90,7 +90,7 @@
 | :--- | :--- | :--- |
 | **视频编码** | **H.264 (AVC)**，`Baseline` 或 `Main Profile`，8-bit `yuv420p`，`refs=2..3`，GOP `1–2 s` | **不支持** H.265 (HEVC)、AV1、VP9、10-bit；高 Profile + 多参考帧易撑爆 5 MB VPU DPB |
 | **音频编码** | **AAC-LC**（44.1 / 48 kHz，单声道或立体声，`48–96 kbps`） | 避开 AC-3 / EAC-3 / Opus-in-MP4；固件仅内置 `libfdk_aac` |
-| **分辨率与帧率** | **360p / 480p**（贴合 `432×514` 屏幕，如 `432×240`、`480×270`、`640×360` @ `24–30 fps`） | 本地文件最高可到低码率 720p；**不要直接喂 1080p**（DPB 易 OOM） |
+| **分辨率与帧率** | 像素总数 `≤ 307,200`（如 **`640×360`** / `480×480` / `432×512` @ `24–30 fps`）；**超 480 需传 `outputWidth`/`outputHeight`** | 反汇编确认 `h264_mcvdec`（`0x617e2610`）默认输出 **`480×480`**，且 `PPCheckConfig`（`0x60fa6522`）禁止一轴放大另一轴缩小；对 B 站 360P（`640×360`）传 `outputWidth: 432, outputHeight: 240`（纯硬件下采样，且省 55% PP 缓冲），对竖屏 `432×512` 传 `outputWidth: 432, outputHeight: 480`，即可零固件改字节直出 |
 | **码率（`bt-net` 在线流）** | **总码率 `300–600 kbps`**（视频 `250–500 kbps` + 音频 `48–64 kbps`） | `bt-net` 稳态带宽约 `100–150 KB/s`（`800–1200 kbps`），超过易卡顿或缓冲积压 |
 | **码率（本地 Flash MP4）** | **`800 kbps – 2 Mbps`**（强烈建议 `-movflags +faststart` 把 `moov` 放文件头） | 避免把 `moov` 放文件尾导致首帧慢或网络点播反复 seek |
 | **封装容器** | `.mp4`（单文件音视频合流）、MPEG-TS（`.ts`）、HLS（`.m3u8` + H.264/AAC `.ts`）、HTTP-FLV | `Video0` 为单输入管线，**不支持 DASH 音视频分离双流（`.m4s`）直接播放** |

@@ -1,5 +1,5 @@
 /**
- * vp_client.js — QuickApp JS SDK for Canopus video_player v2.1.5 (o65m)
+ * vp_client.js — QuickApp JS SDK for Canopus video_player v2.1.6 (o65m)
  *
  * Usage in Vela QuickApp (.ux):
  *   import VideoCapability from '../common/vp_client.js'
@@ -99,14 +99,20 @@ export default class VideoCapability {
       const seq = this._seq
       const body = Object.assign({ seq }, item.payload)
       this._lastSendTs = Date.now()
+      const done = () => {
+        this._draining = false
+        if (this._queue.length > 0) {
+          this._drainQueue()
+        }
+      }
       writeTextFile(CMD_URI, JSON.stringify(body))
-        .then(() => item.resolve(seq))
-        .catch((err) => item.reject(err))
-        .finally(() => {
-          this._draining = false
-          if (this._queue.length > 0) {
-            this._drainQueue()
-          }
+        .then(() => {
+          item.resolve(seq)
+          done()
+        })
+        .catch((err) => {
+          item.reject(err)
+          done()
         })
     }
 
@@ -138,7 +144,7 @@ export default class VideoCapability {
       return new Promise((resolve) => {
         const tick = () => {
           this.readStatus().then((st) => {
-            if (st && st.service === 'video_player' && st.seq === seq) {
+            if (st && st.service === 'video_player' && st.seq >= seq) {
               resolve(st)
               return
             }
@@ -173,7 +179,10 @@ export default class VideoCapability {
    * @param {string} [opts.cookie]     HTTP Cookie header value
    * @param {string} [opts.headers]    Extra raw HTTP headers (CRLF-separated)
    * @param {number} [opts.reconnect]  1/0 enable FFmpeg HTTP auto-reconnect (default 1 for http/https)
-   * @param {string} [opts.options]    Advanced raw FFmpeg key=val:key2=val2 options
+   * @param {number} [opts.outputWidth]  Hantro PP output width (32..640, default 480; e.g. 432 for 640x360)
+   * @param {number} [opts.outputHeight] Hantro PP output height (32..480, default 480; e.g. 240 for 640x360)
+   * @param {number} [opts.extBufNum]    Hantro PP extra output buffers (0..16, default 3)
+   * @param {string} [opts.options]    Advanced raw FFmpeg key=val:key2=val2 options (local & network)
    */
   play(opts) {
     if (!opts || !opts.path) {
@@ -197,6 +206,9 @@ export default class VideoCapability {
     if (typeof opts.cookie === 'string' && opts.cookie) payload.cookie = opts.cookie
     if (typeof opts.headers === 'string' && opts.headers) payload.headers = opts.headers
     if (typeof opts.reconnect !== 'undefined') payload.reconnect = opts.reconnect ? 1 : 0
+    if (typeof opts.outputWidth === 'number' && opts.outputWidth >= 32 && opts.outputWidth <= 640) payload.output_width = Math.round(opts.outputWidth)
+    if (typeof opts.outputHeight === 'number' && opts.outputHeight >= 32 && opts.outputHeight <= 480) payload.output_height = Math.round(opts.outputHeight)
+    if (typeof opts.extBufNum === 'number' && opts.extBufNum >= 0 && opts.extBufNum <= 16) payload.ext_buffer_num = Math.round(opts.extBufNum)
     if (typeof opts.options === 'string' && opts.options) payload.options = opts.options
 
     const ttl = typeof opts.ttlSec === 'number' ? Math.max(0, Math.round(opts.ttlSec)) : 10

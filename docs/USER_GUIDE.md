@@ -79,7 +79,7 @@
 
 | 模块 ID | 名称 | 功能简介 | 固件要求 |
 | :--- | :--- | :--- | :--- |
-| `video_player` | 硬件视频播放器与播放服务 | Hantro x170 硬解 + VG-Lite 播放 H.264/AAC（`v2.1.5+` 修复二次播放/切集卡加载、亮屏锁与遮盖息屏恢复、开机自动就绪 File IPC 并限制网络流 `probesize=256KB` 防 `mediad` OOM），并为 `iptv_quickapp` 等快应用提供嵌入式硬解播放 | 任意 `canopus` 固件 |
+| `video_player` | 硬件视频播放器与播放服务 | Hantro x170 硬解 + VG-Lite 播放 H.264/AAC（`v2.1.7+` 支持本地与网络流硬件缩放输出参数（可直播 360P 宽屏流并省内存），修复二次播放/切集卡加载、原厂堆回退与快应用 SDK 兼容性、亮屏锁与遮盖息屏恢复），并为 `iptv_quickapp` 等快应用提供嵌入式硬解播放 | 任意 `canopus` 固件 |
 | `cpu_freq` | CPU 频率控制 | 表端切换 `200 / 250 / 333.3 / 500 MHz` 与动态/常驻策略（`333 MHz` 仅建议关闭 eSIM 时使用） | 含 `ui_boost` 的 `canopus` 固件 |
 | `scrollbar` | 原生滚动条增强 | 解锁系统隐藏的原生 LVGL 滚动条，支持自动淡出或常驻显示 | 任意 `canopus` 固件 |
 | `vglite_demo` | VG-Lite 2.5D GPU 演示 | 直调原厂 Vivante VG-Lite 硬件矢量 GPU 自检与 30 FPS 贝塞尔动画 | 任意 `canopus` 固件 |

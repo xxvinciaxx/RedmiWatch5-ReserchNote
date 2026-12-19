@@ -22,7 +22,7 @@
 #include "canopus_ui.h"
 
 #define VP_MODULE_ID      "video_player"
-#define VP_MODULE_VERSION "2.1.5"
+#define VP_MODULE_VERSION "2.1.7"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -1433,6 +1433,10 @@ static void vp_apply_route_a_patch(void)
             sz = 3u * 1024u * 1024u;
             buf = fw_malloc(sz);
         }
+        if (!buf) {
+            sz = 2u * 1024u * 1024u;
+            buf = fw_malloc(sz);
+        }
         if (buf) {
             uint32_t b0 = ((uint32_t)(uintptr_t)buf + 31u) & ~31u;
             uint32_t b1 = ((uint32_t)(uintptr_t)buf + sz) & ~31u;
@@ -1614,11 +1618,10 @@ static int32_t open_video_overlay(const char *path, const char *options, const s
     }
     g_vp.video_obj = vid;
 
+    /* Best-effort dynamic Non-Cacheable VPU heap: if 2..5MB alloc or MPU slice
+     * check fails, gracefully fall back to stock g_orig_uncache_heap instead of
+     * aborting playback (small <=480x480 streams still play on stock heap). */
     vp_apply_route_a_patch();
-    if (g_patch_a_status == 998u || g_patch_a_status == 999u) {
-        close_video_overlay();
-        return -8;
-    }
     if (g_vp.active_opt_buf[0] != '\0') {
         src_ctx = CALL_FW(fn_lvx_video_set_src_opt_t, FW_LVX_VIDEO_SET_SRC_OPT)(
             vid, g_vp.active_path_buf, g_vp.active_opt_buf);
@@ -1922,75 +1925,95 @@ static int32_t vp_build_av_options(const char *json, const char *url,
     uint32_t hpos = 0u;
     int trunc = 0;
     int overflow = 0;
+    int is_net = vp_is_network_url(url);
     int32_t reconnect_en = vp_is_http_url(url) ? 1 : 0;
     int32_t v;
+    char num_buf[16];
 
     if (!out || cap == 0u) return -14;
     out[0] = '\0';
-    if (!vp_is_network_url(url)) return 0;
 
-    /* Cap FFmpeg avformat_open_input probe buffer on o65m: default probesize=5MB
-     * triggers mm_malloc(5,032,768) OOM panic in mediad's movie_async@Video0 when
-     * vpu5m + foreground QuickApp are active. */
-    pos = vp_append_avopt_kv(out, pos, cap, "probesize", "262144", &overflow);
-    pos = vp_append_avopt_kv(out, pos, cap, "analyzeduration", "1000000", &overflow);
+    if (is_net) {
+        /* Cap FFmpeg avformat_open_input probe buffer on o65m: default probesize=5MB
+         * triggers mm_malloc(5,032,768) OOM panic in mediad's movie_async@Video0 when
+         * vpu5m + foreground QuickApp are active. */
+        pos = vp_append_avopt_kv(out, pos, cap, "probesize", "262144", &overflow);
+        pos = vp_append_avopt_kv(out, pos, cap, "analyzeduration", "1000000", &overflow);
 
-    if (vp_json_get_i32(json, "reconnect", &v)) {
-        reconnect_en = (v != 0) ? 1 : 0;
-    }
-    if (reconnect_en && vp_is_http_url(url)) {
-        pos = vp_append_avopt_kv(out, pos, cap, "reconnect", "1", &overflow);
-        pos = vp_append_avopt_kv(out, pos, cap, "reconnect_streamed", "1", &overflow);
-        pos = vp_append_avopt_kv(out, pos, cap, "reconnect_delay_max", "3", &overflow);
-        pos = vp_append_avopt_kv(out, pos, cap, "rw_timeout", "5000000", &overflow);
-        pos = vp_append_avopt_kv(out, pos, cap, "recv_buffer_size", "32768", &overflow);
-    }
-
-    if (vp_json_get_str_ex(json, "referer", s_hdr_scratch, sizeof(s_hdr_scratch), &trunc)) {
-        if (trunc) return -14;
-        if (s_hdr_scratch[0] != '\0') {
-            pos = vp_append_avopt_kv(out, pos, cap, "referer", s_hdr_scratch, &overflow);
+        if (vp_json_get_i32(json, "reconnect", &v)) {
+            reconnect_en = (v != 0) ? 1 : 0;
         }
-    }
-    if (vp_json_get_str_ex(json, "user_agent", s_hdr_scratch, sizeof(s_hdr_scratch), &trunc)) {
-        if (trunc) return -14;
-        if (s_hdr_scratch[0] != '\0') {
-            pos = vp_append_avopt_kv(out, pos, cap, "user_agent", s_hdr_scratch, &overflow);
+        if (reconnect_en && vp_is_http_url(url)) {
+            pos = vp_append_avopt_kv(out, pos, cap, "reconnect", "1", &overflow);
+            pos = vp_append_avopt_kv(out, pos, cap, "reconnect_streamed", "1", &overflow);
+            pos = vp_append_avopt_kv(out, pos, cap, "reconnect_delay_max", "3", &overflow);
+            pos = vp_append_avopt_kv(out, pos, cap, "rw_timeout", "5000000", &overflow);
+            pos = vp_append_avopt_kv(out, pos, cap, "recv_buffer_size", "32768", &overflow);
         }
-    }
 
-    s_hdr_merge[0] = '\0';
-    if (vp_json_get_str_ex(json, "headers", s_hdr_scratch, sizeof(s_hdr_scratch), &trunc)) {
-        if (trunc) return -14;
-        if (s_hdr_scratch[0] != '\0') {
-            uint32_t slen = vp_strlen(s_hdr_scratch);
-            if (hpos + slen + 3u >= sizeof(s_hdr_merge)) return -14;
-            hpos = vp_append_str(s_hdr_merge, hpos, sizeof(s_hdr_merge), s_hdr_scratch);
-            if (hpos < 2u || s_hdr_merge[hpos - 2u] != '\r' || s_hdr_merge[hpos - 1u] != '\n') {
-                if (hpos >= 1u && s_hdr_merge[hpos - 1u] == '\n') hpos--;
-                hpos = vp_append_str(s_hdr_merge, hpos, sizeof(s_hdr_merge), "\r\n");
+        if (vp_json_get_str_ex(json, "referer", s_hdr_scratch, sizeof(s_hdr_scratch), &trunc)) {
+            if (trunc) return -14;
+            if (s_hdr_scratch[0] != '\0') {
+                pos = vp_append_avopt_kv(out, pos, cap, "referer", s_hdr_scratch, &overflow);
             }
         }
-    }
-    if (vp_json_get_str_ex(json, "cookie", s_hdr_scratch, sizeof(s_hdr_scratch), &trunc)) {
-        if (trunc) return -14;
-        if (s_hdr_scratch[0] != '\0') {
-            uint32_t slen = vp_strlen(s_hdr_scratch);
-            int has_prefix = vp_starts_with(s_hdr_scratch, "Cookie:") ||
-                             vp_starts_with(s_hdr_scratch, "cookie:");
-            uint32_t need = slen + (has_prefix ? 3u : 11u);
-            if (hpos + need >= sizeof(s_hdr_merge)) return -14;
-            if (!has_prefix) {
-                hpos = vp_append_str(s_hdr_merge, hpos, sizeof(s_hdr_merge), "Cookie: ");
-            }
-            hpos = vp_append_str(s_hdr_merge, hpos, sizeof(s_hdr_merge), s_hdr_scratch);
-            if (hpos < 2u || s_hdr_merge[hpos - 2u] != '\r' || s_hdr_merge[hpos - 1u] != '\n') {
-                hpos = vp_append_str(s_hdr_merge, hpos, sizeof(s_hdr_merge), "\r\n");
+        if (vp_json_get_str_ex(json, "user_agent", s_hdr_scratch, sizeof(s_hdr_scratch), &trunc)) {
+            if (trunc) return -14;
+            if (s_hdr_scratch[0] != '\0') {
+                pos = vp_append_avopt_kv(out, pos, cap, "user_agent", s_hdr_scratch, &overflow);
             }
         }
+
+        s_hdr_merge[0] = '\0';
+        if (vp_json_get_str_ex(json, "headers", s_hdr_scratch, sizeof(s_hdr_scratch), &trunc)) {
+            if (trunc) return -14;
+            if (s_hdr_scratch[0] != '\0') {
+                uint32_t slen = vp_strlen(s_hdr_scratch);
+                if (hpos + slen + 3u >= sizeof(s_hdr_merge)) return -14;
+                hpos = vp_append_str(s_hdr_merge, hpos, sizeof(s_hdr_merge), s_hdr_scratch);
+                if (hpos < 2u || s_hdr_merge[hpos - 2u] != '\r' || s_hdr_merge[hpos - 1u] != '\n') {
+                    if (hpos >= 1u && s_hdr_merge[hpos - 1u] == '\n') hpos--;
+                    hpos = vp_append_str(s_hdr_merge, hpos, sizeof(s_hdr_merge), "\r\n");
+                }
+            }
+        }
+        if (vp_json_get_str_ex(json, "cookie", s_hdr_scratch, sizeof(s_hdr_scratch), &trunc)) {
+            if (trunc) return -14;
+            if (s_hdr_scratch[0] != '\0') {
+                uint32_t slen = vp_strlen(s_hdr_scratch);
+                int has_prefix = vp_starts_with(s_hdr_scratch, "Cookie:") ||
+                                 vp_starts_with(s_hdr_scratch, "cookie:");
+                uint32_t need = slen + (has_prefix ? 3u : 11u);
+                if (hpos + need >= sizeof(s_hdr_merge)) return -14;
+                if (!has_prefix) {
+                    hpos = vp_append_str(s_hdr_merge, hpos, sizeof(s_hdr_merge), "Cookie: ");
+                }
+                hpos = vp_append_str(s_hdr_merge, hpos, sizeof(s_hdr_merge), s_hdr_scratch);
+                if (hpos < 2u || s_hdr_merge[hpos - 2u] != '\r' || s_hdr_merge[hpos - 1u] != '\n') {
+                    hpos = vp_append_str(s_hdr_merge, hpos, sizeof(s_hdr_merge), "\r\n");
+                }
+            }
+        }
+        if (hpos > 0u) {
+            pos = vp_append_avopt_kv(out, pos, cap, "headers", s_hdr_merge, &overflow);
+        }
     }
-    if (hpos > 0u) {
-        pos = vp_append_avopt_kv(out, pos, cap, "headers", s_hdr_merge, &overflow);
+
+    /* Hantro PP hardware decoder options (h264_mcvdec AVOptions at 0x617e2610):
+     * valid for BOTH local files and network streams. Setting output_width/output_height
+     * overrides the firmware default 480x480 and allows pure hardware downscaling
+     * (e.g. 640x360 -> 432x240) without hitting PPCheckConfig mixed-scaling rejection. */
+    if (vp_json_get_i32(json, "output_width", &v) && v >= 32 && v <= 640) {
+        (void)vp_append_u32(num_buf, 0u, sizeof(num_buf), (uint32_t)v);
+        pos = vp_append_avopt_kv(out, pos, cap, "output_width", num_buf, &overflow);
+    }
+    if (vp_json_get_i32(json, "output_height", &v) && v >= 32 && v <= 480) {
+        (void)vp_append_u32(num_buf, 0u, sizeof(num_buf), (uint32_t)v);
+        pos = vp_append_avopt_kv(out, pos, cap, "output_height", num_buf, &overflow);
+    }
+    if (vp_json_get_i32(json, "ext_buffer_num", &v) && v >= 0 && v <= 16) {
+        (void)vp_append_u32(num_buf, 0u, sizeof(num_buf), (uint32_t)v);
+        pos = vp_append_avopt_kv(out, pos, cap, "ext_buffer_num", num_buf, &overflow);
     }
 
     if (vp_json_get_str_ex(json, "options", s_hdr_scratch, sizeof(s_hdr_scratch), &trunc)) {
