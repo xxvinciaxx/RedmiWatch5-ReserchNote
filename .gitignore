@@ -14,6 +14,10 @@ exports_tmp/
 *.bin
 !hrv_quickapp/**/*.bin
 !canopus/manager_icon.bin
+# LVGL assets declared in the H4 preview manifests.
+!canopus/modules/sleep-h4-o65m/resources/*.bin
+!canopus/modules/pressure-h4-o65m/resources/*.bin
+!canopus/modules/breath-h4-o65m/resources/*.bin
 fwbins/
 3.110.078/
 

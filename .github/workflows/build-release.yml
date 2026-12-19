@@ -693,6 +693,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check H4 preview resources
+        run: python3 -m unittest scripts.test_h4_resources -v
+
       - name: Checkout Canopus SDK & CLI (feat/o65m)
         uses: actions/checkout@v4
         with:
@@ -771,6 +774,9 @@ jobs:
           "$CANOPUS_BIN" build --manifest canopus/modules/breath-h4-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/breath-h4-o65m/Canopus.toml \
             --output "out_canopus/breath_h4-${BREATH_H4_VER}.canopus"
+          for package in out_canopus/{sleep_h4,pressure_h4,breath_h4}-*.canopus; do
+            "$CANOPUS_BIN" package verify "$package"
+          done
           ls -lh out_canopus/
 
       - name: Upload Canopus module artifact

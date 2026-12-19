@@ -159,6 +159,8 @@ cargo run -p canopus-cli -- package --manifest modules/sleep-h4-o65m/Canopus.tom
 
 ## o65m 动效和健康前端验证
 
+打包前用 Python 3.11 或更新版本运行 `python3 -m unittest scripts.test_h4_resources -v`。在研究仓库中，睡眠、压力、呼吸三款模块各自的 `resources/` 必须和 `Canopus.toml` 一同提交。该检查覆盖图片清单、LVGL I8 头、尺寸和像素长度。发布流程也会逐包运行 `canopus package verify`。
+
 - 从本仓库根目录运行 `python3 -m unittest scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site -v`。需要宿主机 C 编译器，血氧转码用例需要 Pillow。内置演示源见 [build_vmot_demos.py](../scripts/build_vmot_demos.py)。通过 `python3 -m scripts.build_vmot_demos` 再生成。
 - 在 Canopus 仓库根目录运行 `sh scripts/test_o65m_health_pages.sh`。测试用合成数据调用实际 UI 树构建器，检查空记录、睡眠分期和 HRV、压力四档、呼吸阶段与结束页。保留共享头文件 `modules/h4_health_ui.h`。未修改数据解析器、呼吸计时引擎、健康上传协议或原厂入口。
 - [port_q65_assets.py](../scripts/port_q65_assets.py) 的 `--patch-egmi` 为 `oxygen.res` 显式映射测量与提醒资源。按循环相位从 50 帧中选择 26 帧，等比缩放至 240×240 黑色画布，保留原有文件键和压缩方式。两张提醒图按原尺寸转码。缺少所需资源或尺寸不符时整组跳过，检查返回的 `spo2_replaced` 是否为 28。动画节奏、读数及上传由原厂应用负责。
