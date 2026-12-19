@@ -151,7 +151,7 @@ jobs:
           Q65_URL: ${{ inputs.q65_url }}
         run: |
           python3 -m pip install --quiet pillow
-          python3 -m unittest scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site -v
+          python3 -m unittest scripts.test_hrv_open_export scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site -v
           EXTRA_ARGS=()
           if [ -n "$HYPEROS4_URL" ]; then
             EXTRA_ARGS+=(--grasslte-url "$HYPEROS4_URL")

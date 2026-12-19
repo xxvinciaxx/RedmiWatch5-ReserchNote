@@ -11,6 +11,7 @@ WORKDIR /app
 
 COPY scripts/hrv_export_server.py /app/scripts/hrv_export_server.py
 COPY scripts/hrv_dashboard.py /app/scripts/hrv_dashboard.py
+COPY scripts/hrv_open_export.py /app/scripts/hrv_open_export.py
 COPY dashboard/index.html /app/dashboard/index.html
 COPY deploy/hrv-server/entrypoint.py /app/entrypoint.py
 

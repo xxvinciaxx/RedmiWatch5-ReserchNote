@@ -38,7 +38,7 @@
 ## 三、后续规划（Planned / Backlog）
 
 - **HyperOS 4 原生健康套件 Stage 2（桌面原厂入口接管）**：在 `sleep_h4` / `pressure_h4` / `breath_h4` 真机稳定后，评估通过 Canopus 接管 `com.xiaomi.miwear.{sleep,pressure,breath}` 桌面入口，彻底消除双图标且不改动 `vela_ap.bin` 代码段。
-- **HRV 数据开放导出与生态对接**：规划通过 CanopusConnect 或伴侣导出工具，支持导出标准 CSV/JSON 及对接 Health Connect / Apple Health / Intervals.icu。
+- **HRV 数据开放导出与生态对接（已完成基础导出引擎）**：已落地零依赖 `scripts/hrv_open_export.py` 与看板 `/api/export` 一键导出，支持标准 CSV / JSON、Intervals.icu Wellness CSV、Apple Health XML 与 Android Health Connect JSON（含离线直转手表 `hrv_history.jsonl`）；后续继续推进 CanopusConnect 手机端直连同步。
 - **`o65m` 原生表盘 `MASS` 大资源离线通道**：探索利用原生表盘 `MASS` 高速通道下发大体积资源包，由常驻 Supervisor / Manager 在本地搬运至 `/data/canopus/m.<id>/`。
 - **CI/CD 升级至原生 Node 24**：将 4 条 GitHub Actions 流水线从已弃用的 Node 20 动作版本平滑迁移至 Node 24。
 - **社区反馈闭环**：通过本站 [反馈与许愿池](/feedback/) 持续收集普通用户的 Bug 报告与高票功能建议，按优先级排入迭代。

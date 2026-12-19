@@ -122,6 +122,19 @@ docker compose up -d
 
 打开 `http://<服务器IP>:8766` 查看 `lnRMSSD` 正常带、恢复评分与 PPG 波形；在手表 **「HRV监测 → 历史 → 导出」** 填入服务器局域网 IP 即可增量同步。
 
+### 开放数据导出（Intervals.icu / Apple Health / Health Connect / CSV / JSON）
+
+- **看板一键导出**：在看板顶部栏选好时间范围与状态筛选（如「7天」「睡眠」）后，右侧选择目标格式并点击 **「导出」**（对应接口 `GET /api/export?format=intervals|apple_health|health_connect|csv|json`），自动过滤松动/异常记录并下载标准文件：
+  - **Intervals.icu Wellness CSV**（`intervals`）：生成 `date,hrv,hrvSDNN,restingHR,readiness`，夜间睡眠自动归属到次日清晨日期，可直接上传至 Intervals.icu；
+  - **Apple Health XML**（`apple_health`）：生成含 `HKQuantityTypeIdentifierHeartRateVariabilitySDNN` 与 `HeartRate` 的标准 `export.xml`；
+  - **Android Health Connect JSON**（`health_connect`）：生成 `HeartRateVariabilityRmssdRecord` 与 `HeartRateRecord` 结构化数据；
+  - **标准 CSV / JSON**（`csv` / `json`）：适合自行用 Excel、Python 或 BI 工具二次分析。
+- **离线直转手表日志**：若直接从手表拷贝出 `/data/quickapp/files/com.hrv.o65m/hrv_history.jsonl` 或本地 `exports/` 目录，也可不启动看板直接转换：
+
+```bash
+python3 scripts/hrv_open_export.py --input hrv_history.jsonl --format intervals --output wellness.csv
+```
+
 > macOS / Windows Docker Desktop 用户请注释 `docker-compose.yml` 中的 `network_mode: host`，并取消注释 `ports: ["8765:8765", "8766:8766"]`。
 
 ## 五、防变砖安全模式与常见问题

@@ -727,11 +727,20 @@ def make_handler(store: ExportsStore, html_path: str):
         def log_message(self, fmt: str, *args) -> None:
             pass
 
-        def _send_bytes(self, code: int, content_type: str, body: bytes) -> None:
+        def _send_bytes(
+            self,
+            code: int,
+            content_type: str,
+            body: bytes,
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    self.send_header(k, v)
             self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(body)
@@ -760,6 +769,49 @@ def make_handler(store: ExportsStore, html_path: str):
                 result = compute_analytics(records, time_range=time_range, state_filter=state_filter)
                 result["meta"]["exportFiles"] = len(files)
                 self._send_json(200, result)
+                return
+
+            if path == "/api/export":
+                try:
+                    from scripts import hrv_open_export
+                except ImportError:
+                    import hrv_open_export  # type: ignore[no-redef]
+                qs = urllib.parse.parse_qs(parsed.query)
+                fmt = ((qs.get("format") or [""])[0]).strip().lower()
+                time_range = (qs.get("range") or ["all"])[0]
+                state_filter = (qs.get("state") or ["all"])[0]
+                clean_only = ((qs.get("clean") or ["0"])[0]).strip().lower() in ("1", "true", "yes")
+                tz_offset = (qs.get("tz") or [None])[0]
+                if fmt not in hrv_open_export.SUPPORTED_FORMATS:
+                    self._send_json(
+                        400,
+                        {
+                            "error": f"unsupported format: {fmt!r}",
+                            "supported": list(hrv_open_export.SUPPORTED_FORMATS.keys()),
+                        },
+                    )
+                    return
+                records, _ = store.get_records()
+                try:
+                    body, content_type, filename = hrv_open_export.render_export(
+                        records,
+                        fmt,
+                        time_range=time_range,
+                        state_filter=state_filter,
+                        clean_only=clean_only,
+                        tz_offset=tz_offset,
+                    )
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                    return
+                self._send_bytes(
+                    200,
+                    content_type,
+                    body,
+                    extra_headers={
+                        "Content-Disposition": f'attachment; filename="{filename}"',
+                    },
+                )
                 return
 
             if path.startswith("/api/session/"):
