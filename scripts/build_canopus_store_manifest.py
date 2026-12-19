@@ -59,6 +59,12 @@ MODULE_DISPLAY_META: dict[str, dict[str, object]] = {
         "requires_uiboost": False,
         "order": 60,
     },
+    "frosted_glass": {
+        "title": "液态玻璃引擎",
+        "description": "移植红米手表 7（q65）HyperOS 4 Q12 实时高斯模糊，支持拦截系统静态模糊浮层、实时液态玻璃卡片预览，并向原生应用 / Canopus 模块 / 快应用开放模糊能力。",
+        "requires_uiboost": False,
+        "order": 70,
+    },
 }
 
 # Retired modules kept in-repo for archival reference only (never published to store).
