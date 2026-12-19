@@ -50,7 +50,8 @@
   - 通过 `ctx->launcher->register_app`（`pages = NULL, page_count = 0`）可直接将 Managed UI 模块注册到手表桌面启动器。
   - 原生资源文件统一采用 LVGL v9 `magic=0x19, cf=0x0a`（I8 调色板）或 `cf=0x10`（ARGB8888），通过 `Canopus.toml` 的 `[resources] files` 随 `.canopus` 打包至 `/data/canopus/m.<id>/`。
 - **ABI 2 模块生命周期约定（`o65m`）**：
-  - `o65m` Supervisor 激活模块时直接调用 `descriptor->activate(ctx)` 而不调用 `prepare(ctx)`；所有依赖非零默认状态（如 `ipc_timer_id = -1`、`ipc_enabled = 1`、`volume_pct = 80`）的模块必须在 `activate()` 入口做幂等 `if (!prepared) prepare(ctx)` 初始化（参考 `video_player v2.1.2`）。
+  - `o65m` Supervisor 激活模块时直接调用 `descriptor->activate(ctx)` 而不调用 `prepare(ctx)`；所有依赖非零默认状态（如 `ipc_timer_id = -1`、`ipc_enabled = 1`、`volume_pct = 80`）的模块必须在 `activate()` 入口做幂等 `if (!prepared) prepare(ctx)` 初始化（参考 `video_player v2.1.2+`）。
+  - `mediad` (`movie_async@Video0`) 在网络流 `avformat_open_input` 探测时默认 `probesize=5,000,000`（5 MB），与 `vpu5m` 叠加会触发 `mm_heap/mm_malloc.c:330` OOM panic；网络流必须显式注入 `probesize=262144`、`analyzeduration=1000000`（参考 `video_player v2.1.3`）。
 - **离线资源落盘机制（已移除 `ReFetch`）**：
   - `Canopus` 已移除慢速联网下载的 `ReFetch`，改由 `.canopus` `[resources]`（`STAGE_RES_*` 蓝牙 L2 直推）及支持 Lua 表盘机型的 `canopus package --installer` 8 KB 分块流式落盘承接。
 - **HyperOS 4 风格原生前端参考模块**（位于 `Canopus/modules/`）：

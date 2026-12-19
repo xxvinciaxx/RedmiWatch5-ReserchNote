@@ -22,7 +22,7 @@
 #include "canopus_ui.h"
 
 #define VP_MODULE_ID      "video_player"
-#define VP_MODULE_VERSION "2.1.2"
+#define VP_MODULE_VERSION "2.1.3"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -1846,6 +1846,12 @@ static int32_t vp_build_av_options(const char *json, const char *url,
     if (!out || cap == 0u) return -14;
     out[0] = '\0';
     if (!vp_is_network_url(url)) return 0;
+
+    /* Cap FFmpeg avformat_open_input probe buffer on o65m: default probesize=5MB
+     * triggers mm_malloc(5,032,768) OOM panic in mediad's movie_async@Video0 when
+     * vpu5m + foreground QuickApp are active. */
+    pos = vp_append_avopt_kv(out, pos, cap, "probesize", "262144", &overflow);
+    pos = vp_append_avopt_kv(out, pos, cap, "analyzeduration", "1000000", &overflow);
 
     if (vp_json_get_i32(json, "reconnect", &v)) {
         reconnect_en = (v != 0) ? 1 : 0;
