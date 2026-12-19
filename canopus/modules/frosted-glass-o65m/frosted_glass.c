@@ -42,7 +42,7 @@
 #include "o65m_frosted_glass.h"
 
 #define FG_MODULE_ID      "frosted_glass"
-#define FG_MODULE_VERSION "1.0.1"
+#define FG_MODULE_VERSION "1.0.2"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -51,27 +51,67 @@
 /* --------------------------------------------------------------------------
  * Verified o65m 3.110.078 Firmware Addresses (base 0x605C0000)
  * -------------------------------------------------------------------------- */
+#ifndef FW_IMG_FS_DRV
 #define FW_IMG_FS_DRV                  0x61ba5650u
+#endif
+#ifndef FW_LV_GLOBAL_PTR
 #define FW_LV_GLOBAL_PTR               0x61b8d9b8u /* disp_default @ +0x14 (0x61b8d9cc) */
+#endif
 
+#ifndef FW_LV_LAYER_TOP
 #define FW_LV_LAYER_TOP                0x609b91d9u
+#endif
+#ifndef FW_LV_OBJ_CREATE
 #define FW_LV_OBJ_CREATE               0x609ae2b9u
+#endif
+#ifndef FW_LV_OBJ_DELETE
 #define FW_LV_OBJ_DELETE               0x609b6d41u
+#endif
+#ifndef FW_LV_OBJ_SET_SIZE
 #define FW_LV_OBJ_SET_SIZE             0x609af875u
+#endif
+#ifndef FW_LV_OBJ_ALIGN
 #define FW_LV_OBJ_ALIGN                0x609afaadu
+#endif
+#ifndef FW_LV_OBJ_ADD_FLAG
 #define FW_LV_OBJ_ADD_FLAG             0x609ae2d9u
+#endif
+#ifndef FW_LV_OBJ_CLEAR_FLAG
 #define FW_LV_OBJ_CLEAR_FLAG           0x609ae385u
+#endif
+#ifndef FW_LV_OBJ_ADD_EVENT_CB
 #define FW_LV_OBJ_ADD_EVENT_CB         0x609af391u
+#endif
+#ifndef FW_LV_OBJ_SET_LOCAL_STYLE_PROP
 #define FW_LV_OBJ_SET_LOCAL_STYLE_PROP 0x609b53b1u
+#endif
+#ifndef FW_LV_OBJ_REMOVE_STYLE_ALL
 #define FW_LV_OBJ_REMOVE_STYLE_ALL     0x609b50d1u
+#endif
+#ifndef FW_LV_OBJ_INVALIDATE
 #define FW_LV_OBJ_INVALIDATE           0x609b07f1u
+#endif
+#ifndef FW_LV_IMAGE_CREATE
 #define FW_LV_IMAGE_CREATE             0x60aa214du
+#endif
+#ifndef FW_LV_IMAGE_SET_SRC
 #define FW_LV_IMAGE_SET_SRC            0x60aa2655u
+#endif
+#ifndef FW_LV_LABEL_CREATE
 #define FW_LV_LABEL_CREATE             0x60aa3509u
+#endif
+#ifndef FW_LV_LABEL_SET_TEXT
 #define FW_LV_LABEL_SET_TEXT           0x60aa40b5u
+#endif
+#ifndef FW_LV_EVENT_GET_CODE
 #define FW_LV_EVENT_GET_CODE           0x60a5d931u
+#endif
+#ifndef FW_LVX_STYLE_APPLY
 #define FW_LVX_STYLE_APPLY             0x60b4a5bdu
+#endif
+#ifndef FW_STYLE_MISANS_MEDIUM_24
 #define FW_STYLE_MISANS_MEDIUM_24      0x61ba53ecu
+#endif
 
 #define FG_SCREEN_W                    432u
 #define FG_SCREEN_H                    514u
@@ -225,7 +265,8 @@ typedef struct {
     uint32_t                         last_capture_ms;
     uint8_t                          last_variant;
     uint8_t                          in_capture;
-    uint8_t                          _pad1[2];
+    uint8_t                          fallback;
+    uint8_t                          _pad1;
 
     /* S: drive hook state */
     uint32_t                         hook_installed;
@@ -381,7 +422,9 @@ static const fg_lv_draw_buf_t *fg_get_active_fb(void)
     for (i = 0u; i < 3u; i++) {
         const fg_lv_draw_buf_t *b = cand[i];
         if (!b || !b->data) continue;
-        if (b->header.w >= 64u && b->header.h >= 64u && b->header.stride >= b->header.w) {
+        if (b->header.w == FG_SCREEN_W && b->header.h == FG_SCREEN_H &&
+            o65m_fg_frame_fits(b->header.w, b->header.h, b->header.stride,
+                               b->header.cf, b->data_size)) {
             return b;
         }
     }
@@ -444,6 +487,7 @@ static int32_t fg_api_capture_and_blur(uint8_t *dst_bgra, uint16_t dst_w, uint16
     g_fg.in_capture = 1u;
     t0 = fg_now_ms();
     fb = fg_get_active_fb();
+    g_fg.fallback = !fb;
     if (fb) {
         rc = o65m_fg_downsample_to_bgra(fb->data, fb->header.w, fb->header.h,
                                         fb->header.stride, fb->header.cf,
@@ -475,6 +519,17 @@ static void fg_fill_lvbin_header(o65m_fg_lv_bin_hdr_t *hdr, uint16_t w, uint16_t
     hdr->reserved_2 = 0u;
 }
 
+/* Virtual files and the preview borrow lvbin_buf until close. Do not change
+ * its contents underneath a reader or cache a small export as a full frame. */
+static int fg_frame_borrowed(void)
+{
+    if (g_fg.preview_root) return 1;
+    for (uint32_t i = 0; i < FG_MAX_HANDLES; ++i) {
+        if (g_fg.handles[i].in_use) return 1;
+    }
+    return 0;
+}
+
 static int32_t fg_api_capture_to_png(const char *out_path, uint16_t dst_w, uint16_t dst_h,
                                      const o65m_fg_params_t *params)
 {
@@ -486,6 +541,8 @@ static int32_t fg_api_capture_to_png(const char *out_path, uint16_t dst_w, uint1
     if (dst_w == 0u || dst_w > FG_CANVAS_W) dst_w = FG_CANVAS_W;
     if (dst_h == 0u || dst_h > FG_CANVAS_H) dst_h = FG_CANVAS_H;
 
+    if (fg_frame_borrowed()) return -3;
+    g_fg.last_capture_ms = 0u;
     rc = fg_api_capture_and_blur(bgra, dst_w, dst_h, params);
     if (rc != 0) return rc;
 
@@ -508,6 +565,8 @@ static int32_t fg_api_capture_to_lvbin(const char *out_path, uint16_t dst_w, uin
     if (dst_w == 0u || dst_w > FG_CANVAS_W) dst_w = FG_CANVAS_W;
     if (dst_h == 0u || dst_h > FG_CANVAS_H) dst_h = FG_CANVAS_H;
 
+    if (fg_frame_borrowed()) return -3;
+    g_fg.last_capture_ms = 0u;
     rc = fg_api_capture_and_blur(bgra, dst_w, dst_h, params);
     if (rc != 0) return rc;
 
@@ -586,17 +645,20 @@ static int fg_is_our_handle(void *file_p)
     return (p >= lo && p < hi);
 }
 
-static void fg_refresh_vfile_buf(uint8_t variant)
+static int fg_refresh_vfile_buf(uint8_t variant)
 {
     uint32_t now = fg_now_ms();
     o65m_fg_params_t params;
     uint8_t *bgra = g_fg.lvbin_buf + sizeof(o65m_fg_lv_bin_hdr_t);
 
+    if (g_fg.preview_root || g_fg.in_capture) return 0;
+    if (fg_frame_borrowed()) return g_fg.last_variant == variant;
+
     /* Serve cached frame within 150ms if same variant (LVGL probes header then reopens to decode) */
     if (g_fg.last_capture_ms != 0u &&
         g_fg.last_variant == variant &&
         (now - g_fg.last_capture_ms) < FG_FRAME_CACHE_MS) {
-        return;
+        return 1;
     }
 
     o65m_fg_params_default(&params);
@@ -620,7 +682,9 @@ static void fg_refresh_vfile_buf(uint8_t variant)
         fg_fill_lvbin_header((o65m_fg_lv_bin_hdr_t *)g_fg.lvbin_buf, FG_CANVAS_W, FG_CANVAS_H);
         g_fg.last_capture_ms = now;
         g_fg.last_variant = variant;
+        return 1;
     }
+    return 0;
 }
 
 static void *fg_fs_open_cb(fg_lv_fs_drv_t *drv, const char *path, uint32_t mode)
@@ -634,7 +698,7 @@ static void *fg_fs_open_cb(fg_lv_fs_drv_t *drv, const char *path, uint32_t mode)
 
     for (i = 0u; i < FG_MAX_HANDLES; i++) {
         if (!g_fg.handles[i].in_use) {
-            fg_refresh_vfile_buf(variant);
+            if (!fg_refresh_vfile_buf(variant)) break;
             g_fg.handles[i].in_use = 1u;
             g_fg.handles[i].pos    = 0u;
             g_fg.handles[i].size   = FG_LVBIN_SIZE;
@@ -770,7 +834,8 @@ static void fg_poll_quickapp_ipc(const struct canopus_context_v1 *ctx, int32_t t
     (void)ctx;
     (void)timer_id;
     int32_t fd;
-    char req[256];
+    /* The UI timer pump serializes requests. Reuse the input after parsing. */
+    static char req[256];
     int32_t n;
     uint32_t seq = 0u;
     uint16_t w = FG_CANVAS_W, h = FG_CANVAS_H;
@@ -779,7 +844,7 @@ static void fg_poll_quickapp_ipc(const struct canopus_context_v1 *ctx, int32_t t
     o65m_fg_params_t params;
     char *p;
     int32_t rc;
-    char status_json[256];
+    char *status_json = req;
     uint32_t spos = 0u;
 
     (void)user_data;
@@ -843,19 +908,21 @@ static void fg_poll_quickapp_ipc(const struct canopus_context_v1 *ctx, int32_t t
                 : fg_api_capture_to_png(out_path, w, h, &params);
     if (rc == 0) g_fg.ipc_count++;
 
-    spos = fg_append_str(status_json, 0u, sizeof(status_json), "{\"ok\":");
-    spos = fg_append_u32(status_json, spos, sizeof(status_json), (rc == 0) ? 1u : 0u);
-    spos = fg_append_str(status_json, spos, sizeof(status_json), ",\"seq\":");
-    spos = fg_append_u32(status_json, spos, sizeof(status_json), seq);
-    spos = fg_append_str(status_json, spos, sizeof(status_json), ",\"w\":");
-    spos = fg_append_u32(status_json, spos, sizeof(status_json), w);
-    spos = fg_append_str(status_json, spos, sizeof(status_json), ",\"h\":");
-    spos = fg_append_u32(status_json, spos, sizeof(status_json), h);
-    spos = fg_append_str(status_json, spos, sizeof(status_json), ",\"cost_ms\":");
-    spos = fg_append_u32(status_json, spos, sizeof(status_json), g_fg.last_cost_ms);
-    spos = fg_append_str(status_json, spos, sizeof(status_json), ",\"out\":\"");
-    spos = fg_append_str(status_json, spos, sizeof(status_json), out_path);
-    spos = fg_append_str(status_json, spos, sizeof(status_json), "\"}");
+    spos = fg_append_str(status_json, 0u, sizeof(req), "{\"ok\":");
+    spos = fg_append_u32(status_json, spos, sizeof(req), (rc == 0) ? 1u : 0u);
+    spos = fg_append_str(status_json, spos, sizeof(req), ",\"seq\":");
+    spos = fg_append_u32(status_json, spos, sizeof(req), seq);
+    spos = fg_append_str(status_json, spos, sizeof(req), ",\"w\":");
+    spos = fg_append_u32(status_json, spos, sizeof(req), w);
+    spos = fg_append_str(status_json, spos, sizeof(req), ",\"h\":");
+    spos = fg_append_u32(status_json, spos, sizeof(req), h);
+    spos = fg_append_str(status_json, spos, sizeof(req), ",\"cost_ms\":");
+    spos = fg_append_u32(status_json, spos, sizeof(req), g_fg.last_cost_ms);
+    spos = fg_append_str(status_json, spos, sizeof(req), ",\"fallback\":");
+    spos = fg_append_u32(status_json, spos, sizeof(req), g_fg.fallback);
+    spos = fg_append_str(status_json, spos, sizeof(req), ",\"out\":\"");
+    spos = fg_append_str(status_json, spos, sizeof(req), out_path);
+    spos = fg_append_str(status_json, spos, sizeof(req), "\"}");
     (void)fg_write_file_all(O65M_FG_STATUS_PATH, status_json, spos);
 }
 
@@ -890,6 +957,8 @@ static void fg_open_preview(void)
     uint32_t pos = 0u;
 
     fg_close_preview();
+    if (fg_frame_borrowed()) return;
+    g_fg.last_capture_ms = 0u;
 
     o65m_fg_params_default(&params);
     params.radius        = g_fg.radius;
@@ -945,7 +1014,7 @@ static void fg_open_preview(void)
 
         lbl = CALL_FW(fn_lv_label_create_t, FW_LV_LABEL_CREATE)(card, (const void *)0);
         if (lbl) {
-            pos = fg_append_str(info, 0u, sizeof(info), "Q12 Frosted ");
+            pos = fg_append_str(info, 0u, sizeof(info), g_fg.fallback ? "Fallback " : "Q12 Frosted ");
             pos = fg_append_u32(info, pos, sizeof(info), g_fg.last_cost_ms);
             pos = fg_append_str(info, pos, sizeof(info), " ms\nr=");
             pos = fg_append_u32(info, pos, sizeof(info), g_fg.radius);

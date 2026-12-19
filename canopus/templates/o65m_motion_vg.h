@@ -33,6 +33,7 @@ extern "C" {
 
 #define O65M_VMOT_MAGIC        0x544F4D56u /* "VMOT" */
 #define O65M_VMOT_VERSION      1u
+#define O65M_VMOT_SLOT_WORDS   128u
 
 /* --------------------------------------------------------------------------
  * 1. Interruptible Damped Spring Physics (zero libm, unconditionally stable)
@@ -224,6 +225,9 @@ static inline uint32_t o65m_vg_build_capsule(void *path_buf, uint32_t cap_bytes,
     float max_r = (w < h ? w : h) * 0.5f;
     float k;
 
+    /* MOVE + 4 LINE + 4 CUBIC + CLOSE + END = 45 FP32 words. */
+    if (!path_buf || ((uintptr_t)path_buf & 3u) || cap_bytes < 45u * 4u ||
+        !(w > 0.0f && h > 0.0f)) return 0u;
     if (r < 0.0f) r = 0.0f;
     if (r > max_r) r = max_r;
     k = r * 0.55228475f;
@@ -242,49 +246,58 @@ static inline uint32_t o65m_vg_build_capsule(void *path_buf, uint32_t cap_bytes,
     return pb.len_words * 4u;
 }
 
-/* Interpolate a `.vmot` binary asset at morph parameter `t` (supports spring overshoot
- * e.g. -0.2..1.2!) into a VG-Lite FP32 path buffer. Returns byte length or 0 on error. */
+/* Input may be a byte-aligned embedded asset. Avoid unaligned halfword loads. */
+static inline float o65m_vmot_q4(const uint8_t *p)
+{
+    return (float)(int16_t)((uint32_t)p[0] | ((uint32_t)p[1] << 8)) * 0.0625f;
+}
+
+/* Uniform keyframe spacing. Extrapolate the first/last segment on spring
+ * overshoot. Never submit a truncated command stream to the hardware. */
 static inline uint32_t o65m_vmot_eval_to_vg_path(const uint8_t *vmot_data, uint32_t vmot_len,
                                                  float t, void *out_path_buf, uint32_t out_cap)
 {
     const o65m_vmot_header_t *hdr;
-    const uint8_t *cmds;
-    uint32_t pts_off;
-    uint32_t frame_bytes;
-    const int16_t *p0;
-    const int16_t *p1;
+    const uint8_t *cmds, *p0, *p1;
+    uint32_t pts_off, frame_bytes, last, seg, ci, points = 0u;
     o65m_vg_path_builder_t pb;
-    uint32_t ci, pi = 0u;
-    float omt = 1.0f - t;
+    float u;
 
-    if (!vmot_data || vmot_len < (uint32_t)sizeof(o65m_vmot_header_t) || !out_path_buf) return 0u;
+    if (!vmot_data || vmot_len < sizeof(*hdr) || !out_path_buf ||
+        ((uintptr_t)out_path_buf & 3u) || !(t >= -1.0f && t <= 2.0f)) return 0u;
     hdr = (const o65m_vmot_header_t *)vmot_data;
-    if (hdr->magic != O65M_VMOT_MAGIC || hdr->version != O65M_VMOT_VERSION) return 0u;
-    if (hdr->keyframe_count == 0u || hdr->cmd_count == 0u) return 0u;
+    if (hdr->magic != O65M_VMOT_MAGIC || hdr->version != O65M_VMOT_VERSION ||
+        !hdr->keyframe_count || hdr->keyframe_count > 8u || hdr->cmd_count < 3u ||
+        (hdr->flags & ~1u) || hdr->cmd_count + 2u * hdr->point_count > out_cap / 4u)
+        return 0u;
 
-    cmds = vmot_data + sizeof(o65m_vmot_header_t);
-    pts_off = ((uint32_t)sizeof(o65m_vmot_header_t) + (uint32_t)hdr->cmd_count + 3u) & ~3u;
-    frame_bytes = (uint32_t)hdr->point_count * 4u;
-    if (pts_off + frame_bytes * (uint32_t)hdr->keyframe_count > vmot_len) return 0u;
+    cmds = vmot_data + sizeof(*hdr);
+    pts_off = ((uint32_t)sizeof(*hdr) + hdr->cmd_count + 3u) & ~3u;
+    frame_bytes = hdr->point_count * 4u;
+    if (pts_off + frame_bytes * hdr->keyframe_count > vmot_len ||
+        (cmds[0] != VLC_OP_MOVE && cmds[0] != VLC_OP_MOVE_REL) ||
+        cmds[hdr->cmd_count - 1u] != VLC_OP_END) return 0u;
+    for (ci = 0u; ci + 1u < hdr->cmd_count; ++ci) {
+        uint32_t n = o65m_vmot_op_points(cmds[ci]);
+        if (!n && cmds[ci] != VLC_OP_CLOSE) return 0u;
+        points += n;
+    }
+    if (points != hdr->point_count) return 0u;
 
-    p0 = (const int16_t *)(vmot_data + pts_off);
-    p1 = (hdr->keyframe_count >= 2u)
-       ? (const int16_t *)(vmot_data + pts_off + frame_bytes)
-       : p0;
+    last = hdr->keyframe_count - 1u;
+    u = t * (float)last;
+    seg = u <= 0.0f ? 0u : (u >= (float)last ? last - 1u : (uint32_t)u);
+    u -= (float)seg;
+    p0 = vmot_data + pts_off + seg * frame_bytes;
+    p1 = last ? p0 + frame_bytes : p0;
 
     o65m_vg_pb_init(&pb, out_path_buf, out_cap);
     for (ci = 0u; ci < hdr->cmd_count; ci++) {
-        uint8_t op = cmds[ci];
-        uint32_t np = o65m_vmot_op_points(op);
-        uint32_t k;
-        o65m_vg_pb_op(&pb, op);
-        for (k = 0u; k < np && pi < hdr->point_count; k++, pi++) {
-            float x0 = (float)p0[pi * 2u + 0u] * 0.0625f;
-            float y0 = (float)p0[pi * 2u + 1u] * 0.0625f;
-            float x1 = (float)p1[pi * 2u + 0u] * 0.0625f;
-            float y1 = (float)p1[pi * 2u + 1u] * 0.0625f;
-            o65m_vg_pb_f32(&pb, x0 * omt + x1 * t);
-            o65m_vg_pb_f32(&pb, y0 * omt + y1 * t);
+        uint32_t k, coords = 2u * o65m_vmot_op_points(cmds[ci]);
+        o65m_vg_pb_op(&pb, cmds[ci]);
+        for (k = 0u; k < coords; ++k, p0 += 2, p1 += 2) {
+            float a = o65m_vmot_q4(p0);
+            o65m_vg_pb_f32(&pb, a + (o65m_vmot_q4(p1) - a) * u);
         }
     }
     return pb.len_words * 4u;

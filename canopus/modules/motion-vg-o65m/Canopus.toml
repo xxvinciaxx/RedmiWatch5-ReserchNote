@@ -2,13 +2,13 @@ schema = 1
 
 [module]
 id = "motion_vg"
-version = "0.1.2"
-version_code = 3
+version = "0.2.0"
+version_code = 4
 kind = "target"
 language = "c"
 lifecycle = "removable"
 canopus_abi = "2"
-description = "VelaMotion v0.1: Interruptible spring physics + Vivante VG-Lite 2.5D hardware vector morphing (.vmot) + Liquid Glass motion engine for REDMI Watch 5 eSIM (o65m 3.110.078)"
+description = "VelaMotion v0.2: Interruptible spring physics + Vivante VG-Lite 2.5D hardware vector morphing (.vmot) + Liquid Glass motion engine for REDMI Watch 5 eSIM (o65m 3.110.078)"
 
 [build]
 sources = ["motion_vg.c"]

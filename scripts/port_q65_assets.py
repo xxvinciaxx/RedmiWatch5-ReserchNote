@@ -315,6 +315,52 @@ def build_q65_module_hash_map(q_files: Dict[str, bytes]) -> Dict[str, Dict[int, 
 # Operations
 # ---------------------------------------------------------------------------
 
+def spo2_frame_index(slot: int) -> int:
+    """Map the 26 one-based o65m animation slots onto one 50-frame q65 loop."""
+    if not 1 <= slot <= 26:
+        raise ValueError("Invalid oxygen animation slot")
+    return ((slot - 1) * 50 + 13) // 26
+
+
+def port_spo2_assets(q_files: Dict[str, bytes], entries: Dict[int, bytes]) -> Dict[int, bytes]:
+    """Stage the whole visual set or leave the stock oxygen page untouched."""
+    from PIL import Image
+
+    mapping = [
+        ("oxygen_remind_icon.bin", (80, 80), "icon/spo2_icon_80.bin", (72, 72)),
+        ("oxygen_remind_bigicon.bin", (160, 160), "icon/spo2_icon_192.bin", (200, 200)),
+    ]
+    for slot in range(1, 27):
+        source = f"measure/oxygan_measure{spo2_frame_index(slot)}.bin"
+        mapping.append((f"measure{slot}.bin", (240, 240), source, (432, 200)))
+
+    staged = {}
+    for name, size, path, expected in mapping:
+        key = bkdr1313(name)
+        src = q_files.get("health/spo2/" + path)
+        if src is None or key not in entries:
+            return {}
+        target = decode_lvgl_v9_i8_body(entries[key])
+        image = decode_lvgl_v9_i8_to_pil(src)
+        if not target or target[:2] != size or image is None or image.size != expected:
+            return {}
+        if expected == (432, 200):
+            # Preserve the wave's aspect ratio and the original widget bounds.
+            image.thumbnail(size, Image.Resampling.LANCZOS)
+            canvas = Image.new("RGBA", size, (0, 0, 0, 255))
+            canvas.alpha_composite(image, ((size[0] - image.width) // 2, (size[1] - image.height) // 2))
+            image = canvas
+        else:
+            image = image.resize(size, Image.Resampling.LANCZOS)
+        flags = target[3]
+        payload = encode_lvgl_v9_i8(image, compress=flags == LV_IMAGE_FLAGS_COMPRESSED)
+        w, h, _, new_flags = decode_lvgl_v9_i8_any(payload)
+        if (w, h) != size or new_flags != flags:
+            raise ValueError(f"Invalid o65m oxygen asset after conversion: {name}")
+        staged[key] = payload
+    return staged
+
+
 def patch_egmi(
     q_files: Dict[str, bytes],
     o65m_source: Path,
@@ -370,6 +416,19 @@ def patch_egmi(
             replaced_total += mod_replaced
             per_module[node.name] = mod_replaced
 
+    # Stock app owns sensor access, animation timing and result display.
+    oxygen = o_root.get_file("oxygen.res")
+    spo2_count = 0
+    if oxygen is not None:
+        app_hash, entries = parse_egmi_res(oxygen.data)
+        staged = port_spo2_assets(q_files, entries)
+        if staged:
+            payload_delta += sum(len(v) - len(entries[k]) for k, v in staged.items())
+            entries.update(staged)
+            o_root.set_file(oxygen.name, build_egmi_res(app_hash, entries), executable=oxygen.executable)
+            spo2_count = len(staged)
+            per_module[oxygen.name] = per_module.get(oxygen.name, 0) + spo2_count
+
     # Cross-resolution Redmi Watch 7 (q65) HyperOS 4 launcher icons (activities + vitality)
     from PIL import Image
 
@@ -417,7 +476,7 @@ def patch_egmi(
     print(
         f"[Q65-EGMI] Built {out_path} ({len(rebuilt):,} B / ceiling {O65M_STOCK_APP_MAX_SIZE:,} B, "
         f"delta={len(rebuilt) - len(o_raw):+,} B, vol={v_vol!r}, replaced={replaced_total} exact + "
-        f"{scaled_replaced} scaled launcher icons across {len(per_module)} .res, "
+        f"{spo2_count} oxygen visuals + {scaled_replaced} scaled launcher icons across {len(per_module)} .res, "
         f"skipped_identical={skipped_same_pixels}, sha256={sha})"
     )
     return {
@@ -426,6 +485,7 @@ def patch_egmi(
         "delta": len(rebuilt) - len(o_raw),
         "replaced": replaced_total,
         "scaled_replaced": scaled_replaced,
+        "spo2_replaced": spo2_count,
         "skipped_identical": skipped_same_pixels,
         "modules": per_module,
     }

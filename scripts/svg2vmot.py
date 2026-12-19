@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-svg2vmot.py — Compile 1 or 2 SVG <path d="..."> keyframes into compact `.vmot`
+svg2vmot.py — Compile 1 to 8 SVG <path d="..."> keyframes into compact `.vmot`
 binary vector-morph assets (or zero-dependency C header arrays) for VelaMotion
 (`motion-vg-o65m`) on REDMI Watch 5 eSIM (Vivante VG-Lite GPU).
 
@@ -8,8 +8,8 @@ Features:
   - Pure Python stdlib only (no cairo, no svgpathtools, no external deps).
   - Parses SVG path commands M/m, L/l, H/h, V/v, C/c, Q/q, Z/z.
   - Normalizes all segments to cubic Beziers, and automatically subdivides
-    segments via De Casteljau so any two SVG silhouettes (even with different
-    segment counts!) smoothly morph into each other at 60 FPS on VG-Lite.
+    segments via De Casteljau so single-contour SVG silhouettes (even with different
+    segment counts!) smoothly morph into each other on VG-Lite.
   - Outputs binary `.vmot` (Q4 fixed-point int16 coordinates = 4 B/point) or
     a ready-to-embed C `static const uint8_t` array.
 
@@ -45,7 +45,11 @@ TOKEN_RE = re.compile(r"[MmLlHhVvCcQqZz]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+
 
 def parse_svg_path_to_cubics(d: str) -> List[Cubic]:
     """Parse an SVG path `d` string into a normalized list of absolute cubic Beziers."""
+    if TOKEN_RE.sub("", d).strip(" ,\t\n\r"):
+        raise ValueError("Unsupported SVG path command or character")
     tokens = TOKEN_RE.findall(d)
+    if not tokens or tokens[0] not in ("M", "m"):
+        raise ValueError("Expected an initial SVG move")
     idx = 0
     cmd = ""
     cx, cy = 0.0, 0.0
@@ -54,7 +58,11 @@ def parse_svg_path_to_cubics(d: str) -> List[Cubic]:
 
     def next_f() -> float:
         nonlocal idx
+        if idx >= len(tokens) or tokens[idx].isalpha():
+            raise ValueError(f"Missing coordinate for {cmd}")
         val = float(tokens[idx])
+        if not math.isfinite(val):
+            raise ValueError("Non-finite SVG coordinate")
         idx += 1
         return val
 
@@ -74,6 +82,8 @@ def parse_svg_path_to_cubics(d: str) -> List[Cubic]:
             cmd = t
             idx += 1
         if cmd in ("M", "m"):
+            if cubics:
+                raise ValueError("Only one SVG contour is supported")
             x, y = next_f(), next_f()
             if cmd == "m":
                 x += cx
@@ -172,9 +182,12 @@ def encode_vmot(
     even_odd: bool = False,
 ) -> bytes:
     """Encode 1..8 matched cubic-Bezier keyframes into `.vmot` binary format."""
-    if not keyframes:
-        raise ValueError("At least 1 keyframe is required")
+    if not 1 <= len(keyframes) <= 8:
+        raise ValueError("Expected 1 to 8 keyframes")
     target_n = max(len(kf) for kf in keyframes)
+    # One MOVE, N CUBIC, CLOSE, END occupy 5 + 7*N words after expansion.
+    if 5 + 7 * target_n > 128:
+        raise ValueError("Path exceeds motion_vg slot (17 cubic segments maximum)")
     matched = [match_cubic_count(kf, target_n) for kf in keyframes]
 
     # Build opcode list: MOVE + N * CUBIC + CLOSE + END
@@ -206,8 +219,11 @@ def encode_vmot(
             pts.extend([seg[1], seg[2], seg[3]])
         assert len(pts) == point_count
         for x, y in pts:
-            qx = max(-32768, min(32767, int(round(x * 16.0))))
-            qy = max(-32768, min(32767, int(round(y * 16.0))))
+            if not (-2048 <= x < 2048 and -2048 <= y < 2048):
+                raise ValueError("Coordinate outside signed Q4 range")
+            qx, qy = round(x * 16), round(y * 16)
+            if max(qx, qy) > 32767:
+                raise ValueError("Coordinate rounds outside signed Q4 range")
             coord_chunks.append(struct.pack("<hh", qx, qy))
 
     return hdr + cmd_bytes + (b"\x00" * pad_len) + b"".join(coord_chunks)
@@ -238,6 +254,11 @@ def main() -> int:
     ap.add_argument("--to", dest="to_svg", type=Path, help="Keyframe 1 SVG file (optional)")
     ap.add_argument("--from-d", type=str, help="Keyframe 0 raw SVG path d string")
     ap.add_argument("--to-d", type=str, help="Keyframe 1 raw SVG path d string")
+    ap.add_argument("--via", dest="via", action="append", type=lambda s: ("file", s),
+                    help="Intermediate SVG file, repeat in playback order before --to")
+    ap.add_argument("--via-d", dest="via", action="append", type=lambda s: ("path", s),
+                    help="Intermediate raw SVG path, repeat in playback order")
+    ap.add_argument("--even-odd", action="store_true", help="Use even-odd fill")
     ap.add_argument("--bbox-w", type=int, default=100)
     ap.add_argument("--bbox-h", type=int, default=100)
     ap.add_argument("--fill", type=lambda x: int(x, 0), default=0xFFFFFFFF)
@@ -252,11 +273,17 @@ def main() -> int:
         ap.error("Provide --from <svg> or --from-d <path>")
     d1 = args.to_d or (extract_first_path_d(args.to_svg) if args.to_svg else None)
 
+    if args.via and not d1:
+        ap.error("Intermediate frames require --to or --to-d")
     kfs = [parse_svg_path_to_cubics(d0)]
+    for kind, value in args.via or []:
+        kfs.append(parse_svg_path_to_cubics(
+            extract_first_path_d(Path(value)) if kind == "file" else value
+        ))
     if d1:
         kfs.append(parse_svg_path_to_cubics(d1))
 
-    blob = encode_vmot(kfs, args.bbox_w, args.bbox_h, args.fill, args.accent)
+    blob = encode_vmot(kfs, args.bbox_w, args.bbox_h, args.fill, args.accent, args.even_odd)
     if args.out:
         args.out.write_bytes(blob)
         print(f"Wrote {args.out} ({len(blob)} bytes, {len(kfs)} keyframes)")

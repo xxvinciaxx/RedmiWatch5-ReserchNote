@@ -461,6 +461,22 @@ static const uint8_t s_o65m_fg_q12_to_srgb[4096] = {
     254u, 254u, 254u, 254u, 254u, 254u, 254u, 254u, 254u, 254u, 254u, 254u, 254u, 254u, 254u, 255u
 };
 
+/* Fail closed on unsupported pixel layouts instead of reading them as BGRA. */
+static inline uint32_t o65m_fg_row_bytes(uint16_t width, uint8_t cf)
+{
+    if (cf == O65M_FG_LV_CF_RGB565) return width * 2u;
+    if (cf == O65M_FG_LV_CF_RGB888) return width * 3u;
+    if (cf == O65M_FG_LV_CF_ARGB8888 || cf == O65M_FG_LV_CF_XRGB8888) return width * 4u;
+    return 0u;
+}
+
+static inline int o65m_fg_frame_fits(uint16_t w, uint16_t h, uint16_t stride,
+                                      uint8_t cf, uint32_t size)
+{
+    uint32_t row = o65m_fg_row_bytes(w, cf);
+    return row && h && stride >= row && (h - 1u) * stride + row <= size;
+}
+
 /* Downsample any LVGL framebuffer format (ARGB8888/XRGB8888/RGB565/RGB888) into
  * compact BGRA8888 canvas using 2x2 area-averaged sampling where possible. */
 static int32_t o65m_fg_downsample_to_bgra(const uint8_t *src, uint16_t src_w, uint16_t src_h,
@@ -473,11 +489,10 @@ static int32_t o65m_fg_downsample_to_bgra(const uint8_t *src, uint16_t src_w, ui
     if (!src || !dst_bgra || src_w == 0u || src_h == 0u || dst_w == 0u || dst_h == 0u) {
         return -1;
     }
-    if (src_stride == 0u) {
-        if (src_cf == O65M_FG_LV_CF_RGB565) src_stride = (uint16_t)(src_w * 2u);
-        else if (src_cf == O65M_FG_LV_CF_RGB888) src_stride = (uint16_t)(src_w * 3u);
-        else src_stride = (uint16_t)(src_w * 4u);
-    }
+    uint32_t row_bytes = o65m_fg_row_bytes(src_w, src_cf);
+    if (!row_bytes || row_bytes > 65535u) return -2;
+    if (src_stride == 0u) src_stride = (uint16_t)row_bytes;
+    if (src_stride < row_bytes) return -2;
 
     /* 16.16 fixed-point coordinates */
     step_x_fp = ((uint32_t)src_w << 16) / (uint32_t)dst_w;
