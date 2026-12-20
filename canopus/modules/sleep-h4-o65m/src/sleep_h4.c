@@ -18,7 +18,7 @@
 #include "../../motion-vg-o65m/o65m_motion_vg.h"
 
 #define SLEEP_H4_MODULE_ID      "sleep_h4"
-#define SLEEP_H4_MODULE_VERSION "1.2.1"
+#define SLEEP_H4_MODULE_VERSION "1.2.2"
 
 /* Verified NuttX VFS open() flag on o65m (NOT Linux). */
 #define NUTTX_O_RDONLY 0x0001
@@ -26,8 +26,8 @@
 #define PATH_SLEEP_VIEW "/data/fitness/view/sleep/view_sleep_v1"
 #define PATH_HRV_LIVE   "/data/quickapp/files/com.hrv.o65m/hrv_live.json"
 #define PATH_RES_LAUNCH "/data/canopus/m.sleep_h4/sleep_launcher.bin"
-#define PATH_RES_HERO   "S:/data/canopus/m.sleep_h4/sleep_hero.bin"
-#define PATH_RES_NODATA "S:/data/canopus/m.sleep_h4/sleep_nodata.bin"
+#define PATH_RES_HERO   "/data/canopus/m.sleep_h4/sleep_hero.bin"
+#define PATH_RES_NODATA "/data/canopus/m.sleep_h4/sleep_nodata.bin"
 
 #define EV_REFRESH     1001u
 #define EV_LIQUID_CARD 1002u

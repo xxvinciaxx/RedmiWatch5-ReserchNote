@@ -234,7 +234,7 @@ export default {
   getBtnText(item) {
     if (this.busyId === item.id) return '处理中...'
     if (item.installedVer && item.installedVer === item.version) {
-      return this.bridgeOnline ? '已装最新 v' + item.version : '已装 v' + item.version + ' (重下)'
+      return this.bridgeOnline ? '覆盖重装 v' + item.version : '已装 v' + item.version + ' (重下)'
     }
     if (item.installedVer === 'installed') {
       return this.bridgeOnline ? '已安装 · 覆盖更新' : '已安装 (重下)'
@@ -304,10 +304,7 @@ export default {
 
   installModule(item) {
     if (!item || this.busyId) return
-    if (this.bridgeOnline && item.installedVer && item.installedVer === item.version) {
-      this.statusMsg = `${item.title} 已是最新版本 v${item.version}`
-      return
-    }
+
     this.busyId = item.id
     this.statusMsg = `${item.title}: 准备下载...`
 

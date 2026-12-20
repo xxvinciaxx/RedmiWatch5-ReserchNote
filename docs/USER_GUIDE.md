@@ -102,7 +102,7 @@
 
 ## 三、录音机高速导出与明文视频中转（手机 Termux 零依赖直收）
 
-原厂录音经蓝牙小包导出约 `20 KB/s`；装好 **`rec_export v1.2.1+`** 后可走手表 `bt-net` 通道明文 HTTP 满速直推，**无需电脑与 Docker**，同一个接收脚本还兼任手机端明文视频中转站：
+原厂录音经蓝牙小包导出约 `20 KB/s`；装好 **`rec_export v1.2.2+`** 后可走手表 `bt-net` 通道明文 HTTP 满速直推，**无需电脑与 Docker**，同一个接收脚本还兼任手机端明文视频中转站：
 
 - **安卓手机（推荐）**：安装 F-Droid 版 Termux，运行单文件脚本 [`rec_export_server/rec_server.py`](../rec_export_server/rec_server.py)。手表默认目标地址即为 `http://127.0.0.1:8768`（免填 IP、户外无 Wi-Fi 也能导），录音自动保存到手机 **「下载 → WatchRecordings」**。
 - **视频高速直传与免 TLS 中转**：把 `.mp4` 视频放进手机 **「下载 → WatchVideos」** 即可通过 `http://127.0.0.1:8768/videos/<文件名>` 明文高速传给手表（支持断点续传与进度拖动）；公网 HTTPS 视频流也可经手机 Termux 的 `/proxy?url=...` 卸载加密开销后再转发给手表。

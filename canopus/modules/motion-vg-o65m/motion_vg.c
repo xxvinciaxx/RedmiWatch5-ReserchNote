@@ -96,7 +96,7 @@
 #define FW_LVX_STYLE_APPLY             0x60b4a5bdu
 #endif
 #ifndef FW_STYLE_MISANS_MEDIUM_24
-#define FW_STYLE_MISANS_MEDIUM_24      0x61ba53ecu
+#define FW_STYLE_MISANS_MEDIUM_24      0x61ba5290u /* MiSans-Demibold 24px full CJK (font_idx=0) */
 #endif
 
 #define MVG_FRAME_MS                   16u   /* 60 FPS target */
@@ -256,6 +256,8 @@ typedef struct {
     int32_t                          fd_battery;
     int32_t                          fd_hr;
     int32_t                          prev_charging;
+    uint32_t                         chg_pill_due_ms;
+    uint32_t                         chg_pill_state;
     uint32_t                         screen_on;
     uint32_t                         last_hr_bpm;
     uint32_t                         last_hr_pill_ms;
@@ -779,10 +781,6 @@ static void mvg_render_frame(void)
         /* Luminous core */
         failed |= mvg_api_draw_capsule(&g_mvg.gpu_buf, cx - dc * 0.5f, cy - dc * 0.5f,
                                        dc, dc, dc * 0.5f, c_core, VG_LITE_BLEND_SRC_OVER);
-        /* Top specular arc highlight */
-        failed |= mvg_api_draw_capsule(&g_mvg.gpu_buf, cx - d2 * 0.24f, cy - d2 * 0.5f + 5.0f,
-                                       d2 * 0.48f, 4.0f, 2.0f,
-                                       MVG_RGBA(0xFF, 0xFF, 0xFF, 0x70), VG_LITE_BLEND_SRC_OVER);
         /* Center morphing .vmot star emblem */
         sc = 0.34f + e_clamped * 0.34f;
         mvg_mat_translate_scale(&m, cx - 50.0f * sc, cy - 50.0f * sc, sc, sc);
@@ -1150,38 +1148,38 @@ static void mvg_open_demo(uint32_t mode)
     CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(root, MVG_SCREEN_W, MVG_SCREEN_H);
     CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(root, MVG_ALIGN_CENTER, 0, 0);
     CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(root, MVG_STYLE_BG_COLOR, 0x060A10u, 0u);
-    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(root, MVG_STYLE_BG_OPA, 235u, 0u);
+    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(root, MVG_STYLE_BG_OPA, 204u, 0u);
     CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_CLEAR_FLAG)(root, MVG_FLAG_SCROLLABLE);
 
     if (g_mvg.backdrop_valid) {
         mvg_zero(&g_mvg.backdrop_buf, (uint32_t)sizeof(g_mvg.backdrop_buf));
-        g_mvg.backdrop_buf.width    = MVG_CANVAS_W;
-        g_mvg.backdrop_buf.height   = MVG_CANVAS_H;
+        g_mvg.backdrop_buf.width    = MVG_SCREEN_W;
+        g_mvg.backdrop_buf.height   = MVG_SCREEN_H;
         g_mvg.backdrop_buf.format   = VG_LITE_BGRA8888;
         g_mvg.backdrop_buf.mem_mode = VG_LITE_LINEAR;
         if (o65m_vg_lite_allocate(&g_mvg.backdrop_buf) == VG_LITE_SUCCESS) {
             g_mvg.backdrop_buf_allocated = 1u;
         }
         if (g_mvg.backdrop_buf_allocated && mvg_buffer_valid(&g_mvg.backdrop_buf) &&
-            mvg_prepare_crop((uint8_t *)g_mvg.backdrop_buf.memory, g_mvg.backdrop_buf.stride,
-                             g_mvg.backdrop_bgra) == 0) {
+            mvg_prepare_fullscreen((uint8_t *)g_mvg.backdrop_buf.memory, g_mvg.backdrop_buf.stride,
+                                   g_mvg.backdrop_bgra) == 0) {
             void *bimg;
             mvg_dcache_clean_invalidate(g_mvg.backdrop_buf.memory,
-                                        (uint32_t)g_mvg.backdrop_buf.stride * MVG_CANVAS_H);
+                                        (uint32_t)g_mvg.backdrop_buf.stride * MVG_SCREEN_H);
             mvg_zero(&g_mvg.backdrop_dsc, (uint32_t)sizeof(g_mvg.backdrop_dsc));
             g_mvg.backdrop_dsc.magic     = MVG_LV_IMG_MAGIC;
             g_mvg.backdrop_dsc.cf        = MVG_LV_CF_ARGB8888;
             g_mvg.backdrop_dsc.flags     = MVG_LV_IMG_FLAGS_ZERO_COPY;
-            g_mvg.backdrop_dsc.w         = MVG_CANVAS_W;
-            g_mvg.backdrop_dsc.h         = MVG_CANVAS_H;
+            g_mvg.backdrop_dsc.w         = MVG_SCREEN_W;
+            g_mvg.backdrop_dsc.h         = MVG_SCREEN_H;
             g_mvg.backdrop_dsc.stride    = (uint16_t)g_mvg.backdrop_buf.stride;
-            g_mvg.backdrop_dsc.data_size = (uint32_t)g_mvg.backdrop_buf.stride * MVG_CANVAS_H;
+            g_mvg.backdrop_dsc.data_size = (uint32_t)g_mvg.backdrop_buf.stride * MVG_SCREEN_H;
             g_mvg.backdrop_dsc.data      = (const uint8_t *)g_mvg.backdrop_buf.memory;
             bimg = CALL_FW(fn_lv_image_create_t, FW_LV_IMAGE_CREATE)(root, (const void *)0);
             if (bimg) {
                 g_mvg.backdrop_img = bimg;
                 CALL_FW(fn_lv_image_set_src_t, FW_LV_IMAGE_SET_SRC)(bimg, &g_mvg.backdrop_dsc);
-                CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bimg, MVG_ALIGN_CENTER, 0, MVG_CANVAS_DY);
+                CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bimg, MVG_ALIGN_CENTER, 0, 0);
             }
         }
     }
@@ -1409,12 +1407,29 @@ static void mvg_poll_sys_events(void)
                 g_mvg.prev_charging = latest_chg;
             } else if (latest_chg != g_mvg.prev_charging) {
                 g_mvg.prev_charging = latest_chg;
-                if (!g_mvg.overlay_root) {
-                    if (mvg_api_show_pill(latest_chg ? "充电已连接" : "充电已断开",
-                                          latest_chg ? 2200u : 1800u) == 0) {
-                        g_mvg.sys_pill_count++;
+                if (latest_chg) {
+                    /* Defer 1400ms so the stock plug-in screen settles before the pill pops on layer_top */
+                    g_mvg.chg_pill_due_ms = mvg_now_ms() + 1400u;
+                    if (g_mvg.chg_pill_due_ms == 0u) g_mvg.chg_pill_due_ms = 1u;
+                    g_mvg.chg_pill_state = 1u;
+                } else {
+                    g_mvg.chg_pill_due_ms = 0u;
+                    if (!g_mvg.overlay_root) {
+                        if (mvg_api_show_pill("充电已断开", 1800u) == 0) {
+                            g_mvg.sys_pill_count++;
+                        }
                     }
                 }
+            }
+        }
+    }
+    if (g_mvg.chg_pill_due_ms != 0u &&
+        (int32_t)(mvg_now_ms() - g_mvg.chg_pill_due_ms) >= 0) {
+        g_mvg.chg_pill_due_ms = 0u;
+        if (!g_mvg.overlay_root) {
+            if (mvg_api_show_pill(g_mvg.chg_pill_state ? "充电已连接" : "充电已断开",
+                                  2400u) == 0) {
+                g_mvg.sys_pill_count++;
             }
         }
     }

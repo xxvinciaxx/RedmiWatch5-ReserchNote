@@ -19,7 +19,7 @@
 #include "../../motion-vg-o65m/o65m_motion_vg.h"
 
 #define PRESSURE_H4_MODULE_ID      "pressure_h4"
-#define PRESSURE_H4_MODULE_VERSION "1.2.1"
+#define PRESSURE_H4_MODULE_VERSION "1.2.2"
 
 /* Verified NuttX VFS open() flag on o65m (NOT Linux). */
 #define NUTTX_O_RDONLY 0x0001
@@ -28,11 +28,11 @@
 #define PATH_PR_DIST    "/data/fitness/view/stress/pr_today_distribute_v1.algo"
 
 #define PATH_RES_LAUNCH   "/data/canopus/m.pressure_h4/pressure_launcher.bin"
-#define PATH_RES_RELAX    "S:/data/canopus/m.pressure_h4/tier_relax.bin"
-#define PATH_RES_MILD     "S:/data/canopus/m.pressure_h4/tier_mild.bin"
-#define PATH_RES_MODERATE "S:/data/canopus/m.pressure_h4/tier_moderate.bin"
-#define PATH_RES_SEVERE   "S:/data/canopus/m.pressure_h4/tier_severe.bin"
-#define PATH_RES_NODATA   "S:/data/canopus/m.pressure_h4/pressure_nodata.bin"
+#define PATH_RES_RELAX    "/data/canopus/m.pressure_h4/tier_relax.bin"
+#define PATH_RES_MILD     "/data/canopus/m.pressure_h4/tier_mild.bin"
+#define PATH_RES_MODERATE "/data/canopus/m.pressure_h4/tier_moderate.bin"
+#define PATH_RES_SEVERE   "/data/canopus/m.pressure_h4/tier_severe.bin"
+#define PATH_RES_NODATA   "/data/canopus/m.pressure_h4/pressure_nodata.bin"
 
 #define EV_REFRESH     2001u
 #define EV_LIQUID_CARD 2002u

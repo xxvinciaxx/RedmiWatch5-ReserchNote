@@ -242,6 +242,21 @@ static int is_safe_ver(const char *s) {
     return 1;
 }
 
+static int is_safe_res_filename(const char *s) {
+    uint32_t n = c_strlen(s);
+    if (n < 1 || n >= 96) return 0;
+    if (s[0] == '.' || s[0] == '-') return 0;
+    for (uint32_t i = 0; i < n; i++) {
+        char c = s[i];
+        if (c == '/' || c == '\\') return 0;
+        if (c == '.' && i + 1 < n && s[i + 1] == '.') return 0;
+        int ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                 (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_';
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
 static int is_safe_filename(const char *s) {
     uint32_t n = c_strlen(s);
     if (n < 9 || n >= 96) return 0; /* at least "a.canopus" */
@@ -591,7 +606,7 @@ static const char *match_tar_resource_name(const char *name) {
     } else {
         return NULL;
     }
-    if (!base[0] || !is_safe_filename(base)) return NULL;
+    if (!base[0] || !is_safe_res_filename(base)) return NULL;
     return base;
 }
 

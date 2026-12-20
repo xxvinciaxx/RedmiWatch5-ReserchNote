@@ -2,8 +2,8 @@ schema = 1
 
 [module]
 id = "breath_h4"
-version = "1.2.1"
-version_code = 4
+version = "1.2.2"
+version_code = 5
 kind = "target"
 language = "c"
 lifecycle = "removable"

@@ -17,10 +17,10 @@
 #include "../../motion-vg-o65m/o65m_motion_vg.h"
 
 #define BREATH_H4_MODULE_ID      "breath_h4"
-#define BREATH_H4_MODULE_VERSION "1.2.1"
+#define BREATH_H4_MODULE_VERSION "1.2.2"
 
 #define PATH_RES_LAUNCH "/data/canopus/m.breath_h4/breath_launcher.bin"
-#define PATH_RES_HERO   "S:/data/canopus/m.breath_h4/breath_hero.bin"
+#define PATH_RES_HERO   "/data/canopus/m.breath_h4/breath_hero.bin"
 
 #define EV_START        2001u
 #define EV_STOP         2002u
