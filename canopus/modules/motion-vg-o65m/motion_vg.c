@@ -17,14 +17,19 @@
 
 #include "canopus_module_entry.h"
 #include "canopus_ui.h"
+#include "canopus_target_config.h"
 #include "o65m_vg_lite.h"
 #include "o65m_frosted_glass.h"
 #include "o65m_motion_vg.h"
 #include "vmot_demos.h"
 #include "motion_backdrop.h"
 
-#define MVG_MODULE_ID      "motion_vg"
-#define MVG_MODULE_VERSION "0.3.0"
+#define MVG_MODULE_ID               "motion_vg"
+#define MVG_MODULE_VERSION          "0.4.0"
+#define MVG_NUTTX_O_RDONLY_NONBLOCK 0x0041
+#define MVG_NO_EVENTS_PATH          "/data/no_motion_events"
+#define MVG_HR_ALERT_BPM            150u
+#define MVG_HR_ALERT_COOLDOWN_MS    120000u
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -118,6 +123,7 @@
 #define EV_DEMO_MORPH_TOGGLES          502u
 #define EV_DEMO_DYNAMIC_TOAST          503u
 #define EV_DEMO_BREATH_VIZ             504u
+#define EV_TOGGLE_SYS_EVENTS           505u
 
 #define MVG_MODE_NONE                  0u
 #define MVG_MODE_LIQUID_PILL           1u
@@ -242,6 +248,18 @@ typedef struct {
     uint32_t                         gz_accent_bgra;
     uint8_t                          gz_bars[4];
     uint32_t                         gz_colors[4];
+
+    /* System-event Dynamic Pill (uORB: battery_state0 / algo_heartrate5 / screen_status0) */
+    uint32_t                         sys_events_enabled;
+    uint32_t                         sys_pill_count;
+    int32_t                          fd_screen;
+    int32_t                          fd_battery;
+    int32_t                          fd_hr;
+    int32_t                          prev_charging;
+    uint32_t                         screen_on;
+    uint32_t                         last_hr_bpm;
+    uint32_t                         last_hr_pill_ms;
+    uint32_t                         uorb_retry_ticks;
 
     /* QuickApp IPC timer */
     int32_t                          ipc_timer_id;
@@ -1301,6 +1319,138 @@ static uint32_t mvg_parse_u32(const char *s)
     return v;
 }
 
+/* --------------------------------------------------------------------------
+ * System-Event Dynamic Pill Listener (/dev/uorb/ topics, non-blocking)
+ *   - /dev/uorb/screen_status0  (16B: u64 ts, u32 val, u32 pad)
+ *   - /dev/uorb/battery_state0  (32B: online = u32le[12..15])
+ *   - /dev/uorb/algo_heartrate5 (16B: u64 ts, u32 bpm, u32 pad)
+ * -------------------------------------------------------------------------- */
+typedef int (*mvg_nuttx_open_fn)(const char *, int, ...);
+
+static uint32_t mvg_read_u32le(const uint8_t *b)
+{
+    return (uint32_t)b[0] |
+           ((uint32_t)b[1] << 8) |
+           ((uint32_t)b[2] << 16) |
+           ((uint32_t)b[3] << 24);
+}
+
+static void mvg_uorb_open_all(void)
+{
+#ifdef CANOPUS_SUP_NUTTX_OPEN
+    mvg_nuttx_open_fn open_fn = (mvg_nuttx_open_fn)(uintptr_t)CANOPUS_SUP_NUTTX_OPEN;
+    if (g_mvg.fd_screen < 0) {
+        g_mvg.fd_screen = open_fn("/dev/uorb/screen_status0", MVG_NUTTX_O_RDONLY_NONBLOCK, 0);
+    }
+    if (g_mvg.fd_battery < 0) {
+        g_mvg.fd_battery = open_fn("/dev/uorb/battery_state0", MVG_NUTTX_O_RDONLY_NONBLOCK, 0);
+    }
+    if (g_mvg.fd_hr < 0) {
+        g_mvg.fd_hr = open_fn("/dev/uorb/algo_heartrate5", MVG_NUTTX_O_RDONLY_NONBLOCK, 0);
+    }
+#endif
+}
+
+static void mvg_uorb_close_all(void)
+{
+#ifdef CANOPUS_SUP_NUTTX_OPEN
+    if (g_mvg.fd_screen >= 0) {
+        (void)canopus_fw_close(g_mvg.fd_screen);
+        g_mvg.fd_screen = -1;
+    }
+    if (g_mvg.fd_battery >= 0) {
+        (void)canopus_fw_close(g_mvg.fd_battery);
+        g_mvg.fd_battery = -1;
+    }
+    if (g_mvg.fd_hr >= 0) {
+        (void)canopus_fw_close(g_mvg.fd_hr);
+        g_mvg.fd_hr = -1;
+    }
+#endif
+}
+
+static void mvg_poll_sys_events(void)
+{
+#ifdef CANOPUS_SUP_NUTTX_OPEN
+    uint8_t sbuf[16];
+    uint8_t bbuf[32];
+    uint8_t hbuf[16];
+    int n, iter;
+
+    if (!g_mvg.sys_events_enabled) return;
+
+    if (g_mvg.fd_screen < 0 || g_mvg.fd_battery < 0 || g_mvg.fd_hr < 0) {
+        if ((g_mvg.uorb_retry_ticks & 31u) == 0u) {
+            mvg_uorb_open_all();
+        }
+        g_mvg.uorb_retry_ticks++;
+    }
+
+    /* 1. Screen status (gate HR alerts when screen is off) */
+    if (g_mvg.fd_screen >= 0) {
+        for (iter = 0; iter < 4; iter++) {
+            n = canopus_fw_read(g_mvg.fd_screen, sbuf, sizeof(sbuf));
+            if (n < 12) break;
+            g_mvg.screen_on = (mvg_read_u32le(sbuf + 8) != 0u) ? 1u : 0u;
+        }
+    }
+
+    /* 2. Charging state edge detection */
+    if (g_mvg.fd_battery >= 0) {
+        int32_t latest_chg = -1;
+        for (iter = 0; iter < 4; iter++) {
+            n = canopus_fw_read(g_mvg.fd_battery, bbuf, sizeof(bbuf));
+            if (n < 16) break;
+            latest_chg = (mvg_read_u32le(bbuf + 12) != 0u) ? 1 : 0;
+        }
+        if (latest_chg >= 0) {
+            if (g_mvg.prev_charging < 0) {
+                /* Baseline on first read: never false-fire on boot/activate */
+                g_mvg.prev_charging = latest_chg;
+            } else if (latest_chg != g_mvg.prev_charging) {
+                g_mvg.prev_charging = latest_chg;
+                if (!g_mvg.overlay_root) {
+                    if (mvg_api_show_pill(latest_chg ? "充电已连接" : "充电已断开",
+                                          latest_chg ? 2200u : 1800u) == 0) {
+                        g_mvg.sys_pill_count++;
+                    }
+                }
+            }
+        }
+    }
+
+    /* 3. High heart-rate alert (>= 150 bpm while screen is ON, 120s cooldown) */
+    if (g_mvg.fd_hr >= 0) {
+        uint32_t latest_bpm = 0u;
+        for (iter = 0; iter < 4; iter++) {
+            n = canopus_fw_read(g_mvg.fd_hr, hbuf, sizeof(hbuf));
+            if (n < 12) break;
+            {
+                uint32_t v = mvg_read_u32le(hbuf + 8);
+                if (v >= 35u && v <= 220u) latest_bpm = v;
+            }
+        }
+        if (latest_bpm > 0u) {
+            g_mvg.last_hr_bpm = latest_bpm;
+            if (latest_bpm >= MVG_HR_ALERT_BPM && g_mvg.screen_on && !g_mvg.overlay_root) {
+                uint32_t now = mvg_now_ms();
+                if (g_mvg.last_hr_pill_ms == 0u ||
+                    (now - g_mvg.last_hr_pill_ms) >= MVG_HR_ALERT_COOLDOWN_MS) {
+                    static char hr_msg[40];
+                    uint32_t hpos = mvg_append_str(hr_msg, 0u, sizeof(hr_msg), "心率偏高 ");
+                    hpos = mvg_append_u32(hr_msg, hpos, sizeof(hr_msg), latest_bpm);
+                    (void)mvg_append_str(hr_msg, hpos, sizeof(hr_msg), " bpm");
+                    if (mvg_api_show_pill(hr_msg, 2600u) == 0) {
+                        g_mvg.last_hr_pill_ms = now;
+                        g_mvg.sys_pill_count++;
+                    }
+                }
+            }
+        }
+    }
+#endif
+}
+
 static void mvg_poll_ipc(const struct canopus_context_v1 *ctx, int32_t timer_id, void *user_data)
 {
     int32_t fd;
@@ -1313,6 +1463,7 @@ static void mvg_poll_ipc(const struct canopus_context_v1 *ctx, int32_t timer_id,
     uint32_t pos = 0u;
 
     (void)ctx; (void)timer_id; (void)user_data;
+    mvg_poll_sys_events();
     if (!g_mvg.ctx || !g_mvg.ctx->fs) return;
     fd = g_mvg.ctx->fs->open(g_mvg.ctx, O65M_MVG_REQ_PATH, CANOPUS_FS_READ);
     if (fd < 0) return;
@@ -1399,7 +1550,7 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_section_props_v1 sec = {
-            sizeof(sec), "硬件矢量 + 弹簧物理 v0.3", mvg_strlen("硬件矢量 + 弹簧物理 v0.3")
+            sizeof(sec), "硬件矢量 + 弹簧物理 v0.4", mvg_strlen("硬件矢量 + 弹簧物理 v0.4")
         };
         rc = ctx->ui->section(tree, 10u, &sec);
     }
@@ -1452,6 +1603,23 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
         };
         rc = ctx->ui->action_row(tree, 16u, &a4);
     }
+    if (rc == CANOPUS_UI_OK) {
+        static char ev_sub[80];
+        uint32_t epos = mvg_append_str(ev_sub, 0u, sizeof(ev_sub),
+                                       "监听充电/高心率 · 已触发 ");
+        epos = mvg_append_u32(ev_sub, epos, sizeof(ev_sub), g_mvg.sys_pill_count);
+        (void)mvg_append_str(ev_sub, epos, sizeof(ev_sub), " 次");
+        const char *ev_title = g_mvg.sys_events_enabled
+            ? "系统事件灵动药丸: 已开启"
+            : "系统事件灵动药丸: 已关闭";
+        struct canopus_ui_action_row_props_v1 a5 = {
+            sizeof(a5),
+            ev_title, mvg_strlen(ev_title),
+            ev_sub, mvg_strlen(ev_sub),
+            EV_TOGGLE_SYS_EVENTS, 1u
+        };
+        rc = ctx->ui->action_row(tree, 17u, &a5);
+    }
 
     if (rc == CANOPUS_UI_OK) rc = ctx->ui->end(tree);
     if (rc == CANOPUS_UI_OK) rc = ctx->ui->end(tree);
@@ -1489,6 +1657,14 @@ static int32_t ui_on_event(const struct canopus_context_v1 *ctx,
         (void)mvg_api_show_pill("VelaMotion", 2400u);
     } else if (event->event_id == EV_DEMO_BREATH_VIZ) {
         (void)mvg_api_show_breath_viz(4000u, 0u, 4000u, 60u);
+    } else if (event->event_id == EV_TOGGLE_SYS_EVENTS) {
+        g_mvg.sys_events_enabled = g_mvg.sys_events_enabled ? 0u : 1u;
+        if (g_mvg.sys_events_enabled) {
+            g_mvg.prev_charging = -1;
+            mvg_uorb_open_all();
+        } else {
+            mvg_uorb_close_all();
+        }
     }
     return render_ui(ctx, ui);
 }
@@ -1529,8 +1705,21 @@ static void mvg_ensure_init(const struct canopus_context_v1 *ctx)
 {
     if (!g_mvg.initialized) {
         mvg_zero(&g_mvg, (uint32_t)sizeof(g_mvg));
-        g_mvg.ipc_timer_id = -1;
-        g_mvg.initialized  = 1u;
+        g_mvg.ipc_timer_id       = -1;
+        g_mvg.fd_screen          = -1;
+        g_mvg.fd_battery         = -1;
+        g_mvg.fd_hr              = -1;
+        g_mvg.prev_charging      = -1;
+        g_mvg.screen_on          = 1u;
+        g_mvg.sys_events_enabled = 1u;
+        if (ctx && ctx->fs && ctx->fs->open && ctx->fs->close) {
+            int32_t kfd = ctx->fs->open(ctx, MVG_NO_EVENTS_PATH, CANOPUS_FS_READ);
+            if (kfd >= 0) {
+                (void)ctx->fs->close(ctx, kfd);
+                g_mvg.sys_events_enabled = 0u;
+            }
+        }
+        g_mvg.initialized        = 1u;
     }
     g_mvg.ctx = ctx;
 }
@@ -1548,6 +1737,9 @@ static int32_t mvg_activate(const struct canopus_context_v1 *ctx)
         (void)ctx->ui->set_entry(ctx, &s_ui_entry);
     }
     mvg_publish_abi();
+    if (g_mvg.sys_events_enabled) {
+        mvg_uorb_open_all();
+    }
 
     if (ctx && ctx->time && ctx->time->timer_create && ctx->time->timer_start) {
         if (g_mvg.ipc_timer_id < 0) {
@@ -1565,6 +1757,7 @@ static int32_t mvg_deactivate(const struct canopus_context_v1 *ctx)
 {
     mvg_close_demo();
     mvg_close_pill();
+    mvg_uorb_close_all();
     if (g_mvg.ipc_timer_id >= 0 && ctx && ctx->time) {
         if (ctx->time->timer_stop) (void)ctx->time->timer_stop(ctx, g_mvg.ipc_timer_id);
         if (ctx->time->timer_destroy) (void)ctx->time->timer_destroy(ctx, g_mvg.ipc_timer_id);

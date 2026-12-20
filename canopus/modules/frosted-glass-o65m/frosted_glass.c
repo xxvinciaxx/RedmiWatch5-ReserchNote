@@ -42,7 +42,8 @@
 #include "o65m_frosted_glass.h"
 
 #define FG_MODULE_ID      "frosted_glass"
-#define FG_MODULE_VERSION "1.0.3"
+#define FG_MODULE_VERSION   "1.1.0"
+#define FG_NO_SYS_HOOK_PATH "/data/no_frosted_sys"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -993,6 +994,7 @@ static void fg_open_preview(void)
     fg_zero(&g_fg.preview_dsc, (uint32_t)sizeof(g_fg.preview_dsc));
     g_fg.preview_dsc.magic     = O65M_FG_LV_MAGIC;
     g_fg.preview_dsc.cf        = O65M_FG_LV_CF_ARGB8888;
+    g_fg.preview_dsc.flags     = 0x0001u | 0x0002u; /* PREMULTIPLIED | MODIFIABLE */
     g_fg.preview_dsc.w         = FG_CANVAS_W;
     g_fg.preview_dsc.h         = FG_CANVAS_H;
     g_fg.preview_dsc.stride    = FG_CANVAS_W * 4u;
@@ -1082,7 +1084,7 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
     (void)fg_append_str(stat_buf, pos, sizeof(stat_buf), ")");
 
     pos = fg_append_str(cfg_buf, 0u, sizeof(cfg_buf),
-                        g_fg.sys_hook_enabled ? "系统浮层实时拦截: 开 (实验)" : "系统浮层实时拦截: 关 (默认)");
+                        g_fg.sys_hook_enabled ? "系统白名单拦截: 开 (默认)" : "系统白名单拦截: 关");
     pos = fg_append_str(cfg_buf, pos, sizeof(cfg_buf), " · 半径 r=");
     pos = fg_append_u32(cfg_buf, pos, sizeof(cfg_buf), g_fg.radius);
     (void)fg_append_str(cfg_buf, pos, sizeof(cfg_buf),
@@ -1096,7 +1098,7 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_section_props_v1 sec = {
-            sizeof(sec), "HyperOS 4 Q12 实时模糊 v1.0", fg_strlen("HyperOS 4 Q12 实时模糊 v1.0")
+            sizeof(sec), "HyperOS 4 Q12 实时模糊 v1.1", fg_strlen("HyperOS 4 Q12 实时模糊 v1.1")
         };
         rc = ctx->ui->section(tree, 10u, &sec);
     }
@@ -1127,7 +1129,7 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
         struct canopus_ui_action_row_props_v1 act2 = {
             sizeof(act2),
             "切换系统浮层实时拦截", fg_strlen("切换系统浮层实时拦截"),
-            "实验性 · 默认关闭以防小部件滑动重启", fg_strlen("实验性 · 默认关闭以防小部件滑动重启"),
+            "仅拦截 gaussian_blur_1/2.bin · 防误伤小部件", fg_strlen("仅拦截 gaussian_blur_1/2.bin · 防误伤小部件"),
             EV_TOGGLE_SYS_HOOK, 1u
         };
         rc = ctx->ui->action_row(tree, 14u, &act2);
@@ -1249,7 +1251,14 @@ static void fg_ensure_init(const struct canopus_context_v1 *ctx)
 {
     if (!g_fg.initialized) {
         fg_zero(&g_fg, (uint32_t)sizeof(g_fg));
-        g_fg.sys_hook_enabled = 0u;
+        g_fg.sys_hook_enabled = 1u;
+        if (ctx && ctx->fs && ctx->fs->open && ctx->fs->close) {
+            int32_t kfd = ctx->fs->open(ctx, FG_NO_SYS_HOOK_PATH, CANOPUS_FS_READ);
+            if (kfd >= 0) {
+                (void)ctx->fs->close(ctx, kfd);
+                g_fg.sys_hook_enabled = 0u;
+            }
+        }
         g_fg.radius           = 6u;
         g_fg.rim_highlight    = 0u;
         g_fg.dark_lift        = 1u;
