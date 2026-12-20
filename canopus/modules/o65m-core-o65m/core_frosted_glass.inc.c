@@ -71,9 +71,8 @@
 #ifndef FW_LVX_STYLE_APPLY
 #define FW_LVX_STYLE_APPLY             0x60b4a5bdu
 #endif
-#ifndef FW_STYLE_MISANS_MEDIUM_24
-#define FW_STYLE_MISANS_MEDIUM_24      0x61ba53ecu
-#endif
+/* Do NOT reuse FW_STYLE_MISANS_MEDIUM_24 (canopus_target_config.h defines it as 0x61ba53ec MiSansF Latin-only) */
+#define CORE_STYLE_CJK_24              0x61ba5290u /* MiSans-Demibold 24px full CJK (font_idx=0) */
 
 #define FG_SCREEN_W                    432u
 #define FG_SCREEN_H                    514u
@@ -1007,7 +1006,7 @@ static void fg_open_preview(void)
             pos = fg_append_u32(info, pos, sizeof(info), g_fg.radius);
             (void)fg_append_str(info, pos, sizeof(info), " | Tap close");
             CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(
-                lbl, (const void *)(uintptr_t)FW_STYLE_MISANS_MEDIUM_24);
+                lbl, (const void *)(uintptr_t)CORE_STYLE_CJK_24);
             CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
                 lbl, FG_STYLE_TEXT_COLOR, 0xFFFFFFu, 0u);
             CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(lbl, info);

@@ -73,8 +73,8 @@
 #ifndef FW_LVX_STYLE_APPLY
 #define FW_LVX_STYLE_APPLY             0x60b4a5bdu
 #endif
-#ifndef FW_STYLE_MISANS_MEDIUM_24
-#define FW_STYLE_MISANS_MEDIUM_24      0x61ba5290u /* MiSans-Demibold 24px full CJK (font_idx=0) */
+#ifndef CORE_STYLE_CJK_24
+#define CORE_STYLE_CJK_24              0x61ba5290u /* MiSans-Demibold 24px full CJK (font_idx=0) */
 #endif
 
 #define MVG_FRAME_MS                   16u   /* 60 FPS target */
@@ -563,7 +563,7 @@ static int32_t mvg_api_show_pill(const char *text, uint32_t duration_ms)
     g_mvg.pill_label = lbl;
     {
         CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(
-            lbl, (const void *)(uintptr_t)FW_STYLE_MISANS_MEDIUM_24);
+            lbl, (const void *)(uintptr_t)CORE_STYLE_CJK_24);
         CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
             lbl, MVG_STYLE_TEXT_COLOR, 0xFFFFFFu, 0u);
         CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(lbl, text);
@@ -1283,7 +1283,7 @@ static void mvg_open_demo(uint32_t mode)
         if (lbl) {
             g_mvg.overlay_lbl = lbl;
             CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(
-                lbl, (const void *)(uintptr_t)FW_STYLE_MISANS_MEDIUM_24);
+                lbl, (const void *)(uintptr_t)CORE_STYLE_CJK_24);
             CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
                 lbl, MVG_STYLE_TEXT_COLOR, 0xFFFFFFu, 0u);
             CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(lbl, "Tap shape | Close");
