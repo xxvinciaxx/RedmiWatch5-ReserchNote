@@ -11,8 +11,8 @@ assets + all verified optimizations:
   - `vela_font.bin`   : MiSans v4.009 + SportVF + MiClockCondensed (~8.5 MB saved;
                         always kept from `grasslte`, never downgraded to `q65` v2.000)
   - `vela_system.bin` : 57-frame 464x464 RLE-I8 HyperOS 4 charging animation (`grasslte`)
-                        + optional 100 `q65` native WhatsApp icons (LZ4 -> raw I8)
-  - `vela_app.bin`    : optional 506 `q65` native 432x514 EGMI icons (LZ4 -> RLE-I8)
+                        + optional 100 `q65` native WhatsApp icons + 249 HyperOS 4 drain animation frames
+  - `vela_app.bin`    : optional 1,130 `q65` native HyperOS 4 assets across 46 `.res` packs (exact + scaled + animations + renamed)
                         + 4 `q65` scaled launcher icons (activities + vitality)
                         + 49 `grasslte` HyperOS 4 launcher icons (50 without `--q65`)
                         + `--uncompress-hot-ui` / `--uncompress-widgets`
@@ -274,6 +274,7 @@ def main() -> int:
                     str(patched_dir),
                     "--patch-egmi",
                     "--patch-whatsapp",
+                    "--patch-drain",
                     "--patch-misc",
                 ],
                 check=True,

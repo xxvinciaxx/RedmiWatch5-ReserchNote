@@ -87,3 +87,45 @@ class TestOxygen(unittest.TestCase):
         del src["health/spo2/measure/oxygan_measure0.bin"]
         self.assertEqual(q65.port_spo2_assets(src, old), {})
         self.assertIs(old[q65.bkdr1313("measure1.bin")], ring)
+
+
+class TestFullQ65Porting(unittest.TestCase):
+    def _asset(self, size):
+        w, h = size
+        return q65.encode_lvgl_v9_i8_body_native(w, h, w, bytes(1024 + w * h), True)
+
+    def test_phase_frame_index_bounds_and_monotonicity(self):
+        hr = [q65.phase_frame_index(i, 22, 15, src_base=1) for i in range(1, 23)]
+        self.assertEqual(hr[0], 1)
+        self.assertEqual(hr[-1], 15)
+        self.assertEqual(hr, sorted(hr))
+
+        stress = [q65.phase_frame_index(i, 30, 25, src_base=1) for i in range(1, 31)]
+        self.assertEqual(stress[0], 1)
+        self.assertEqual(stress[-1], 25)
+        self.assertEqual(stress, sorted(stress))
+
+        drain = [q65.phase_frame_index(i, 249, 154, src_base=1) for i in range(1, 250)]
+        self.assertEqual(drain[0], 1)
+        self.assertEqual(drain[-1], 154)
+        self.assertEqual(drain, sorted(drain))
+
+    def test_heartrate_and_pressure_anim_ports(self):
+        try:
+            import PIL  # noqa: F401
+        except ImportError:
+            self.skipTest("Pillow required for resource conversion")
+
+        hr_old = {q65.bkdr1313(f"hr_L_anim_{i}.bin"): self._asset((240, 240)) for i in range(1, 23)}
+        hr_src = {f"health/heartrate/icon/hr_L_anim_{i}.bin": self._asset((368, 240)) for i in range(1, 16)}
+        hr_staged = q65.port_heartrate_anim(hr_src, hr_old)
+        self.assertEqual(len(hr_staged), 22)
+        for k, v in hr_staged.items():
+            self.assertEqual(v[:12], hr_old[k][:12])
+
+        pr_old = {q65.bkdr1313(f"measure{i}.bin"): self._asset((240, 240)) for i in range(1, 31)}
+        pr_src = {f"health/stress/nodata/measure_star{i}.bin": self._asset((280, 280)) for i in range(1, 26)}
+        pr_staged = q65.port_pressure_anim(pr_src, pr_old)
+        self.assertEqual(len(pr_staged), 30)
+        for k, v in pr_staged.items():
+            self.assertEqual(v[:12], pr_old[k][:12])

@@ -14,10 +14,13 @@ Why lossless LZ4 -> RLE/Raw transcoding is required:
   native RLE or raw format (zero re-quantization, zero scaling distortion).
 
 Supported operations:
-  --patch-egmi           Patch ~506 genuinely updated exact-dimension LVGL v9 I8 icons
-                         across `o65m` `vela_app.bin` EGMI `.res` containers (saving ~1.35 MB).
+  --patch-egmi           Patch exact-dimension + aspect-safe cross-dimension +
+                         renamed/cross-frame HyperOS 4 visuals across ALL shared
+                         native apps in `o65m` `vela_app.bin` EGMI `.res` containers.
   --patch-whatsapp       Patch 100 exact-dimension updated `whatsapp/*.bin` icons in
                          `o65m` `vela_system.bin`.
+  --patch-drain          Port the 154-frame HyperOS 4 water-ejection animation into
+                         `drain/start1..249.bin` inside `o65m` `vela_system.bin`.
   --patch-misc           Update `ssl/curl/ca-certificates.crt`, `zoneinfo/*`, and
                          `run_course/*` in `o65m` `vela_misc.bin` while preserving
                          `o65m` `spec/spec_config.json` and all system/grasslte audio.
@@ -36,7 +39,7 @@ import sys
 import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -88,6 +91,10 @@ Q65_MOD_ALIASES: Dict[str, str] = {
     "oxygen": "spo2",
     "pressure": "stress",
     "charge": "charging",
+    "sport_record": "sports",
+    "sport_reminder": "sports",
+    "sport_warmup": "sports",
+    "sport_widgets": "sports",
 }
 
 # Cross-resolution launcher icon overlays from Redmi Watch 7 (q65, 112x112) -> o65m (96x96 / 144x144):
@@ -99,6 +106,177 @@ Q65_SCALED_LAUNCHER_ICONS: Tuple[Tuple[str, str, str], ...] = (
     # com.xiaomi.miwear.vitality (元气值): launcher grid uses vitality.bin (96x96)
     ("launcher.res", "vitality.bin", "health/vitality/vitality_app.bin"),
     ("vitality.res", "vitality_app.bin", "health/vitality/vitality_app.bin"),
+)
+
+# Verified incompatible same-basename pairs to skip during automatic cross-dimension scaling
+# (basename collisions or fundamentally different UI widget roles/aspect ratios).
+DIFF_DIM_SKIP: Set[Tuple[str, str]] = {
+    ("common.res", "shadow_top.bin"),
+    ("common.res", "shadow_btm.bin"),
+    ("control_center.res", "charge_white.bin"),
+    ("fusion_center.res", "flash.bin"),
+    ("nfccard.res", "retry.bin"),
+    ("settings.res", "confirm.bin"),
+    ("sports.res", "runlevel_initiate.bin"),
+    ("sports.res", "runlevel_essence.bin"),
+    ("sports.res", "runlevel_enthusiasts.bin"),
+    ("sports.res", "runlevel_novice.bin"),
+    ("sports.res", "runlevel_beginner.bin"),
+    ("sports.res", "go_ready.bin"),
+    ("sports.res", "go_not_ready.bin"),
+    ("weather.res", "uv.bin"),
+    ("worldclock.res", "add_btn.bin"),
+    # Handled by dedicated full-sequence phase mapper (15 -> 22 frames)
+    ("heartrate.res", "hr_L_anim_1.bin"),
+    ("heartrate.res", "hr_L_anim_2.bin"),
+    ("heartrate.res", "hr_L_anim_3.bin"),
+    ("heartrate.res", "hr_L_anim_4.bin"),
+    ("heartrate.res", "hr_L_anim_5.bin"),
+    ("heartrate.res", "hr_L_anim_6.bin"),
+    ("heartrate.res", "hr_L_anim_7.bin"),
+    ("heartrate.res", "hr_L_anim_8.bin"),
+    ("heartrate.res", "hr_L_anim_9.bin"),
+    ("heartrate.res", "hr_L_anim_10.bin"),
+    ("heartrate.res", "hr_L_anim_11.bin"),
+    ("heartrate.res", "hr_L_anim_12.bin"),
+    ("heartrate.res", "hr_L_anim_13.bin"),
+    ("heartrate.res", "hr_L_anim_14.bin"),
+    ("heartrate.res", "hr_L_anim_15.bin"),
+}
+for _i in range(1, 11):
+    # voice.res `1..10.bin` (80x80) collides by basename with q65 `aivs/listener/1..10.bin` (432x128)
+    DIFF_DIM_SKIP.add(("voice.res", f"{_i}.bin"))
+
+# Verified safe high-scale square/near-square icons & full-frame animations allowed above default 2.2x scale
+DIFF_DIM_ALLOW: Set[Tuple[str, str]] = {
+    ("common.res", "instruction.bin"),
+    ("control_center.res", "add.bin"),
+    ("notifications.res", "otaupdata.bin"),
+    ("notifications.res", "phone.bin"),
+    ("recorder.res", "main.bin"),
+    ("system.res", "battery_1.bin"),
+    ("system.res", "battery_2.bin"),
+    ("system.res", "battery_5.bin"),
+    ("system.res", "battery_10.bin"),
+}
+for _i in range(0, 17):
+    DIFF_DIM_ALLOW.add(("remote_camera.res", f"camera_{_i}.bin"))
+
+# Explicit renamed asset mappings across native apps where o65m and q65 use different filenames:
+# (o65m_res_name, o65m_entry_name, q65_resource_path)
+Q65_RENAMED_APP_ASSETS: Tuple[Tuple[str, str, str], ...] = (
+    # --- Control Center (14 renamed HyperOS 4 tiles & status bar icons) ---
+    ("control_center.res", "bright_close_OS2.bin", "app/control_center/icon/raise_bright_close.bin"),
+    ("control_center.res", "bright_open_OS2.bin", "app/control_center/icon/raise_bright_open.bin"),
+    ("control_center.res", "disturb_close.bin", "app/control_center/icon/not_disturb_close.bin"),
+    ("control_center.res", "disturb_open.bin", "app/control_center/icon/not_disturb_open.bin"),
+    ("control_center.res", "drain_all_OS2.bin", "app/control_center/icon/drain_close.bin"),
+    ("control_center.res", "drain_over.bin", "app/control_center/icon/drain_end.bin"),
+    ("control_center.res", "findphone_all.bin", "app/control_center/icon/find_phone_close.bin"),
+    ("control_center.res", "flashlight_all.bin", "app/control_center/icon/flashlight.bin"),
+    ("control_center.res", "setting_all.bin", "app/control_center/icon/settings.bin"),
+    ("control_center.res", "battery_all.bin", "app/control_center/icon/battery_close.bin"),
+    ("control_center.res", "interconnect_close.bin", "app/control_center/icon/fusion.bin"),
+    ("control_center.res", "phone_conn.bin", "app/control_center/bar/connect.bin"),
+    ("control_center.res", "phone_disconn.bin", "app/control_center/bar/disconnect.bin"),
+    ("control_center.res", "air_mode_conn.bin", "app/control_center/bar/air.bin"),
+    # --- Pressure / Stress (19 renamed icons + reminders) ---
+    ("pressure.res", "emoji_relax_20.bin", "health/stress/icon/stress_relax_32.bin"),
+    ("pressure.res", "emoji_relax_32.bin", "health/stress/icon/stress_relax_32.bin"),
+    ("pressure.res", "emoji_relax_48.bin", "health/stress/icon/stress_relax_48.bin"),
+    ("pressure.res", "emoji_relax_96.bin", "health/stress/icon/stress_relax_48.bin"),
+    ("pressure.res", "emoji_mild_20.bin", "health/stress/icon/stress_mild_32.bin"),
+    ("pressure.res", "emoji_mild_32.bin", "health/stress/icon/stress_mild_32.bin"),
+    ("pressure.res", "emoji_mild_48.bin", "health/stress/icon/stress_mild_48.bin"),
+    ("pressure.res", "emoji_mild_96.bin", "health/stress/icon/stress_mild_48.bin"),
+    ("pressure.res", "emoji_moderate_20.bin", "health/stress/icon/stress_mid_32.bin"),
+    ("pressure.res", "emoji_moderate_32.bin", "health/stress/icon/stress_mid_32.bin"),
+    ("pressure.res", "emoji_moderate_48.bin", "health/stress/icon/stress_mid_48.bin"),
+    ("pressure.res", "emoji_moderate_96.bin", "health/stress/icon/stress_mid_48.bin"),
+    ("pressure.res", "emoji_severe_20.bin", "health/stress/icon/stress_severe_32.bin"),
+    ("pressure.res", "emoji_severe_32.bin", "health/stress/icon/stress_severe_32.bin"),
+    ("pressure.res", "emoji_severe_48.bin", "health/stress/icon/stress_severe_48.bin"),
+    ("pressure.res", "emoji_severe_96.bin", "health/stress/icon/stress_severe_80.bin"),
+    ("pressure.res", "pressure_remind_icon.bin", "health/stress/icon/stress_severe_80.bin"),
+    ("pressure.res", "pressure_remind_bigicon.bin", "health/stress/icon/stress_severe_192.bin"),
+    ("pressure.res", "pressure_nodata.bin", "health/stress/icon/fail_warning.bin"),
+    # --- Activities (sedentary reminder illustration) ---
+    ("activities.res", "icon/reminder_sit.bin", "health/activities/sedentary.bin"),
+    # --- Find Phone (3 renamed status icons) ---
+    ("find_phone.res", "bt_disconnected.bin", "app/find_phone/bt_discon.bin"),
+    ("find_phone.res", "phone.bin", "app/find_phone/phone0.bin"),
+    ("find_phone.res", "result.bin", "app/find_phone/fail.bin"),
+    # --- Remote Camera (countdown digits) ---
+    ("remote_camera.res", "icon/cdn1.bin", "app/remote_camera/icon/cd1.bin"),
+    ("remote_camera.res", "icon/cdn2.bin", "app/remote_camera/icon/cd2.bin"),
+    ("remote_camera.res", "icon/cdn3.bin", "app/remote_camera/icon/cd3.bin"),
+    ("remote_camera.res", "icon/cdn4.bin", "app/remote_camera/icon/cd4.bin"),
+    ("remote_camera.res", "icon/cdn5.bin", "app/remote_camera/icon/cd5.bin"),
+    # --- Weather: 25 full-screen 432x514 HyperOS 4 backgrounds (exact 432x514 lossless!) ---
+    ("weather.res", "b_clear_d.bin", "app/weather/main/bg_clouds/sunny_noon.bin"),
+    ("weather.res", "b_clear_a.bin", "app/weather/main/bg_clouds/sunny_pm.bin"),
+    ("weather.res", "b_clear_m.bin", "app/weather/main/bg_clouds/sunny_dusk.bin"),
+    ("weather.res", "b_cloudy_d.bin", "app/weather/main/bg_clouds/cloudy.bin"),
+    ("weather.res", "b_cloudy_a.bin", "app/weather/main/bg_clouds/cloudy.bin"),
+    ("weather.res", "b_cloudy_m.bin", "app/weather/main/bg_clouds/cloudy.bin"),
+    ("weather.res", "b_cloudy_n.bin", "app/weather/main/bg_clouds/sunny_cloud_night.bin"),
+    ("weather.res", "b_fog_d.bin", "app/weather/main/bg_clouds/haze.bin"),
+    ("weather.res", "b_fog_n.bin", "app/weather/main/bg_clouds/haze.bin"),
+    ("weather.res", "b_hazen_d.bin", "app/weather/main/bg_clouds/haze.bin"),
+    ("weather.res", "b_hazen_n.bin", "app/weather/main/bg_clouds/haze.bin"),
+    ("weather.res", "b_hrain_d.bin", "app/weather/main/bg_clouds/rain_heavy.bin"),
+    ("weather.res", "b_mrain_d.bin", "app/weather/main/bg_clouds/rain_mid.bin"),
+    ("weather.res", "b_srain_d.bin", "app/weather/main/bg_clouds/rain_light.bin"),
+    ("weather.res", "b_hsnow_d.bin", "app/weather/main/bg_clouds/snow_heavy.bin"),
+    ("weather.res", "b_msnow_d.bin", "app/weather/main/bg_clouds/snow_mid.bin"),
+    ("weather.res", "b_ssnow_d.bin", "app/weather/main/bg_clouds/snow_light.bin"),
+    ("weather.res", "b_native_d.bin", "app/weather/main/bg_clouds/cloudy.bin"),
+    ("weather.res", "b_native_n.bin", "app/weather/main/bg_clouds/sunny_cloud_night.bin"),
+    ("weather.res", "b_sand_d.bin", "app/weather/main/bg_clouds/sand.bin"),
+    ("weather.res", "b_sand_n.bin", "app/weather/main/bg_clouds/dust.bin"),
+    ("weather.res", "b_storm_d.bin", "app/weather/main/bg_clouds/storm.bin"),
+    ("weather.res", "b_storm_n.bin", "app/weather/main/bg_clouds/storm.bin"),
+    ("weather.res", "b_thunder_d.bin", "app/weather/main/bg_clouds/storm.bin"),
+    ("weather.res", "b_thunder_n.bin", "app/weather/main/bg_clouds/storm.bin"),
+    # --- Weather: 38 widget weather icons (wf1 64x50 & wf2 32x32 <- i_*.bin 48x48) ---
+    ("weather.res", "widget/wf1_clear.bin", "app/weather/widget/icon/i_clear.bin"),
+    ("weather.res", "widget/wf1_fog.bin", "app/weather/widget/icon/i_fog.bin"),
+    ("weather.res", "widget/wf1_hail.bin", "app/weather/widget/icon/i_hail.bin"),
+    ("weather.res", "widget/wf1_haze.bin", "app/weather/widget/icon/i_haze.bin"),
+    ("weather.res", "widget/wf1_hrain.bin", "app/weather/widget/icon/i_hrain.bin"),
+    ("weather.res", "widget/wf1_hsnow.bin", "app/weather/widget/icon/i_hsnow.bin"),
+    ("weather.res", "widget/wf1_mrain.bin", "app/weather/widget/icon/i_rain.bin"),
+    ("weather.res", "widget/wf1_msnow.bin", "app/weather/widget/icon/i_snow.bin"),
+    ("weather.res", "widget/wf1_native.bin", "app/weather/widget/icon/i_native.bin"),
+    ("weather.res", "widget/wf1_nclear.bin", "app/weather/widget/icon/i_nclear.bin"),
+    ("weather.res", "widget/wf1_nfog.bin", "app/weather/widget/icon/i_nfog.bin"),
+    ("weather.res", "widget/wf1_npcloudy.bin", "app/weather/widget/icon/i_ncloudy.bin"),
+    ("weather.res", "widget/wf1_pcloudy.bin", "app/weather/widget/icon/i_cloudy.bin"),
+    ("weather.res", "widget/wf1_rainsnow.bin", "app/weather/widget/icon/i_rainsnow.bin"),
+    ("weather.res", "widget/wf1_sand.bin", "app/weather/widget/icon/i_sand.bin"),
+    ("weather.res", "widget/wf1_srain.bin", "app/weather/widget/icon/i_srain.bin"),
+    ("weather.res", "widget/wf1_ssnow.bin", "app/weather/widget/icon/i_ssnow.bin"),
+    ("weather.res", "widget/wf1_storm.bin", "app/weather/widget/icon/i_storm.bin"),
+    ("weather.res", "widget/wf1_thunder.bin", "app/weather/widget/icon/i_thunder.bin"),
+    ("weather.res", "widget/wf2_clear.bin", "app/weather/widget/icon/i_clear.bin"),
+    ("weather.res", "widget/wf2_fog.bin", "app/weather/widget/icon/i_fog.bin"),
+    ("weather.res", "widget/wf2_hail.bin", "app/weather/widget/icon/i_hail.bin"),
+    ("weather.res", "widget/wf2_haze.bin", "app/weather/widget/icon/i_haze.bin"),
+    ("weather.res", "widget/wf2_hrain.bin", "app/weather/widget/icon/i_hrain.bin"),
+    ("weather.res", "widget/wf2_hsnow.bin", "app/weather/widget/icon/i_hsnow.bin"),
+    ("weather.res", "widget/wf2_mrain.bin", "app/weather/widget/icon/i_rain.bin"),
+    ("weather.res", "widget/wf2_msnow.bin", "app/weather/widget/icon/i_snow.bin"),
+    ("weather.res", "widget/wf2_native.bin", "app/weather/widget/icon/i_native.bin"),
+    ("weather.res", "widget/wf2_nclear.bin", "app/weather/widget/icon/i_nclear.bin"),
+    ("weather.res", "widget/wf2_nfog.bin", "app/weather/widget/icon/i_nfog.bin"),
+    ("weather.res", "widget/wf2_npcloudy.bin", "app/weather/widget/icon/i_ncloudy.bin"),
+    ("weather.res", "widget/wf2_pcloudy.bin", "app/weather/widget/icon/i_cloudy.bin"),
+    ("weather.res", "widget/wf2_rainsnow.bin", "app/weather/widget/icon/i_rainsnow.bin"),
+    ("weather.res", "widget/wf2_sand.bin", "app/weather/widget/icon/i_sand.bin"),
+    ("weather.res", "widget/wf2_srain.bin", "app/weather/widget/icon/i_srain.bin"),
+    ("weather.res", "widget/wf2_ssnow.bin", "app/weather/widget/icon/i_ssnow.bin"),
+    ("weather.res", "widget/wf2_storm.bin", "app/weather/widget/icon/i_storm.bin"),
+    ("weather.res", "widget/wf2_thunder.bin", "app/weather/widget/icon/i_thunder.bin"),
 )
 
 
@@ -232,6 +410,76 @@ def decode_lvgl_v9_i8_to_pil(data: bytes):
     return Image.frombytes("RGBA", (w, h), bytes(rgba))
 
 
+def fit_pil_to_size(
+    image,
+    target_size: Tuple[int, int],
+    bg_rgba: Optional[Tuple[int, int, int, int]] = None,
+):
+    """Resize/contain a PIL RGBA image to `target_size` without stretching distorted aspect ratios."""
+    from PIL import Image
+
+    tw, th = target_size
+    sw, sh = image.size
+    if (sw, sh) == (tw, th):
+        return image
+    ar_src = sw / sh
+    ar_dst = tw / th
+    if max(ar_src / ar_dst, ar_dst / ar_src) <= 1.06:
+        return image.resize((tw, th), Image.Resampling.LANCZOS)
+    fitted = image.copy()
+    fitted.thumbnail((tw, th), Image.Resampling.LANCZOS)
+    if bg_rgba is None:
+        corner = image.getpixel((0, 0))
+        bg_rgba = corner if corner[3] == 255 else (0, 0, 0, 0)
+    canvas = Image.new("RGBA", (tw, th), bg_rgba)
+    canvas.alpha_composite(fitted, ((tw - fitted.width) // 2, (th - fitted.height) // 2))
+    return canvas
+
+
+def phase_frame_index(slot: int, target_count: int, src_count: int, src_base: int = 0) -> int:
+    """Map 1-based `slot` in [1..target_count] onto `src_count` frames starting at `src_base`."""
+    if not 1 <= slot <= target_count:
+        raise ValueError(f"Invalid animation slot {slot} for target_count={target_count}")
+    idx = ((slot - 1) * src_count + (target_count // 2)) // target_count
+    if idx >= src_count:
+        idx = src_count - 1
+    return src_base + idx
+
+
+def transcode_q65_to_o65m_entry(
+    q_pay: bytes,
+    o_pay: bytes,
+    *,
+    bg_rgba: Optional[Tuple[int, int, int, int]] = None,
+) -> Optional[bytes]:
+    """Transcode a q65 LVGL v9 I8 image to match `o_pay`'s exact dimensions and compression flag."""
+    o_dec = decode_lvgl_v9_i8_body(o_pay)
+    if o_dec is None:
+        return None
+    ow, oh, ost, ofl, obody = o_dec
+    q_dec = decode_lvgl_v9_i8_body(q_pay)
+    if q_dec is None:
+        return None
+    qw, qh, qst, _, qbody = q_dec
+    compress = ofl == LV_IMAGE_FLAGS_COMPRESSED
+
+    if (ow, oh) == (qw, qh):
+        if ost == qst and obody == qbody:
+            return None
+        new_pay = encode_lvgl_v9_i8_body_native(qw, qh, qst, qbody, compress_rle=compress)
+    else:
+        q_img = decode_lvgl_v9_i8_to_pil(q_pay)
+        if q_img is None:
+            return None
+        fitted = fit_pil_to_size(q_img, (ow, oh), bg_rgba=bg_rgba)
+        new_pay = encode_lvgl_v9_i8(fitted, compress=compress)
+
+    rw, rh, _, rflags = decode_lvgl_v9_i8_any(new_pay)
+    if (rw, rh) != (ow, oh) or rflags != (LV_IMAGE_FLAGS_COMPRESSED if compress else 0):
+        raise ValueError(f"Round-trip verification failed: expected {(ow, oh, compress)}, got {(rw, rh, rflags)}")
+    return new_pay
+
+
 # ---------------------------------------------------------------------------
 # Download & ROMFS helpers
 # ---------------------------------------------------------------------------
@@ -319,7 +567,7 @@ def spo2_frame_index(slot: int) -> int:
     """Map the 26 one-based o65m animation slots onto one 50-frame q65 loop."""
     if not 1 <= slot <= 26:
         raise ValueError("Invalid oxygen animation slot")
-    return ((slot - 1) * 50 + 13) // 26
+    return phase_frame_index(slot, 26, 50, src_base=0)
 
 
 def port_spo2_assets(q_files: Dict[str, bytes], entries: Dict[int, bytes]) -> Dict[int, bytes]:
@@ -361,21 +609,57 @@ def port_spo2_assets(q_files: Dict[str, bytes], entries: Dict[int, bytes]) -> Di
     return staged
 
 
+def port_heartrate_anim(q_files: Dict[str, bytes], entries: Dict[int, bytes]) -> Dict[int, bytes]:
+    """Port 15-frame q65 HyperOS 4 heart-rate animation into o65m's 22-slot `hr_L_anim_1..22.bin`."""
+    staged: Dict[int, bytes] = {}
+    for slot in range(1, 23):
+        key = bkdr1313(f"hr_L_anim_{slot}.bin")
+        src_idx = phase_frame_index(slot, 22, 15, src_base=1)
+        src = q_files.get(f"health/heartrate/icon/hr_L_anim_{src_idx}.bin")
+        if src is None or key not in entries:
+            return {}
+        payload = transcode_q65_to_o65m_entry(src, entries[key], bg_rgba=(0, 0, 0, 255))
+        if payload is None:
+            return {}
+        staged[key] = payload
+    return staged
+
+
+def port_pressure_anim(q_files: Dict[str, bytes], entries: Dict[int, bytes]) -> Dict[int, bytes]:
+    """Port 25-frame q65 HyperOS 4 stress star animation into o65m's 30-slot `measure1..30.bin`."""
+    staged: Dict[int, bytes] = {}
+    for slot in range(1, 31):
+        key = bkdr1313(f"measure{slot}.bin")
+        src_idx = phase_frame_index(slot, 30, 25, src_base=1)
+        src = q_files.get(f"health/stress/nodata/measure_star{src_idx}.bin")
+        if src is None or key not in entries:
+            return {}
+        payload = transcode_q65_to_o65m_entry(src, entries[key], bg_rgba=(0, 0, 0, 255))
+        if payload is None:
+            return {}
+        staged[key] = payload
+    return staged
+
+
 def patch_egmi(
     q_files: Dict[str, bytes],
     o65m_source: Path,
     out_path: Path,
 ) -> Dict[str, object]:
-    """Patch exact-dimension updated LVGL v9 I8 icons inside o65m `vela_app.bin`."""
+    """Patch exact-dimension, aspect-safe cross-dimension, and renamed/animation HyperOS 4 assets in `vela_app.bin`."""
     q_mod_map = build_q65_module_hash_map(q_files)
     o_raw = load_bin_from_dir_or_zip(o65m_source, "vela_app.bin")
     vol_name, o_root, _ = parse_romfs(o_raw, verify_checksums=True)
 
     replaced_total = 0
+    diff_dim_total = 0
+    renamed_total = 0
+    anim_total = 0
     skipped_same_pixels = 0
     payload_delta = 0
     per_module: Dict[str, int] = {}
 
+    # 1) Automatic exact-dimension + aspect-safe cross-dimension pass across all mapped `.res` packs
     for node in sorted(o_root.entries, key=lambda n: n.name):
         if isinstance(node, RomfsDir) or not node.name.endswith(".res"):
             continue
@@ -388,48 +672,103 @@ def patch_egmi(
         for img_hash, o_pay in list(entries.items()):
             if img_hash not in q_entries:
                 continue
-            _, q_pay = q_entries[img_hash]
+            q_path, q_pay = q_entries[img_hash]
+            q_base = Path(q_path).name
             o_dec = decode_lvgl_v9_i8_body(o_pay)
             q_dec = decode_lvgl_v9_i8_body(q_pay)
             if o_dec is None or q_dec is None:
                 continue
             ow, oh, ost, ofl, obody = o_dec
             qw, qh, qst, _, qbody = q_dec
-            if (ow, oh) != (qw, qh):
-                continue
-            if ost == qst and obody == qbody:
-                skipped_same_pixels += 1
-                continue
-            # Losslessly transcode to o65m-native RLE (method=1) or raw (flags=0)
-            new_pay = encode_lvgl_v9_i8_body_native(
-                qw, qh, qst, qbody, compress_rle=(ofl == LV_IMAGE_FLAGS_COMPRESSED)
-            )
-            # Strict round-trip verification via o65m's RLE/raw decoder
-            rw, rh, _, rflags = decode_lvgl_v9_i8_any(new_pay)
-            assert (rw, rh) == (ow, oh)
-            assert rflags == (LV_IMAGE_FLAGS_COMPRESSED if ofl == LV_IMAGE_FLAGS_COMPRESSED else 0)
-            payload_delta += len(new_pay) - len(o_pay)
-            entries[img_hash] = new_pay
-            mod_replaced += 1
+            if (ow, oh) == (qw, qh):
+                if ost == qst and obody == qbody:
+                    skipped_same_pixels += 1
+                    continue
+                new_pay = encode_lvgl_v9_i8_body_native(
+                    qw, qh, qst, qbody, compress_rle=(ofl == LV_IMAGE_FLAGS_COMPRESSED)
+                )
+                rw, rh, _, rflags = decode_lvgl_v9_i8_any(new_pay)
+                assert (rw, rh) == (ow, oh)
+                assert rflags == (LV_IMAGE_FLAGS_COMPRESSED if ofl == LV_IMAGE_FLAGS_COMPRESSED else 0)
+                payload_delta += len(new_pay) - len(o_pay)
+                entries[img_hash] = new_pay
+                mod_replaced += 1
+                replaced_total += 1
+            else:
+                # Preserve launcher.res and launcher.bin for grasslte + Q65_SCALED_LAUNCHER_ICONS
+                if mod == "launcher" or q_base == "launcher.bin":
+                    continue
+                if (node.name, q_base) in DIFF_DIM_SKIP:
+                    continue
+                ar_o = ow / oh
+                ar_q = qw / qh
+                ar_diff = max(ar_o / ar_q, ar_q / ar_o)
+                scale_max = max(ow / qw, qw / ow, oh / qh, qh / oh)
+                if (node.name, q_base) not in DIFF_DIM_ALLOW and (ar_diff > 1.35 or scale_max > 2.2):
+                    continue
+                new_pay = transcode_q65_to_o65m_entry(q_pay, o_pay)
+                if new_pay is None:
+                    continue
+                payload_delta += len(new_pay) - len(o_pay)
+                entries[img_hash] = new_pay
+                mod_replaced += 1
+                diff_dim_total += 1
         if mod_replaced:
             o_root.set_file(node.name, build_egmi_res(app_hash, entries), executable=node.executable)
-            replaced_total += mod_replaced
-            per_module[node.name] = mod_replaced
+            per_module[node.name] = per_module.get(node.name, 0) + mod_replaced
 
-    # Stock app owns sensor access, animation timing and result display.
-    oxygen = o_root.get_file("oxygen.res")
+    # 2) Dedicated cross-frame animation porting (SpO2 50->26, HeartRate 15->22, Stress 25->30)
     spo2_count = 0
-    if oxygen is not None:
-        app_hash, entries = parse_egmi_res(oxygen.data)
-        staged = port_spo2_assets(q_files, entries)
+    for res_name, fn in (
+        ("oxygen.res", port_spo2_assets),
+        ("heartrate.res", port_heartrate_anim),
+        ("pressure.res", port_pressure_anim),
+    ):
+        rf = o_root.get_file(res_name)
+        if rf is None:
+            continue
+        app_hash, entries = parse_egmi_res(rf.data)
+        staged = fn(q_files, entries)
         if staged:
             payload_delta += sum(len(v) - len(entries[k]) for k, v in staged.items())
             entries.update(staged)
-            o_root.set_file(oxygen.name, build_egmi_res(app_hash, entries), executable=oxygen.executable)
-            spo2_count = len(staged)
-            per_module[oxygen.name] = per_module.get(oxygen.name, 0) + spo2_count
+            o_root.set_file(rf.name, build_egmi_res(app_hash, entries), executable=rf.executable)
+            per_module[rf.name] = per_module.get(rf.name, 0) + len(staged)
+            if res_name == "oxygen.res":
+                spo2_count = len(staged)
+            else:
+                anim_total += len(staged)
+        else:
+            print(f"[Q65-EGMI] WARNING: {res_name} animation port returned 0 staged entries")
 
-    # Cross-resolution Redmi Watch 7 (q65) HyperOS 4 launcher icons (activities + vitality)
+    # 3) Explicit renamed assets across Control Center, Pressure, Weather, Activities, Find Phone, Remote Camera
+    renamed_by_res: Dict[str, List[Tuple[str, str]]] = {}
+    for res_name, entry_name, q65_path in Q65_RENAMED_APP_ASSETS:
+        renamed_by_res.setdefault(res_name, []).append((entry_name, q65_path))
+
+    for res_name, items in sorted(renamed_by_res.items()):
+        rf = o_root.get_file(res_name)
+        if rf is None:
+            continue
+        app_hash, entries = parse_egmi_res(rf.data)
+        mod_added = 0
+        for entry_name, q65_path in items:
+            q_raw = q_files.get(q65_path)
+            target_hash = bkdr1313(entry_name)
+            if q_raw is None or target_hash not in entries:
+                continue
+            new_pay = transcode_q65_to_o65m_entry(q_raw, entries[target_hash])
+            if new_pay is None:
+                continue
+            payload_delta += len(new_pay) - len(entries[target_hash])
+            entries[target_hash] = new_pay
+            mod_added += 1
+        if mod_added:
+            o_root.set_file(res_name, build_egmi_res(app_hash, entries), executable=rf.executable)
+            per_module[res_name] = per_module.get(res_name, 0) + mod_added
+            renamed_total += mod_added
+
+    # 4) Cross-resolution Redmi Watch 7 (q65) HyperOS 4 launcher icons (activities + vitality)
     from PIL import Image
 
     scaled_replaced = 0
@@ -476,7 +815,8 @@ def patch_egmi(
     print(
         f"[Q65-EGMI] Built {out_path} ({len(rebuilt):,} B / ceiling {O65M_STOCK_APP_MAX_SIZE:,} B, "
         f"delta={len(rebuilt) - len(o_raw):+,} B, vol={v_vol!r}, replaced={replaced_total} exact + "
-        f"{spo2_count} oxygen visuals + {scaled_replaced} scaled launcher icons across {len(per_module)} .res, "
+        f"{diff_dim_total} scaled + {spo2_count} oxygen + {anim_total} health_anim + "
+        f"{renamed_total} renamed + {scaled_replaced} launcher across {len(per_module)} .res, "
         f"skipped_identical={skipped_same_pixels}, sha256={sha})"
     )
     return {
@@ -484,6 +824,9 @@ def patch_egmi(
         "size": len(rebuilt),
         "delta": len(rebuilt) - len(o_raw),
         "replaced": replaced_total,
+        "diff_dim_replaced": diff_dim_total,
+        "renamed_replaced": renamed_total,
+        "anim_replaced": anim_total,
         "scaled_replaced": scaled_replaced,
         "spo2_replaced": spo2_count,
         "skipped_identical": skipped_same_pixels,
@@ -545,6 +888,68 @@ def patch_whatsapp(
         f"[Q65-WA] Built {out_path} ({len(rebuilt):,} B / ceiling {O65M_STOCK_SYSTEM_MAX_SIZE:,} B, "
         f"delta={len(rebuilt) - len(o_raw):+,} B, vol={v_vol!r}, replaced={replaced} icons, "
         f"skipped_identical={skipped}, sha256={sha})"
+    )
+    return {
+        "out": str(out_path),
+        "size": len(rebuilt),
+        "delta": len(rebuilt) - len(o_raw),
+        "replaced": replaced,
+    }
+
+
+def patch_drain(
+    q_files: Dict[str, bytes],
+    o65m_source: Path,
+    out_path: Path,
+) -> Dict[str, object]:
+    """Port 154-frame HyperOS 4 water-ejection animation into `drain/start1..249.bin` in `vela_system.bin`."""
+    o_raw = load_bin_from_dir_or_zip(o65m_source, "vela_system.bin")
+    vol_name, o_root, _ = parse_romfs(o_raw, verify_checksums=True)
+    o_files = walk_romfs_files(o_root)
+
+    drain_slots = sorted(
+        (int(p[len("drain/start") : -len(".bin")]), p)
+        for p in o_files
+        if p.startswith("drain/start") and p.endswith(".bin") and p[len("drain/start") : -len(".bin")].isdigit()
+    )
+    if not drain_slots:
+        raise ValueError("No drain/start*.bin frames found in o65m vela_system.bin")
+
+    src_count = 154
+    target_count = len(drain_slots)
+    encoded_cache: Dict[int, bytes] = {}
+    replaced = 0
+
+    for idx_pos, (_, rel_path) in enumerate(drain_slots, start=1):
+        src_idx = phase_frame_index(idx_pos, target_count, src_count, src_base=1)
+        if src_idx not in encoded_cache:
+            q_pay = q_files.get(f"system/drain/drain_{src_idx}.bin")
+            if q_pay is None:
+                raise ValueError(f"Missing q65 drain frame system/drain/drain_{src_idx}.bin")
+            new_pay = transcode_q65_to_o65m_entry(q_pay, o_files[rel_path], bg_rgba=(0, 0, 0, 255))
+            if new_pay is None:
+                raise ValueError(f"Failed to transcode q65 drain frame {src_idx}")
+            encoded_cache[src_idx] = new_pay
+        if set_romfs_nested_file(o_root, rel_path, encoded_cache[src_idx]):
+            replaced += 1
+
+    rebuilt = build_romfs(vol_name, o_root, data_align=DATA_ALIGN, pad_align=IMAGE_PAD_ALIGN)
+    if len(rebuilt) > O65M_STOCK_SYSTEM_MAX_SIZE:
+        raise ValueError(
+            f"Rebuilt vela_system.bin ({len(rebuilt):,} B) exceeds stock ceiling "
+            f"({O65M_STOCK_SYSTEM_MAX_SIZE:,} B)"
+        )
+    v_vol, _, v_stats = parse_romfs(rebuilt, verify_checksums=True)
+    if v_stats["unaligned_files"] != 0:
+        raise ValueError(f"Rebuilt vela_system.bin has {v_stats['unaligned_files']} unaligned files")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(rebuilt)
+    sha = hashlib.sha256(rebuilt).hexdigest()[:12]
+    print(
+        f"[Q65-DRAIN] Built {out_path} ({len(rebuilt):,} B / ceiling {O65M_STOCK_SYSTEM_MAX_SIZE:,} B, "
+        f"delta={len(rebuilt) - len(o_raw):+,} B, vol={v_vol!r}, replaced={replaced} frames "
+        f"(from {len(encoded_cache)} unique q65 frames), sha256={sha})"
     )
     return {
         "out": str(out_path),
@@ -729,8 +1134,9 @@ def main() -> int:
         type=Path,
         help="Directory containing already-patched vela_*.bin files to overlay in place (used by build_hybrid_private.py)",
     )
-    parser.add_argument("--patch-egmi", action="store_true", help="Patch exact-dim EGMI icons in vela_app.bin")
+    parser.add_argument("--patch-egmi", action="store_true", help="Patch exact/scaled/renamed/animation EGMI assets in vela_app.bin")
     parser.add_argument("--patch-whatsapp", action="store_true", help="Patch 100 WhatsApp icons in vela_system.bin")
+    parser.add_argument("--patch-drain", action="store_true", help="Patch 249 water-ejection animation frames in vela_system.bin")
     parser.add_argument("--patch-misc", action="store_true", help="Update ca-certificates, zoneinfo, run_course in vela_misc.bin")
     parser.add_argument("--extract-watchfaces", type=Path, help="Extract 9 main + 6 AOD watchfaces to this directory")
     parser.add_argument("--extract-rpks", type=Path, help="Extract 6 QuickApp .rpk packages to this directory")
@@ -741,7 +1147,7 @@ def main() -> int:
 
     q_files = load_q65_resource_files(args.q65)
 
-    need_patch = args.patch_egmi or args.patch_whatsapp or args.patch_misc
+    need_patch = args.patch_egmi or args.patch_whatsapp or args.patch_drain or args.patch_misc
     if need_patch:
         if args.in_place_bins_dir is not None:
             bins_dir = args.in_place_bins_dir
@@ -763,6 +1169,12 @@ def main() -> int:
             if src is None:
                 parser.error("--o65m is required when vela_system.bin is not in --in-place-bins-dir")
             patch_whatsapp(q_files, src, bins_dir / "vela_system.bin")
+
+        if args.patch_drain:
+            src = bins_dir / "vela_system.bin" if (bins_dir / "vela_system.bin").is_file() else args.o65m
+            if src is None:
+                parser.error("--o65m is required when vela_system.bin is not in --in-place-bins-dir")
+            patch_drain(q_files, src, bins_dir / "vela_system.bin")
 
         if args.patch_misc:
             src = bins_dir / "vela_misc.bin" if (bins_dir / "vela_misc.bin").is_file() else args.o65m
