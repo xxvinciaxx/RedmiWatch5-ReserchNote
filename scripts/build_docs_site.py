@@ -938,24 +938,24 @@ def render_releases_page(github_repo: str, ver: str) -> str:
     )
     full_items = [
         (
-            "稳妥日常版（首选，不含 HRV）",
-            "3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip",
-            "精简预装 + Canopus 生态 + GNSS/GPS 修复 + 100% 原厂调频，最稳最省电。",
+            "稳妥日常版（首选 · 默认内置 HRV）",
+            "3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod.zip",
+            "精简预装 + Canopus 生态 + GNSS/GPS 修复 + 低功耗内置 HRV + 100% 原厂调频，最稳最省电。",
         ),
         (
-            "稳妥日常 HyperOS 4 杂交版（不含 HRV）",
-            "3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip",
-            "稳妥日常版基底（无 HRV / 无调试 / 原厂调频）+ HyperOS 4 音效、字体、充电动画与图标。",
+            "稳妥日常 HyperOS 4 杂交版（默认内置 HRV）",
+            "3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod-hybrid-os4.zip",
+            "稳妥日常版基底（内置 HRV / 无调试 / 原厂调频）+ HyperOS 4 音效、字体、充电动画与图标。",
         ),
         (
-            "极客纯净版（500MHz 升频，不含 HRV）",
-            "3.110.078_o65m_debloat_canopus_gnss_mod.zip",
-            "日常版基础上加入息屏零唤醒 ui_boost 动态升频与调试桥钩子。",
-        ),
-        (
-            "全功能 HRV 预装版",
+            "全功能极客版（500MHz 升频 · 内置 HRV）",
             "3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip",
-            "极客版基础上预装独立沙箱 hrv_daemon.wasm 与 HRV 监测快应用。",
+            "日常版基础上加入息屏零唤醒 ui_boost 动态升频与调试桥钩子，全功能一步到位。",
+        ),
+        (
+            "保留原厂预装全功能版（内置 HRV）",
+            "3.110.078_o65m_hrv_canopus_gnss_mod.zip",
+            "保留全部原厂预装应用 + Canopus + GNSS/GPS 修复 + 500MHz 动态升频 + 内置 HRV。",
         ),
     ]
     full_cards = []
@@ -1032,10 +1032,11 @@ def render_releases_page(github_repo: str, ver: str) -> str:
     }}
     function friendlyName(name) {{
       if (name.indexOf("mod-hybrid-dangerous_code_slim") >= 0) return "Hybrid-Dangerous 仅代码热更（已装 Hybrid 专用）";
+      if (name.indexOf("hrv_debloat_canopus_gnss_clean_mod-hybrid-os4_code_slim") >= 0) return "稳妥日常 HyperOS 4 杂交仅代码热更（内置 HRV）";
       if (name.indexOf("debloat_canopus_gnss_clean_mod-hybrid-os4_code_slim") >= 0) return "稳妥日常 HyperOS 4 杂交仅代码热更（已装 Hybrid 专用）";
       if (name.indexOf("mod-hybrid-private_code_slim") >= 0) return "Hybrid-Private 仅代码热更（已装 Hybrid 专用）";
-      if (name.indexOf("debloat_canopus_gnss_clean_mod") >= 0) return "稳妥日常版（首选）";
-      if (name.indexOf("debloat_canopus_clean_mod") >= 0) return "日常稳定版（无 GNSS）";
+      if (name.indexOf("hrv_debloat_canopus_gnss_clean_mod") >= 0) return "稳妥日常版（首选 · 内置 HRV）";
+      if (name.indexOf("hrv_debloat_canopus_clean_mod") >= 0) return "日常稳定版（无 GNSS · 内置 HRV）";
       if (name.indexOf("hrv_debloat_canopus_gnss_mod-private") >= 0) return "Private 个人定制版";
       if (name.indexOf("hrv_debloat_canopus_gnss_mod") >= 0) return "全功能 HRV 极客版";
       if (name.indexOf("debloat_canopus_gnss_mod") >= 0) return "极客纯净版（500MHz）";

@@ -8,10 +8,10 @@
 
 直接去 [在线下载页 (`/releases/`)](https://canopus-store-o65m.pages.dev/releases/)（国内直连）或 [GitHub Releases](https://github.com/xxvinciaxx/RedmiWatch5-ReserchNote/releases/latest) 下载。**绝大多数人只看下面 3 个推荐版本就够了：**
 
-1. **最稳日常首选（推荐 90% 用户）**：`3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip`
+1. **最稳日常首选（推荐 90% 用户 · 默认内置 HRV）**：`3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod.zip`
    - **特点**：精简多余预装、解除 20 个应用上限、修复第三方软件 GPS 定位、支持手表商店装插件。
    - **为什么推荐**：100% 保留原厂省电调频，没有后台采集和调试服务，**eSIM 信号和续航最稳**。
-2. **想要 HyperOS 4 颜值（稳妥杂交版）**：`3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip`
+2. **想要 HyperOS 4 颜值（稳妥杂交版 · 默认内置 HRV）**：`3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod-hybrid-os4.zip`
    - **特点**：在最稳日常版的基础上，额外换装 HyperOS 4 字体、提示音、充电动画以及全套新版图标，**同样不含耗电后台**。
 3. **想要更跟手流畅（极客流畅版）**：`3.110.078_o65m_debloat_canopus_gnss_mod.zip`
    - **特点**：滑动操作时自动瞬时升频更顺滑（息屏零额外唤醒），并自带按需唤醒的调试桥。
@@ -27,8 +27,8 @@
 
 | 固件包名 | 预装 HRV | 精简预装 | 支持插件商店 | GPS 修复 | 说明与适用人群 |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| `3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip` | 否 | 是 | 是 | 是 | **首选日常版**：最稳、续航最好 |
-| `3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip` | 否 | 是 | 是 | 是 | **日常杂交版**：最稳基底 + HyperOS 4 字体/音效/图标 |
+| `3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod.zip` | **是（默认内置）** | 是 | 是 | 是 | **首选日常版**：最稳、续航最好、默认含低功耗 HRV |
+| `3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod-hybrid-os4.zip` | **是（默认内置）** | 是 | 是 | 是 | **日常杂交版**：最稳基底（内置 HRV）+ HyperOS 4 字体/音效/图标 |
 | `3.110.078_o65m_debloat_canopus_clean_mod.zip` | 否 | 是 | 是 | 否 | 日常稳定版（不含 GPS 修复） |
 | `3.110.078_o65m_debloat_canopus_gnss_mod.zip` | 否 | 是 | 是 | 是 | **极客流畅版**：滑动动态升频 + 调试桥 |
 | `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip` | 是 | 是 | 是 | 是 | **全功能版**：极客版 + 内置 HRV 后台监测 |
@@ -57,6 +57,7 @@
 | **实时液态玻璃** (`frosted_glass v1.1.1`) | 给手表带来类似 HyperOS 4 的实时毛玻璃模糊质感，并开放给桌面浮层和新版健康插件使用 | 轻度（仅亮屏生效） |
 | **VelaMotion 动效引擎** (`motion_vg v0.5.1`) | 给睡眠/压力/呼吸提供 60 帧丝滑弹簧动效卡，并支持可点击交互的顶部灵动胶囊 | 轻度（默认关闭后台事件监听，按需在面板开启） |
 | **通知与灵动胶囊桥** (`notify_bridge v0.1.1`) | 让普通快应用也能定时弹出顶部灵动胶囊、挂实时倒计时，并支持点胶囊直达对应页面（退出快应用依然生效） | 轻度（息屏自动挂起，无后台传感器占用） |
+| **HyperOS 4 核心引擎（四合一 · 仅限 Dangerous）** (`o65m_core v1.0.0`) | **仅限 `hybrid-dangerous` 试验版测试**：将以上三项与 HRV 状态面板合并为单定时器模块；常规固件请继续使用上面独立模块，切勿混装 | 轻度（单 500 ms 亮屏定时器，仅限试验版） |
 | **CPU 频率控制** (`cpu_freq v1.3.1`) | 在手表上直接切换省电 / 均衡 / 流畅档位（注意：`333 MHz` 档仅建议关闭 eSIM 时使用） | 极低（息屏自动挂起） |
 
 > **续航小贴士**：插件并非装得越多越好。上面标为「零待机耗电」的插件可以放心全装；如果近期追求最长待机，建议只装自己真正每天会用的 3–5 个核心插件。

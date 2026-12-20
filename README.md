@@ -1,6 +1,6 @@
 # REDMI Watch 5 eSIM (`o65m`) 强化固件与原生插件生态
 
-> 基于 [sensen1234/RedmiWatch5-ReserchNote](https://github.com/sensen1234/RedmiWatch5-ReserchNote) 持续演进（Apache-2.0），当前主线版本 **`v1.4.19`**。
+> 基于 [sensen1234/RedmiWatch5-ReserchNote](https://github.com/sensen1234/RedmiWatch5-ReserchNote) 持续演进（Apache-2.0），当前主线版本 **`v1.4.21`**。
 >
 > [!WARNING]
 > **仅限 REDMI Watch 5 eSIM（`miwear.watch.o65m`，固件 `3.110.078`）**，蓝牙版或其他型号切勿刷入。`*-dangerous.zip` 仅限作者自测，日常主力表请勿刷入。
@@ -13,11 +13,11 @@
 - **开发计划与进度**：[`https://canopus-store-o65m.pages.dev/roadmap/`](https://canopus-store-o65m.pages.dev/roadmap/)
 - **报 Bug / 提建议（免登录）**：[`https://canopus-store-o65m.pages.dev/feedback/`](https://canopus-store-o65m.pages.dev/feedback/)
 
-## 核心亮点一览（`v1.4.19`）
+## 核心亮点一览（`v1.4.21`）
 
 - **解除限制 + GPS 彻底可用**：应用/表盘安装上限从 20 提升到 256，释放额外可用空间；彻底修复第三方快应用 GPS 搜不到星、海拔不刷新及 eSIM 异常掉线问题。
 - **表端模块商店，一键装原生插件**：刷机后无需电脑，在手表打开「模块商店」即可在线安装和更新各类原生扩展。
-- **HyperOS 4 视觉与健康套件**：可选杂交版换装 OS4 字体、音效、充电动画与全套图标；原生睡眠 / 压力 / 呼吸应用（`v1.2.2`）搭配 60 帧液态玻璃动效，零后台耗电。
+- **全线默认内置低功耗 HRV + HyperOS 4 视觉与健康套件**：从 `v1.4.21` 起停止打包非 HRV 固件，所有固件默认内置低功耗 `hrv_daemon.wasm` 与 `HRV监测` 快应用（可随时关闭）；可选杂交版换装 OS4 字体、音效、充电动画与全套图标，原生睡眠 / 压力 / 呼吸应用（`v1.2.2`）搭配 60 帧液态玻璃动效，零后台耗电（四合一核心引擎 `o65m_core` 仅在 `hybrid-dangerous` 试验版引入，常规变体保持原有模块设计）。
 - **手表看视频 & 录音高速导出**：内置硬件视频播放服务（支持本地 MP4、IPTV 与在线直播流畅播放）；录音机支持直连安卓手机 Termux 高速导出（提速 5–8 倍，支持断点续传）。
 - **防变砖安全模式**：内置开机错峰启动与三连异常重启自动熔断，遇到插件冲突会自动退回纯净原厂系统开机，不会变砖。
 

@@ -419,27 +419,24 @@ def render_release_notes(
 
 ### 中文下载指南（不知道下哪个？看这里）
 
-- **绝大多数用户推荐（最稳 / 省心日常版，不含 HRV）**：下载 `3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip`（精简 + Canopus 插件框架 + 完整 GPS/GNSS 修复，100% 保留原厂 CPU 调频、无调试后门、**未预装 HRV 后台与快应用**，eSIM 与续航最稳）。
-- **想要 HyperOS 4 视听体验的稳妥日常版（不含 HRV）**：下载 `3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip`（在首选日常版基础上集成 HyperOS 4 音效、MiSans v4.009 字体、57 帧充电动画、53 个 OS4 桌面/入口图标（含红米手表 7 q65 原生「活力指标」与「元气值」桌面及应用图标）与 66 个热图标零解压提速；**不含 HRV、无调试后门、100% 原厂调频**）。
-- **折腾 / 追求流畅但不需要 HRV（极客纯净版）**：下载 `3.110.078_o65m_debloat_canopus_gnss_mod.zip`（精简 + Canopus + 完整 GPS/GNSS 修复 + `ui_boost` 500MHz 动态升频 + `boot.sh` 调试钩子，不含 HRV）。
-- **需要 HRV 监测（一步到位预装版）**：下载 `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip`（在极客纯净版基础上**预装独立沙箱 `hrv_daemon.wasm` 后台引擎与 `HRV监测` 快应用**；不再提供 Canopus 后装版 `hrv_engine`）。
-- **HRV 选包与架构说明**：HRV 后台已统一收口至固件预装的独立 `iwasm` 沙箱守护进程 `hrv_daemon.wasm`（原 Canopus `hrv_engine` 模块已正式下线归档，详见 `canopus/modules/hrv-engine-o65m/README.md`）。**需要 HRV 请直接刷文件名含 `_hrv_` 的版本；不需要 HRV 请直接刷不含 `_hrv_` 的版本**（含 `_hrv_` 版本也可通过放置 `/data/no_hrv` 随时关闭）。
+- **绝大多数用户推荐（最稳 / 省心日常版 · 默认内置 HRV）**：下载 `3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod.zip`（精简 + Canopus 插件框架 + 完整 GPS/GNSS 修复 + 低功耗内置 HRV 后台与快应用，100% 保留原厂 CPU 调频、无调试后门，eSIM 与续航最稳）。
+- **想要 HyperOS 4 视听体验的稳妥日常版（默认内置 HRV）**：下载 `3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod-hybrid-os4.zip`（在首选日常版基础上集成 HyperOS 4 音效、MiSans v4.009 字体、57 帧充电动画、53 个 OS4 桌面/入口图标与 66 个热图标零解压提速；无调试后门、100% 原厂调频、默认内置 HRV）。
+- **折腾 / 追求流畅（全功能极客版 · 默认内置 HRV）**：下载 `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip`（精简 + Canopus + 完整 GPS/GNSS 修复 + `ui_boost` 500MHz 动态升频 + `boot.sh` 调试钩子 + 内置 HRV）。
+- **⚠️ 重要变更（停止打包非 HRV 固件）**：**从本版本开始，我们将不再提供非 HRV 固件的打包，所有固件变体均默认内置低功耗 `hrv_daemon.wasm` 独立沙箱与 `HRV监测` 快应用**（经过多轮功耗打磨已不会带来明显续航损失，同时为后续睡眠 HRV 融合提供底层数据支撑；如暂不需要，可在快应用中关闭自动采集或放置 `/data/no_hrv`）。
+- **四合一核心模块（`o65m_core`）仅限 Dangerous 试验**：全新的四合一核心引擎 `o65m_core v1.0.0`（液态玻璃 + 动态胶囊 + 通知桥 + HRV 状态）**仅在 `hybrid-dangerous` 试验版中引入测试**；其余所有日常版、极客版与杂交版均维持原有独立模块设计不变（继续按需安装 `frosted_glass` / `motion_vg` / `notify_bridge`）。
 - **GNSS / 快应用 GPS 修复说明**：所有含 `_gnss_` 的变体均内置 `vela_ap.bin` **快应用 `system.geolocation` 零值过滤修复** + **海拔实时刷新修复**，以及 `vela_sensor.bin` **EPO 辅助定位与 FD 泄漏修复**。
 
 #### 1. 固件包对照表（按需任选一个 `.zip` 刷入即可）
 
 | 文件名 | 预装 HRV (`hrv_daemon`) | 精简预装 | Canopus 插件 | GNSS / GPS 修复 | UI 升频 / 调试钩子 | 适合人群 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| `3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip` | **否**（未装） | 是 | 是 | 是 | 原厂调频 / 无调试 | **首选日常版**：最稳、支持插件与快应用 GPS 修复（不需要 HRV 时首选） |
-| `3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip` | **否**（未装） | 是 | 是 | 是 | 原厂调频 / 无调试 + HyperOS 4 杂交 | **日常版 + HyperOS 4 杂交**：最稳无 HRV 基底 + OS4 音效/字体/充电动画/图标与热图标零解压 |
-| `3.110.078_o65m_debloat_canopus_clean_mod.zip` | **否**（未装） | 是 | 是 | 否 | 原厂调频 / 无调试 | 同上，不需要 GNSS 补丁的稳定版（不含 HRV 后台） |
-| `3.110.078_o65m_debloat_canopus_gnss_mod.zip` | **否**（未装） | 是 | 是 | 是 | 500MHz 动态升频 + 调试钩子 | **极客纯净版**：精简 + Canopus + GPS 修复 + 升频/调试，不含 HRV |
-| `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip` | **是**（已预装） | 是 | 是 | 是 | 500MHz 动态升频 + 调试钩子 | **全功能极客版**：需调频、调试、GPS 修复与内置 HRV 后台 |
-| `3.110.078_o65m_hrv_canopus_gnss_mod.zip` | **是**（已预装） | 否 | 是 | 是 | 500MHz 动态升频 + 调试钩子 | **全功能保留原厂版**：需调频、调试、Canopus、GPS 修复与内置 HRV，但保留全部原厂预装 |
-| `3.110.078_o65m_hrv_debloat_canopus_mod.zip` | **是**（已预装） | 是 | 是 | 否 | 500MHz 动态升频 + 调试钩子 | 极客版（不含 GNSS 补丁，已预装 HRV 后台） |
-| `3.110.078_o65m_hrv_debloat_debug_mod.zip` | **是**（已预装） | 是 | 否 | 否 | 500MHz 动态升频 + 调试钩子 | 仅需精简 + 升频 + `boot.sh` 调试 + 内置 HRV，不用 Canopus |
-| `3.110.078_o65m_debloat_mod.zip` | **否**（未装） | 是 | 否 | 否 | 500MHz 动态升频 / 无调试 | 仅需精简系统 + 滑动升频（不含 HRV 后台） |
-| `3.110.078_o65m_base_mod.zip` | **否**（未装） | 否 | 否 | 否 | 仅基础 AP 补丁 / 无调试 | 保留全部原厂预装与原厂调频（不含 HRV 后台） |
+| `3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod.zip` | **是**（默认内置） | 是 | 是 | 是 | 原厂调频 / 无调试 | **首选日常版**：最稳、支持插件、GPS 修复与内置 HRV |
+| `3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod-hybrid-os4.zip` | **是**（默认内置） | 是 | 是 | 是 | 原厂调频 / 无调试 + HyperOS 4 杂交 | **日常版 + HyperOS 4 杂交**：最稳基底 + OS4 音效/字体/充电动画/图标与热图标零解压 |
+| `3.110.078_o65m_hrv_debloat_canopus_clean_mod.zip` | **是**（默认内置） | 是 | 是 | 否 | 原厂调频 / 无调试 | 同上，不需要 GNSS 补丁的稳定版 |
+| `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip` | **是**（默认内置） | 是 | 是 | 是 | 500MHz 动态升频 + 调试钩子 | **全功能极客版**：需调频、调试、GPS 修复与内置 HRV 后台 |
+| `3.110.078_o65m_hrv_canopus_gnss_mod.zip` | **是**（默认内置） | 否 | 是 | 是 | 500MHz 动态升频 + 调试钩子 | **全功能保留原厂版**：需调频、调试、Canopus、GPS 修复与内置 HRV，但保留全部原厂预装 |
+| `3.110.078_o65m_hrv_debloat_canopus_mod.zip` | **是**（默认内置） | 是 | 是 | 否 | 500MHz 动态升频 + 调试钩子 | 极客版（不含 GNSS 补丁） |
+| `3.110.078_o65m_hrv_debloat_debug_mod.zip` | **是**（默认内置） | 是 | 否 | 否 | 500MHz 动态升频 + 调试钩子 | 仅需精简 + 升频 + `boot.sh` 调试 + 内置 HRV，不用 Canopus |
 | `3.110.078_o65m_hrv_debloat_canopus_gnss_mod-private.zip` | **是**（已预装） | 是 | 是 | 是 | 500MHz 动态升频 + 调试钩子 + 个人定制 | **作者按个人需求定制的开发版**（含骑行心率广播、设置顶栏与指南针快捷入口改动，不一定适合所有人） |
 | `3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-private.zip` | **是**（已预装） | 是 | 是 | 是 | 500MHz 升频 + 调试 + 个人定制 + HyperOS 4 杂交 | **Private 全功能 + HyperOS 4 杂交全优化版** |
 | `3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-dangerous.zip` | **是**（已预装） | **激进精简** | 是 | 是 | **极高风险试验项** | **⚠️ 极高风险 / 激进精简（仅作者自测，普通用户切勿刷入！）** |

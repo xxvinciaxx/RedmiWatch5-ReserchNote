@@ -1,0 +1,948 @@
+/*
+ * core_notify_bridge.inc.c — Embedded Delegated QuickApp Notification & Pill Bridge for o65m_core
+ * Source: notify-bridge-o65m v0.1.1 (unified into o65m_core v1.0.0 with direct C call to mvg_api_show_pill_ex)
+ */
+#ifndef FW_NUTTX_OPENDIR
+#define FW_NUTTX_OPENDIR        UINT32_C(0x605F5D05)
+#endif
+#ifndef FW_NUTTX_READDIR
+#define FW_NUTTX_READDIR        UINT32_C(0x605F5D6D)
+#endif
+#ifndef FW_NUTTX_CLOSEDIR
+#define FW_NUTTX_CLOSEDIR       UINT32_C(0x605F5D41)
+#endif
+#ifndef FW_NUTTX_CLOCK_GETTIME
+#define FW_NUTTX_CLOCK_GETTIME  UINT32_C(0x605C0475)
+#endif
+#ifndef FW_SCREEN_TURN_ON
+#define FW_SCREEN_TURN_ON       UINT32_C(0x60F0BB01)
+#endif
+#ifndef FW_QUICKAPP_LAUNCH_APP
+#define FW_QUICKAPP_LAUNCH_APP  UINT32_C(0x60A49E85)
+#endif
+
+#ifndef CALL_FW
+#define CALL_FW(fn_t, addr) ((fn_t)(uintptr_t)(addr))
+#endif
+
+typedef void *(*fn_opendir_t)(const char *path);
+typedef const uint8_t *(*fn_readdir_t)(void *dirp);
+typedef int (*fn_closedir_t)(void *dirp);
+typedef int (*fn_clock_gettime_t)(uint32_t clk_id, void *ts);
+typedef int (*fn_screen_turn_on_t)(const char *tag, uint32_t source);
+typedef int (*fn_quickapp_launch_app_t)(const char *pkg_name, const uint8_t *fp_20b);
+
+/* NuttX ARMv8-M o65m timespec: 64-bit tv_sec + 32-bit tv_nsec (12 bytes) */
+typedef struct {
+    int64_t tv_sec;
+    int32_t tv_nsec;
+} nb_timespec_t;
+
+/* --------------------------------------------------------------------------
+ * Constants & Quotas
+ * -------------------------------------------------------------------------- */
+#define NB_VERSION_STR          "0.1.1"
+#define NB_QA_FILES_ROOT        "/data/quickapp/files"
+#define NB_GLOBAL_IPC_DIR       "/data/canopus"
+#define NB_CMD_FILENAME         "notify_cmd.json"
+#define NB_STATUS_FILENAME      "notify_status.json"
+#define NB_ACTION_FILENAME      "notify_action.json"
+#define NB_PERSIST_PATH         "/data/canopus/notify_schedules.json"
+#define NB_MVG_ABI_PATH         "/tmp/motion_vg.abi"
+
+#define NB_POLL_MS              500u
+#define NB_SCAN_DIV             8u      /* Full dir scan every ~4.0s */
+#define NB_LIVE_REFRESH_DIV     2u      /* Live pill countdown tick ~1.0s */
+#define NB_SEND_COOLDOWN_MS     1500u
+#define NB_DT_DIR               4u
+
+#define NB_MAX_TASKS            16u
+#define NB_MAX_PER_PKG          4u
+#define NB_MAX_PKG_TRACK        16u
+#define NB_IPC_BUF_SIZE         2048u
+
+#define NB_PKG_MAX              64u
+#define NB_ID_MAX               36u
+#define NB_TITLE_MAX            48u
+#define NB_BODY_MAX             96u
+#define NB_URI_MAX              96u
+#define NB_PARAMS_MAX           256u
+
+enum {
+    NB_ERR_OK       = 0,
+    NB_ERR_PARSE    = 1,
+    NB_ERR_COOLDOWN = 2,
+    NB_ERR_FULL     = 3,
+    NB_ERR_NOTFOUND = 4
+};
+
+enum {
+    NB_KIND_NONE      = 0u,
+    NB_KIND_SCHEDULE  = 1u,
+    NB_KIND_LIVE_DOWN = 2u,
+    NB_KIND_LIVE_UP   = 3u,
+    NB_KIND_LIVE_TEXT = 4u
+};
+
+enum {
+    EV_TEST_PILL = 200,
+    EV_CLEAR_ALL = 201
+};
+
+typedef struct {
+    uint8_t  in_use;
+    uint8_t  kind;
+    uint8_t  wake;
+    uint8_t  vibrate;
+    uint8_t  fired;
+    uint32_t duration_ms;
+    uint32_t accent_rgb;
+    int64_t  start_at;
+    int64_t  fire_at;
+    char     pkg[NB_PKG_MAX];
+    char     id[NB_ID_MAX];
+    char     title[NB_TITLE_MAX];
+    char     body[NB_BODY_MAX];
+    char     finish_title[NB_TITLE_MAX];
+    char     finish_body[NB_BODY_MAX];
+    char     action_uri[NB_URI_MAX];
+    char     action_params[NB_PARAMS_MAX];
+} nb_task_t;
+
+typedef struct {
+    uint8_t  in_use;
+    uint32_t last_seq;
+    uint32_t last_send_ms;
+    char     pkg[NB_PKG_MAX];
+} nb_pkg_state_t;
+
+typedef struct {
+    const struct canopus_context_v1 *ctx;
+    uint8_t        prepared;
+    int32_t        poll_timer_id;
+    uint32_t       tick_count;
+    uint32_t       action_seq;
+    uint32_t       fired_count;
+    uint32_t       tap_count;
+    int32_t        active_pill_id;
+    int32_t        active_pill_task_idx;
+    uint8_t        pill_is_live;
+    nb_task_t      tasks[NB_MAX_TASKS];
+    nb_pkg_state_t pkgs[NB_MAX_PKG_TRACK];
+    /* Snapshot of last displayed pill target for tap-to-launch */
+    char           tap_pkg[NB_PKG_MAX];
+    char           tap_id[NB_ID_MAX];
+    char           tap_uri[NB_URI_MAX];
+    char           tap_params[NB_PARAMS_MAX];
+} nb_state_t;
+
+static nb_state_t g_nb;
+
+/* Static .bss scratch buffers (kept off LVGL timer stack) */
+static char s_ipc_buf[NB_IPC_BUF_SIZE];
+static char s_path_buf[256];
+static char s_out_buf[1024];
+static char s_persist_buf[8192];
+
+/* --------------------------------------------------------------------------
+ * Freestanding string & number helpers (no libc dependency)
+ * -------------------------------------------------------------------------- */
+static uint32_t nb_strlen(const char *s)
+{
+    uint32_t n = 0u;
+    if (!s) return 0u;
+    while (s[n] != '\0') n++;
+    return n;
+}
+
+static int nb_streq(const char *a, const char *b)
+{
+    uint32_t i = 0u;
+    if (!a || !b) return 0;
+    while (a[i] != '\0' && b[i] != '\0') {
+        if (a[i] != b[i]) return 0;
+        i++;
+    }
+    return a[i] == b[i];
+}
+
+static void nb_strcopy(char *dst, uint32_t cap, const char *src)
+{
+    uint32_t i = 0u;
+    if (!dst || cap == 0u) return;
+    if (!src) { dst[0] = '\0'; return; }
+    while (src[i] != '\0' && i + 1u < cap) {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static uint32_t nb_append_str(char *dst, uint32_t pos, uint32_t cap, const char *src)
+{
+    uint32_t i = 0u;
+    if (!dst || cap == 0u || pos >= cap) return pos;
+    if (!src) return pos;
+    while (src[i] != '\0' && pos + 1u < cap) {
+        dst[pos++] = src[i++];
+    }
+    dst[pos] = '\0';
+    return pos;
+}
+
+static uint32_t nb_append_json_escaped(char *dst, uint32_t pos, uint32_t cap, const char *src)
+{
+    uint32_t i = 0u;
+    if (!dst || cap == 0u || pos >= cap || !src) return pos;
+    while (src[i] != '\0' && pos + 2u < cap) {
+        char c = src[i++];
+        if (c == '"' || c == '\\') {
+            dst[pos++] = '\\';
+            dst[pos++] = c;
+        } else if ((uint8_t)c >= 0x20u) {
+            dst[pos++] = c;
+        }
+    }
+    dst[pos] = '\0';
+    return pos;
+}
+
+static uint32_t nb_append_i64(char *dst, uint32_t pos, uint32_t cap, int64_t v)
+{
+    char tmp[24];
+    uint32_t len = 0u;
+    uint64_t uv;
+    if (v < 0) {
+        pos = nb_append_str(dst, pos, cap, "-");
+        uv = (uint64_t)(-(v + 1)) + 1u;
+    } else {
+        uv = (uint64_t)v;
+    }
+    do {
+        tmp[len++] = (char)('0' + (uv % 10u));
+        uv /= 10u;
+    } while (uv > 0u && len < sizeof(tmp));
+    while (len > 0u && pos + 1u < cap) {
+        dst[pos++] = tmp[--len];
+    }
+    if (pos < cap) dst[pos] = '\0';
+    return pos;
+}
+
+static void nb_format_hms(char *dst, uint32_t cap, int64_t secs)
+{
+    uint32_t pos = 0u;
+    uint64_t s = (secs < 0) ? 0u : (uint64_t)secs;
+    uint64_t h = s / 3600u;
+    uint64_t m = (s % 3600u) / 60u;
+    uint64_t r = s % 60u;
+    if (h > 0u) {
+        if (h < 10u) pos = nb_append_str(dst, pos, cap, "0");
+        pos = nb_append_i64(dst, pos, cap, (int64_t)h);
+        pos = nb_append_str(dst, pos, cap, ":");
+    }
+    if (m < 10u) pos = nb_append_str(dst, pos, cap, "0");
+    pos = nb_append_i64(dst, pos, cap, (int64_t)m);
+    pos = nb_append_str(dst, pos, cap, ":");
+    if (r < 10u) pos = nb_append_str(dst, pos, cap, "0");
+    (void)nb_append_i64(dst, pos, cap, (int64_t)r);
+}
+
+static int64_t nb_realtime_sec(void)
+{
+    nb_timespec_t ts;
+    ts.tv_sec = 0;
+    ts.tv_nsec = 0;
+    (void)CALL_FW(fn_clock_gettime_t, FW_NUTTX_CLOCK_GETTIME)(0u, &ts);
+    return ts.tv_sec;
+}
+
+static uint32_t nb_mono_ms(void)
+{
+    if (g_nb.ctx && g_nb.ctx->time && g_nb.ctx->time->monotonic_ms) {
+        return g_nb.ctx->time->monotonic_ms(g_nb.ctx);
+    }
+    return g_nb.tick_count * NB_POLL_MS;
+}
+
+/* --------------------------------------------------------------------------
+ * Minimal JSON key extractor (zero dynamic allocation)
+ * -------------------------------------------------------------------------- */
+static const char *nb_json_find_val(const char *json, const char *key)
+{
+    uint32_t klen = nb_strlen(key);
+    const char *p = json;
+    if (!json || !key || klen == 0u) return 0;
+    while (*p != '\0') {
+        if (*p == '"') {
+            const char *ks = p + 1;
+            uint32_t i = 0u;
+            while (i < klen && ks[i] == key[i]) i++;
+            if (i == klen && ks[i] == '"') {
+                const char *q = ks + i + 1;
+                while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++;
+                if (*q == ':') {
+                    q++;
+                    while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++;
+                    return q;
+                }
+            }
+            /* Skip rest of string */
+            p++;
+            while (*p != '\0' && *p != '"') {
+                if (*p == '\\' && p[1] != '\0') p += 2;
+                else p++;
+            }
+        }
+        if (*p != '\0') p++;
+    }
+    return 0;
+}
+
+static int nb_json_get_str(const char *json, const char *key, char *out, uint32_t cap)
+{
+    const char *v = nb_json_find_val(json, key);
+    uint32_t i = 0u;
+    if (!out || cap == 0u) return 0;
+    out[0] = '\0';
+    if (!v || *v != '"') return 0;
+    v++;
+    while (*v != '\0' && *v != '"' && i + 1u < cap) {
+        if (*v == '\\' && v[1] != '\0') {
+            v++;
+            if (*v == 'n') out[i++] = ' ';
+            else out[i++] = *v;
+            v++;
+        } else {
+            out[i++] = *v++;
+        }
+    }
+    out[i] = '\0';
+    return 1;
+}
+
+static int nb_json_get_i64(const char *json, const char *key, int64_t *out)
+{
+    const char *v = nb_json_find_val(json, key);
+    int neg = 0;
+    int64_t acc = 0;
+    if (!v || !out) return 0;
+    if (*v == '-') { neg = 1; v++; }
+    if (*v < '0' || *v > '9') return 0;
+    while (*v >= '0' && *v <= '9') {
+        acc = acc * 10 + (*v - '0');
+        v++;
+    }
+    *out = neg ? -acc : acc;
+    return 1;
+}
+
+static int nb_json_get_bool(const char *json, const char *key, uint8_t def_val)
+{
+    const char *v = nb_json_find_val(json, key);
+    if (!v) return def_val;
+    if (v[0] == 't' || v[0] == '1') return 1u;
+    if (v[0] == 'f' || v[0] == '0') return 0u;
+    return def_val;
+}
+
+static int nb_json_get_raw_obj(const char *json, const char *key, char *out, uint32_t cap)
+{
+    const char *v = nb_json_find_val(json, key);
+    uint32_t i = 0u;
+    int depth = 0;
+    uint8_t in_str = 0u;
+    if (!out || cap == 0u) return 0;
+    out[0] = '\0';
+    if (!v || *v != '{') return 0;
+    while (*v != '\0' && i + 1u < cap) {
+        char c = *v++;
+        out[i++] = c;
+        if (c == '"' && (i < 2u || out[i - 2u] != '\\')) {
+            in_str = (uint8_t)(!in_str);
+        } else if (!in_str) {
+            if (c == '{') depth++;
+            else if (c == '}') {
+                depth--;
+                if (depth == 0) break;
+            }
+        }
+    }
+    out[i] = '\0';
+    return (depth == 0 && i >= 2u);
+}
+
+/* --------------------------------------------------------------------------
+ * File helpers via Canopus ctx->fs
+ * -------------------------------------------------------------------------- */
+static int32_t nb_read_file(const char *path, char *buf, uint32_t cap)
+{
+    const struct canopus_context_v1 *ctx = g_nb.ctx;
+    int32_t fd, n;
+    if (!ctx || !ctx->fs || !buf || cap < 2u) return -1;
+    fd = ctx->fs->open(ctx, path, CANOPUS_FS_READ);
+    if (fd < 0) return -1;
+    n = ctx->fs->read(ctx, fd, buf, cap - 1u);
+    (void)ctx->fs->close(ctx, fd);
+    if (n < 0) return -1;
+    buf[n] = '\0';
+    return n;
+}
+
+static int32_t nb_write_file(const char *path, const char *data, uint32_t len)
+{
+    const struct canopus_context_v1 *ctx = g_nb.ctx;
+    int32_t fd, w;
+    if (!ctx || !ctx->fs || !data) return -1;
+    fd = ctx->fs->open(ctx, path, CANOPUS_FS_WRITE | CANOPUS_FS_CREATE | CANOPUS_FS_TRUNC);
+    if (fd < 0) return -1;
+    w = ctx->fs->write(ctx, fd, data, len);
+    (void)ctx->fs->close(ctx, fd);
+    return (w == (int32_t)len) ? 0 : -1;
+}
+
+/* --------------------------------------------------------------------------
+ * Discover motion_vg ABI (/tmp/motion_vg.abi stores 8-hex-digit pointer)
+ * -------------------------------------------------------------------------- */
+static const o65m_mvg_api_v1_t *nb_discover_mvg(void)
+{
+    return &s_mvg_api_v1;
+}
+
+/* --------------------------------------------------------------------------
+ * Tap-to-launch QuickApp route handoff (UI thread)
+ * -------------------------------------------------------------------------- */
+static void nb_on_pill_event(uint32_t pill_id, uint32_t event, void *user_data)
+{
+    uint32_t pos = 0u;
+    (void)user_data;
+
+    if ((int32_t)pill_id == g_nb.active_pill_id) {
+        g_nb.active_pill_id = -1;
+        g_nb.active_pill_task_idx = -1;
+        g_nb.pill_is_live = 0u;
+    }
+    if (event != O65M_MVG_PILL_EV_TAP) return;
+    if (g_nb.tap_pkg[0] == '\0' || nb_streq(g_nb.tap_pkg, "global")) return;
+
+    g_nb.tap_count++;
+    g_nb.action_seq++;
+
+    /* 1) Write Launch Intent file into target QuickApp sandbox */
+    pos = nb_append_str(s_path_buf, 0u, sizeof(s_path_buf), NB_QA_FILES_ROOT "/");
+    pos = nb_append_str(s_path_buf, pos, sizeof(s_path_buf), g_nb.tap_pkg);
+    (void)nb_append_str(s_path_buf, pos, sizeof(s_path_buf), "/" NB_ACTION_FILENAME);
+
+    pos = 0u;
+    pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), "{\"actionSeq\":");
+    pos = nb_append_i64(s_out_buf, pos, sizeof(s_out_buf), (int64_t)g_nb.action_seq);
+    pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), ",\"id\":\"");
+    pos = nb_append_json_escaped(s_out_buf, pos, sizeof(s_out_buf), g_nb.tap_id);
+    pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), "\",\"uri\":\"");
+    pos = nb_append_json_escaped(s_out_buf, pos, sizeof(s_out_buf), g_nb.tap_uri);
+    pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), "\",\"params\":");
+    if (g_nb.tap_params[0] == '{') {
+        pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), g_nb.tap_params);
+    } else {
+        pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), "{}");
+    }
+    pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), ",\"clickedAt\":");
+    pos = nb_append_i64(s_out_buf, pos, sizeof(s_out_buf), nb_realtime_sec());
+    pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), "}\n");
+    (void)nb_write_file(s_path_buf, s_out_buf, pos);
+
+    /* 2) Invoke native quickapp_launch_app(pkg, NULL) on UI thread */
+    (void)CALL_FW(fn_quickapp_launch_app_t, FW_QUICKAPP_LAUNCH_APP)(g_nb.tap_pkg, 0);
+}
+
+static void nb_present_pill(const char *pkg, const char *id,
+                            const char *title, const char *subtitle,
+                            const char *uri, const char *params,
+                            uint32_t duration_ms, uint32_t accent_rgb,
+                            uint8_t wake, uint8_t is_live, int32_t task_idx)
+{
+    const o65m_mvg_api_v1_t *mvg = nb_discover_mvg();
+
+    nb_strcopy(g_nb.tap_pkg, sizeof(g_nb.tap_pkg), pkg);
+    nb_strcopy(g_nb.tap_id, sizeof(g_nb.tap_id), id);
+    nb_strcopy(g_nb.tap_uri, sizeof(g_nb.tap_uri), uri);
+    nb_strcopy(g_nb.tap_params, sizeof(g_nb.tap_params), params);
+
+    if (wake) {
+        (void)CALL_FW(fn_screen_turn_on_t, FW_SCREEN_TURN_ON)("notify_bridge", 26u);
+    }
+
+    if (mvg && (mvg && mvg->show_pill_ex)) {
+        o65m_mvg_pill_opts_t opts;
+        opts.title       = title;
+        opts.subtitle    = (subtitle && subtitle[0] != '\0') ? subtitle : 0;
+        opts.duration_ms = duration_ms;
+        opts.accent_rgb  = accent_rgb;
+        opts.cb          = nb_on_pill_event;
+        opts.user_data   = 0;
+        g_nb.active_pill_id = mvg->show_pill_ex(&opts);
+        g_nb.active_pill_task_idx = task_idx;
+        g_nb.pill_is_live = is_live;
+        return;
+    }
+
+    /* Graceful fallback 1: legacy motion_vg show_pill(text, ms) */
+    if (mvg && mvg->show_pill) {
+        static char s_legacy[128];
+        uint32_t p = nb_append_str(s_legacy, 0u, sizeof(s_legacy), title);
+        if (subtitle && subtitle[0] != '\0') {
+            p = nb_append_str(s_legacy, p, sizeof(s_legacy), " · ");
+            (void)nb_append_str(s_legacy, p, sizeof(s_legacy), subtitle);
+        }
+        (void)mvg->show_pill(s_legacy, duration_ms ? duration_ms : 5000u);
+        return;
+    }
+
+    /* Graceful fallback 2: Canopus host system notification */
+    if (g_nb.ctx && g_nb.ctx->notify && g_nb.ctx->notify->post) {
+        (void)g_nb.ctx->notify->post(g_nb.ctx, title, subtitle ? subtitle : "");
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * Task table & persistence
+ * -------------------------------------------------------------------------- */
+static uint32_t nb_count_active_tasks(const char *pkg_filter)
+{
+    uint32_t i, cnt = 0u;
+    for (i = 0u; i < NB_MAX_TASKS; i++) {
+        if (!g_nb.tasks[i].in_use) continue;
+        if (pkg_filter && !nb_streq(g_nb.tasks[i].pkg, pkg_filter)) continue;
+        cnt++;
+    }
+    return cnt;
+}
+
+static int32_t nb_find_or_alloc_task(const char *pkg, const char *id)
+{
+    uint32_t i;
+    int32_t free_idx = -1;
+    for (i = 0u; i < NB_MAX_TASKS; i++) {
+        if (g_nb.tasks[i].in_use) {
+            if (nb_streq(g_nb.tasks[i].pkg, pkg) && nb_streq(g_nb.tasks[i].id, id)) {
+                return (int32_t)i;
+            }
+        } else if (free_idx < 0) {
+            free_idx = (int32_t)i;
+        }
+    }
+    if (free_idx < 0) return -1;
+    if (nb_count_active_tasks(pkg) >= NB_MAX_PER_PKG) return -1;
+    return free_idx;
+}
+
+static void nb_persist_save(void)
+{
+    uint32_t i, pos = 0u;
+    for (i = 0u; i < NB_MAX_TASKS; i++) {
+        const nb_task_t *t = &g_nb.tasks[i];
+        if (!t->in_use) continue;
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), "{\"pkg\":\"");
+        pos = nb_append_json_escaped(s_persist_buf, pos, sizeof(s_persist_buf), t->pkg);
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), "\",\"id\":\"");
+        pos = nb_append_json_escaped(s_persist_buf, pos, sizeof(s_persist_buf), t->id);
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), "\",\"kind\":");
+        pos = nb_append_i64(s_persist_buf, pos, sizeof(s_persist_buf), (int64_t)t->kind);
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), ",\"startAt\":");
+        pos = nb_append_i64(s_persist_buf, pos, sizeof(s_persist_buf), t->start_at);
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), ",\"fireAt\":");
+        pos = nb_append_i64(s_persist_buf, pos, sizeof(s_persist_buf), t->fire_at);
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), ",\"durationMs\":");
+        pos = nb_append_i64(s_persist_buf, pos, sizeof(s_persist_buf), (int64_t)t->duration_ms);
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), ",\"wake\":");
+        pos = nb_append_i64(s_persist_buf, pos, sizeof(s_persist_buf), (int64_t)t->wake);
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), ",\"title\":\"");
+        pos = nb_append_json_escaped(s_persist_buf, pos, sizeof(s_persist_buf), t->title);
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), "\",\"body\":\"");
+        pos = nb_append_json_escaped(s_persist_buf, pos, sizeof(s_persist_buf), t->body);
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), "\",\"uri\":\"");
+        pos = nb_append_json_escaped(s_persist_buf, pos, sizeof(s_persist_buf), t->action_uri);
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), "\"}\n");
+    }
+    (void)nb_write_file(NB_PERSIST_PATH, s_persist_buf, pos);
+}
+
+static void nb_persist_load(void)
+{
+    int32_t n = nb_read_file(NB_PERSIST_PATH, s_persist_buf, sizeof(s_persist_buf));
+    char *line = s_persist_buf;
+    if (n <= 0) return;
+
+    while (*line != '\0') {
+        char *nl = line;
+        while (*nl != '\0' && *nl != '\n') nl++;
+        if (*nl == '\n') *nl++ = '\0';
+        if (line[0] == '{') {
+            char pkg[NB_PKG_MAX], id[NB_ID_MAX];
+            int64_t kind = 0, start_at = 0, fire_at = 0, dur = 6000;
+            if (nb_json_get_str(line, "pkg", pkg, sizeof(pkg)) &&
+                nb_json_get_str(line, "id", id, sizeof(id)) &&
+                nb_json_get_i64(line, "kind", &kind)) {
+                int32_t idx = nb_find_or_alloc_task(pkg, id);
+                if (idx >= 0) {
+                    nb_task_t *t = &g_nb.tasks[idx];
+                    t->in_use = 1u;
+                    t->kind = (uint8_t)kind;
+                    t->fired = 0u;
+                    (void)nb_json_get_i64(line, "startAt", &start_at);
+                    (void)nb_json_get_i64(line, "fireAt", &fire_at);
+                    (void)nb_json_get_i64(line, "durationMs", &dur);
+                    t->start_at = start_at;
+                    t->fire_at = fire_at;
+                    t->duration_ms = (uint32_t)dur;
+                    t->wake = (uint8_t)nb_json_get_bool(line, "wake", 1u);
+                    t->vibrate = 1u;
+                    nb_strcopy(t->pkg, sizeof(t->pkg), pkg);
+                    nb_strcopy(t->id, sizeof(t->id), id);
+                    (void)nb_json_get_str(line, "title", t->title, sizeof(t->title));
+                    (void)nb_json_get_str(line, "body", t->body, sizeof(t->body));
+                    (void)nb_json_get_str(line, "uri", t->action_uri, sizeof(t->action_uri));
+                    t->action_params[0] = '\0';
+                }
+            }
+        }
+        line = nl;
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * Per-package state & status reply
+ * -------------------------------------------------------------------------- */
+static nb_pkg_state_t *nb_get_pkg_state(const char *pkg)
+{
+    uint32_t i;
+    nb_pkg_state_t *empty = 0;
+    for (i = 0u; i < NB_MAX_PKG_TRACK; i++) {
+        if (g_nb.pkgs[i].in_use) {
+            if (nb_streq(g_nb.pkgs[i].pkg, pkg)) return &g_nb.pkgs[i];
+        } else if (!empty) {
+            empty = &g_nb.pkgs[i];
+        }
+    }
+    if (empty) {
+        empty->in_use = 1u;
+        empty->last_seq = 0u;
+        empty->last_send_ms = 0u;
+        nb_strcopy(empty->pkg, sizeof(empty->pkg), pkg);
+    }
+    return empty;
+}
+
+static void nb_write_status(const char *dir, uint32_t seq, int code, const char *op)
+{
+    const o65m_mvg_api_v1_t *mvg = nb_discover_mvg();
+    uint32_t pos = 0u;
+    pos = nb_append_str(s_path_buf, 0u, sizeof(s_path_buf), dir);
+    (void)nb_append_str(s_path_buf, pos, sizeof(s_path_buf), "/" NB_STATUS_FILENAME);
+
+    pos = 0u;
+    pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), code == 0 ? "{\"ok\":true" : "{\"ok\":false");
+    pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), ",\"seq\":");
+    pos = nb_append_i64(s_out_buf, pos, sizeof(s_out_buf), (int64_t)seq);
+    pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), ",\"code\":");
+    pos = nb_append_i64(s_out_buf, pos, sizeof(s_out_buf), (int64_t)code);
+    pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), ",\"op\":\"");
+    pos = nb_append_json_escaped(s_out_buf, pos, sizeof(s_out_buf), op ? op : "");
+    pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), "\",\"activeCount\":");
+    pos = nb_append_i64(s_out_buf, pos, sizeof(s_out_buf), (int64_t)nb_count_active_tasks(0));
+    pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), ",\"pillEx\":");
+    pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf),
+                        (mvg && (mvg && mvg->show_pill_ex)) ? "true" : "false");
+    pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), ",\"version\":\"" NB_VERSION_STR "\"}\n");
+    (void)nb_write_file(s_path_buf, s_out_buf, pos);
+}
+
+/* --------------------------------------------------------------------------
+ * IPC command processor
+ * -------------------------------------------------------------------------- */
+static int nb_consume_dir(const char *dir, const char *pkg)
+{
+    uint32_t pos = 0u;
+    int32_t n;
+    int64_t seq64 = 0;
+    char op[24];
+    char id[NB_ID_MAX];
+    nb_pkg_state_t *ps;
+
+    pos = nb_append_str(s_path_buf, 0u, sizeof(s_path_buf), dir);
+    (void)nb_append_str(s_path_buf, pos, sizeof(s_path_buf), "/" NB_CMD_FILENAME);
+
+    n = nb_read_file(s_path_buf, s_ipc_buf, sizeof(s_ipc_buf));
+    if (n <= 2) return 0;
+
+    if (!nb_json_get_i64(s_ipc_buf, "seq", &seq64) || seq64 <= 0) return 0;
+    ps = nb_get_pkg_state(pkg);
+    if (!ps || (uint32_t)seq64 <= ps->last_seq) return 0;
+    ps->last_seq = (uint32_t)seq64;
+
+    if (!nb_json_get_str(s_ipc_buf, "op", op, sizeof(op))) {
+        nb_write_status(dir, (uint32_t)seq64, NB_ERR_PARSE, "");
+        return 1;
+    }
+
+    if (nb_streq(op, "probe")) {
+        nb_write_status(dir, (uint32_t)seq64, NB_ERR_OK, op);
+        return 1;
+    }
+
+    if (!nb_json_get_str(s_ipc_buf, "id", id, sizeof(id)) || id[0] == '\0') {
+        nb_write_status(dir, (uint32_t)seq64, NB_ERR_PARSE, op);
+        return 1;
+    }
+
+    if (nb_streq(op, "cancel") || nb_streq(op, "live_end")) {
+        uint32_t i, removed = 0u;
+        const o65m_mvg_api_v1_t *mvg = nb_discover_mvg();
+        for (i = 0u; i < NB_MAX_TASKS; i++) {
+            if (!g_nb.tasks[i].in_use) continue;
+            if (!nb_streq(g_nb.tasks[i].pkg, pkg)) continue;
+            if (nb_streq(id, "*") || nb_streq(g_nb.tasks[i].id, id)) {
+                g_nb.tasks[i].in_use = 0u;
+                removed++;
+                if (g_nb.active_pill_task_idx == (int32_t)i && g_nb.active_pill_id > 0) {
+                    if (mvg && (mvg && mvg->show_pill_ex)) {
+                        (void)mvg->dismiss_pill((uint32_t)g_nb.active_pill_id);
+                    }
+                    g_nb.active_pill_id = -1;
+                    g_nb.active_pill_task_idx = -1;
+                    g_nb.pill_is_live = 0u;
+                }
+            }
+        }
+        if (removed > 0u) nb_persist_save();
+        nb_write_status(dir, (uint32_t)seq64, removed > 0u ? NB_ERR_OK : NB_ERR_NOTFOUND, op);
+        return 1;
+    }
+
+    if (nb_streq(op, "send")) {
+        uint32_t now_ms = nb_mono_ms();
+        char title[NB_TITLE_MAX], body[NB_BODY_MAX], uri[NB_URI_MAX], params[NB_PARAMS_MAX];
+        int64_t dur = 5000, accent = 0;
+        if (ps->last_send_ms != 0u && (uint32_t)(now_ms - ps->last_send_ms) < NB_SEND_COOLDOWN_MS) {
+            nb_write_status(dir, (uint32_t)seq64, NB_ERR_COOLDOWN, op);
+            return 1;
+        }
+        ps->last_send_ms = now_ms;
+        (void)nb_json_get_str(s_ipc_buf, "title", title, sizeof(title));
+        (void)nb_json_get_str(s_ipc_buf, "body", body, sizeof(body));
+        (void)nb_json_get_str(s_ipc_buf, "uri", uri, sizeof(uri));
+        (void)nb_json_get_raw_obj(s_ipc_buf, "params", params, sizeof(params));
+        (void)nb_json_get_i64(s_ipc_buf, "durationMs", &dur);
+        (void)nb_json_get_i64(s_ipc_buf, "accentRgb", &accent);
+        nb_present_pill(pkg, id, title[0] ? title : pkg, body, uri, params,
+                        (uint32_t)dur, (uint32_t)accent,
+                        (uint8_t)nb_json_get_bool(s_ipc_buf, "wake", 1u), 0u, -1);
+        g_nb.fired_count++;
+        nb_write_status(dir, (uint32_t)seq64, NB_ERR_OK, op);
+        return 1;
+    }
+
+    if (nb_streq(op, "schedule") || nb_streq(op, "live_start") || nb_streq(op, "live_update")) {
+        int32_t idx = nb_find_or_alloc_task(pkg, id);
+        nb_task_t *t;
+        int64_t now_sec = nb_realtime_sec();
+        int64_t val = 0;
+        char mode[16];
+
+        if (idx < 0) {
+            nb_write_status(dir, (uint32_t)seq64, NB_ERR_FULL, op);
+            return 1;
+        }
+        t = &g_nb.tasks[idx];
+        if (nb_streq(op, "live_update")) {
+            if (!t->in_use) {
+                nb_write_status(dir, (uint32_t)seq64, NB_ERR_NOTFOUND, op);
+                return 1;
+            }
+            (void)nb_json_get_str(s_ipc_buf, "title", t->title, sizeof(t->title));
+            (void)nb_json_get_str(s_ipc_buf, "body", t->body, sizeof(t->body));
+            if (g_nb.active_pill_task_idx == idx && g_nb.active_pill_id > 0) {
+                const o65m_mvg_api_v1_t *mvg = nb_discover_mvg();
+                if (mvg && (mvg && mvg->show_pill_ex)) {
+                    (void)mvg->update_pill_text((uint32_t)g_nb.active_pill_id, t->title, t->body);
+                }
+            }
+            nb_persist_save();
+            nb_write_status(dir, (uint32_t)seq64, NB_ERR_OK, op);
+            return 1;
+        }
+
+        t->in_use = 1u;
+        t->fired = 0u;
+        nb_strcopy(t->pkg, sizeof(t->pkg), pkg);
+        nb_strcopy(t->id, sizeof(t->id), id);
+        (void)nb_json_get_str(s_ipc_buf, "title", t->title, sizeof(t->title));
+        (void)nb_json_get_str(s_ipc_buf, "body", t->body, sizeof(t->body));
+        (void)nb_json_get_str(s_ipc_buf, "finishTitle", t->finish_title, sizeof(t->finish_title));
+        (void)nb_json_get_str(s_ipc_buf, "finishBody", t->finish_body, sizeof(t->finish_body));
+        (void)nb_json_get_str(s_ipc_buf, "uri", t->action_uri, sizeof(t->action_uri));
+        (void)nb_json_get_raw_obj(s_ipc_buf, "params", t->action_params, sizeof(t->action_params));
+        t->wake = (uint8_t)nb_json_get_bool(s_ipc_buf, "wake", 1u);
+        t->vibrate = (uint8_t)nb_json_get_bool(s_ipc_buf, "vibrate", 1u);
+        t->duration_ms = nb_json_get_i64(s_ipc_buf, "durationMs", &val) ? (uint32_t)val : 8000u;
+        t->accent_rgb = nb_json_get_i64(s_ipc_buf, "accentRgb", &val) ? (uint32_t)val : 0u;
+
+        if (nb_streq(op, "schedule")) {
+            t->kind = NB_KIND_SCHEDULE;
+            t->start_at = now_sec;
+            if (nb_json_get_i64(s_ipc_buf, "fireAt", &val)) {
+                t->fire_at = val;
+            } else if (nb_json_get_i64(s_ipc_buf, "delaySec", &val)) {
+                t->fire_at = now_sec + val;
+            } else {
+                t->fire_at = now_sec + 5;
+            }
+        } else {
+            (void)nb_json_get_str(s_ipc_buf, "mode", mode, sizeof(mode));
+            t->start_at = nb_json_get_i64(s_ipc_buf, "startAt", &val) ? val : now_sec;
+            if (nb_streq(mode, "stopwatch")) {
+                t->kind = NB_KIND_LIVE_UP;
+                t->fire_at = 0;
+            } else if (nb_streq(mode, "text")) {
+                t->kind = NB_KIND_LIVE_TEXT;
+                t->fire_at = 0;
+            } else {
+                t->kind = NB_KIND_LIVE_DOWN;
+                t->fire_at = nb_json_get_i64(s_ipc_buf, "endAt", &val) ? val : (now_sec + 60);
+            }
+            /* Show persistent live pill immediately */
+            {
+                char sub[32];
+                if (t->kind == NB_KIND_LIVE_DOWN) {
+                    nb_format_hms(sub, sizeof(sub), t->fire_at - now_sec);
+                } else if (t->kind == NB_KIND_LIVE_UP) {
+                    nb_format_hms(sub, sizeof(sub), now_sec - t->start_at);
+                } else {
+                    nb_strcopy(sub, sizeof(sub), t->body);
+                }
+                nb_present_pill(t->pkg, t->id, t->title[0] ? t->title : t->pkg, sub,
+                                t->action_uri, t->action_params, 0u, t->accent_rgb, 0u, 1u, idx);
+            }
+        }
+        nb_persist_save();
+        nb_write_status(dir, (uint32_t)seq64, NB_ERR_OK, op);
+        return 1;
+    }
+
+    nb_write_status(dir, (uint32_t)seq64, NB_ERR_PARSE, op);
+    return 1;
+}
+
+/* --------------------------------------------------------------------------
+ * Periodic tick: scan IPC + evaluate CLOCK_REALTIME schedules & live pills
+ * -------------------------------------------------------------------------- */
+static void nb_on_poll_tick(const struct canopus_context_v1 *ctx,
+                            int32_t timer_id, void *user_data)
+{
+    uint32_t i;
+    int64_t now_sec;
+    uint8_t dirty = 0u;
+    (void)ctx;
+    (void)timer_id;
+    (void)user_data;
+
+    g_nb.tick_count++;
+
+    /* 1) Poll global IPC dir and tracked QuickApp dirs */
+    (void)nb_consume_dir(NB_GLOBAL_IPC_DIR, "global");
+    if ((g_nb.tick_count % NB_SCAN_DIV) == 0u) {
+        void *d = CALL_FW(fn_opendir_t, FW_NUTTX_OPENDIR)(NB_QA_FILES_ROOT);
+        if (d) {
+            const uint8_t *ent;
+            uint32_t guard = 0u;
+            while (guard < 64u && (ent = CALL_FW(fn_readdir_t, FW_NUTTX_READDIR)(d)) != 0) {
+                /* NuttX struct dirent: d_type at +0, d_name at +1 */
+                uint8_t dtype = ent[0];
+                const char *name = (const char *)(ent + 1);
+                guard++;
+                if (name[0] == '\0' || name[0] == '.') continue;
+                if (dtype != 0u && dtype != NB_DT_DIR) continue;
+                {
+                    char pkg_dir[160];
+                    uint32_t p = nb_append_str(pkg_dir, 0u, sizeof(pkg_dir), NB_QA_FILES_ROOT "/");
+                    (void)nb_append_str(pkg_dir, p, sizeof(pkg_dir), name);
+                    if (nb_consume_dir(pkg_dir, name)) break;
+                }
+            }
+            (void)CALL_FW(fn_closedir_t, FW_NUTTX_CLOSEDIR)(d);
+        }
+    }
+
+    /* 2) Evaluate CLOCK_REALTIME schedules & refresh live countdown pill */
+    now_sec = nb_realtime_sec();
+    for (i = 0u; i < NB_MAX_TASKS; i++) {
+        nb_task_t *t = &g_nb.tasks[i];
+        if (!t->in_use) continue;
+
+        if (t->kind == NB_KIND_SCHEDULE && now_sec >= t->fire_at) {
+            nb_present_pill(t->pkg, t->id, t->title[0] ? t->title : t->pkg, t->body,
+                            t->action_uri, t->action_params, t->duration_ms, t->accent_rgb,
+                            t->wake, 0u, -1);
+            t->in_use = 0u;
+            g_nb.fired_count++;
+            dirty = 1u;
+        } else if (t->kind == NB_KIND_LIVE_DOWN && now_sec >= t->fire_at) {
+            const char *ft = t->finish_title[0] ? t->finish_title : t->title;
+            const char *fb = t->finish_body[0] ? t->finish_body : "计时结束";
+            nb_present_pill(t->pkg, t->id, ft[0] ? ft : t->pkg, fb,
+                            t->action_uri, t->action_params, t->duration_ms, t->accent_rgb,
+                            t->wake, 0u, -1);
+            t->in_use = 0u;
+            g_nb.fired_count++;
+            dirty = 1u;
+        } else if ((g_nb.tick_count % NB_LIVE_REFRESH_DIV) == 0u &&
+                   g_nb.active_pill_task_idx == (int32_t)i &&
+                   g_nb.active_pill_id > 0 &&
+                   (t->kind == NB_KIND_LIVE_DOWN || t->kind == NB_KIND_LIVE_UP)) {
+            const o65m_mvg_api_v1_t *mvg = nb_discover_mvg();
+            if (mvg && (mvg && mvg->show_pill_ex)) {
+                char sub[32];
+                int64_t val = (t->kind == NB_KIND_LIVE_DOWN) ? (t->fire_at - now_sec) : (now_sec - t->start_at);
+                nb_format_hms(sub, sizeof(sub), val);
+                (void)mvg->update_pill_text((uint32_t)g_nb.active_pill_id, t->title, sub);
+            }
+        }
+    }
+    if (dirty) nb_persist_save();
+}
+
+
+static void nb_subsys_ensure_init(const struct canopus_context_v1 *ctx)
+{
+    if (!g_nb.prepared) {
+        g_nb.poll_timer_id = -1;
+        g_nb.active_pill_id = -1;
+        g_nb.active_pill_task_idx = -1;
+        g_nb.prepared = 1u;
+    }
+    g_nb.ctx = ctx;
+}
+
+static void nb_subsys_activate(const struct canopus_context_v1 *ctx)
+{
+    nb_subsys_ensure_init(ctx);
+    nb_persist_load();
+}
+
+static void nb_subsys_deactivate(const struct canopus_context_v1 *ctx)
+{
+    (void)ctx;
+    nb_persist_save();
+}
+
+static void nb_subsys_tick(const struct canopus_context_v1 *ctx)
+{
+    nb_on_poll_tick(ctx, 0, (void *)0);
+}
+
+static void nb_subsys_clear_all(void)
+{
+    uint32_t i;
+    for (i = 0u; i < NB_MAX_TASKS; i++) g_nb.tasks[i].in_use = 0u;
+    nb_persist_save();
+}

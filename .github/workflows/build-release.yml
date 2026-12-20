@@ -162,12 +162,12 @@ jobs:
           if [ -n "$Q65_URL" ]; then
             EXTRA_ARGS+=(--q65-url "$Q65_URL")
           fi
-          # 1) Build public stable HyperOS 4 hybrid clean variant (debloat + Canopus + GNSS, no HRV / no debug / stock CPU)
+          # 1) Build public stable HyperOS 4 hybrid clean variant (debloat + Canopus + GNSS + built-in HRV, no debug / stock CPU)
           python3 scripts/build_hybrid_private.py \
-            --private-zip out/3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip \
+            --private-zip out/3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod.zip \
             --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
             --q65 .cache/hyperos4_q65/q65_fw.bin \
-            --output out/3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip \
+            --output out/3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod-hybrid-os4.zip \
             --no-externalize-breath \
             "${EXTRA_ARGS[@]}"
           # 2) Keep hybrid-private conservative (built-in breath.res + proven 66 hot UI icons)
@@ -291,6 +291,8 @@ jobs:
           test -f "release_assets/frosted_glass-${FROSTED_GLASS_VER}.canopus"
           MOTION_VG_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/motion-vg-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/motion_vg-${MOTION_VG_VER}.canopus"
+          O65M_CORE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/o65m-core-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          test -f "release_assets/o65m_core-${O65M_CORE_VER}.canopus"
           SLEEP_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/sleep-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/sleep_h4-${SLEEP_H4_VER}.canopus"
           PRESSURE_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/pressure-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
@@ -632,6 +634,12 @@ jobs:
           "$CANOPUS_BIN" build --manifest canopus/modules/motion-vg-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/motion-vg-o65m/Canopus.toml \
             --output "out_canopus/motion_vg-${MOTION_VG_VER}.canopus"
+          # Dangerous-only experimental unified core module (regular variants keep standalone modules)
+          cp canopus/modules/o65m-core-o65m/symbols/*.json _canopus/targets/redmi-watch-5-esim-3.110.078/symbols/
+          O65M_CORE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/o65m-core-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          "$CANOPUS_BIN" build --manifest canopus/modules/o65m-core-o65m/Canopus.toml
+          "$CANOPUS_BIN" package --manifest canopus/modules/o65m-core-o65m/Canopus.toml \
+            --output "out_canopus/o65m_core-${O65M_CORE_VER}.canopus"
           SLEEP_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/sleep-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
           "$CANOPUS_BIN" build --manifest canopus/modules/sleep-h4-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/sleep-h4-o65m/Canopus.toml \

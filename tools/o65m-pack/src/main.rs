@@ -557,7 +557,6 @@ fn cmd_patch_romfs(args: PatchRomfsArgs) -> Result<()> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum ApKind {
-    BaseNoHr,
     DebugNoHr,
     CanopusNoHr,
     CanopusGnssNoHr,
@@ -569,13 +568,10 @@ enum ApKind {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum RomfsKind {
-    StockNoHrv,
-    DebloatUiBoostNoHrv,
     DebloatUiBoostWithHrv,
     DebloatUiBoostCanopusWithHrv,
     StockUiBoostCanopusWithHrv,
-    DebloatUiBoostCanopusNoHrv,
-    DebloatCanopusCleanNoHrv,
+    DebloatCanopusCleanWithHrv,
 }
 
 struct VariantSpec {
@@ -588,9 +584,6 @@ struct VariantSpec {
 fn ap_opts_for(kind: ApKind) -> ApPatchOptions {
     let mut o = ApPatchOptions::preset_all();
     match kind {
-        ApKind::BaseNoHr => {
-            o.disable_hr_broadcast();
-        }
         ApKind::DebugNoHr => {
             o.disable_hr_broadcast();
             o.enable_boot_hook = true;
@@ -667,7 +660,6 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
     let t_patch = Instant::now();
 
     let ap_kinds = [
-        ApKind::BaseNoHr,
         ApKind::DebugNoHr,
         ApKind::CanopusNoHr,
         ApKind::CanopusGnssNoHr,
@@ -678,12 +670,10 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
     ];
 
     let romfs_kinds = [
-        RomfsKind::DebloatUiBoostNoHrv,
         RomfsKind::DebloatUiBoostWithHrv,
         RomfsKind::DebloatUiBoostCanopusWithHrv,
         RomfsKind::StockUiBoostCanopusWithHrv,
-        RomfsKind::DebloatUiBoostCanopusNoHrv,
-        RomfsKind::DebloatCanopusCleanNoHrv,
+        RomfsKind::DebloatCanopusCleanWithHrv,
     ];
 
     let ((ap_entries_res, sensor_entry_res), romfs_entries_res) = rayon::join(
@@ -714,13 +704,6 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
                 .par_iter()
                 .map(|&rk| {
                     let opts = match rk {
-                        RomfsKind::StockNoHrv => unreachable!("StockNoHrv keeps stock vela_quickapp.bin"),
-                        RomfsKind::DebloatUiBoostNoHrv => RomfsTransformOptions {
-                            debloat: true,
-                            ui_boost_wasm_path: Some(args.ui_boost.clone()),
-                            hrv_daemon_wasm_path: None,
-                            ..Default::default()
-                        },
                         RomfsKind::DebloatUiBoostWithHrv => RomfsTransformOptions {
                             debloat: true,
                             inject_paths: vec![args.rpk.clone()],
@@ -750,19 +733,10 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
                             canopus_store_bridge_wasm_path: args.store_bridge.clone(),
                             ..Default::default()
                         },
-                        RomfsKind::DebloatUiBoostCanopusNoHrv => RomfsTransformOptions {
+                        RomfsKind::DebloatCanopusCleanWithHrv => RomfsTransformOptions {
                             debloat: true,
-                            ui_boost_wasm_path: Some(args.ui_boost.clone()),
-                            hrv_daemon_wasm_path: None,
-                            canopus_supervisor_path: Some(args.canopus_supervisor.clone()),
-                            canopus_icon_path: Some(args.canopus_icon.clone()),
-                            canopus_init_wasm_path: Some(args.canopus_init.clone()),
-                            canopus_store_bridge_wasm_path: args.store_bridge.clone(),
-                            ..Default::default()
-                        },
-                        RomfsKind::DebloatCanopusCleanNoHrv => RomfsTransformOptions {
-                            debloat: true,
-                            hrv_daemon_wasm_path: None,
+                            inject_paths: vec![args.rpk.clone()],
+                            hrv_daemon_wasm_path: args.hrv_daemon.clone(),
                             canopus_supervisor_path: Some(args.canopus_supervisor.clone()),
                             canopus_icon_path: Some(args.canopus_icon.clone()),
                             canopus_init_wasm_path: Some(args.canopus_init.clone()),
@@ -784,41 +758,35 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
     let romfs_entries = romfs_entries_res?;
 
     println!(
-        "Patched & pre-compressed 8 unique AP + 1 Sensor + 6 ROMFS blobs in {:.2}s",
+        "Patched & pre-compressed 7 unique AP + 1 Sensor + 4 ROMFS blobs in {:.2}s",
         t_patch.elapsed().as_secs_f64()
     );
 
-    // 3. Assemble & verify all 10 OTA .zip variants in parallel using zero-copy raw_copy_file
+    // 3. Assemble & verify all 8 HRV-builtin OTA .zip variants in parallel (non-HRV builds retired)
     let t_pack = Instant::now();
     let variants = [
         VariantSpec {
-            filename: "3.110.078_o65m_base_mod.zip",
-            ap_kind: ApKind::BaseNoHr,
-            patch_sensor: false,
-            romfs_kind: RomfsKind::StockNoHrv,
+            filename: "3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod.zip",
+            ap_kind: ApKind::CanopusGnssCleanNoHr,
+            patch_sensor: true,
+            romfs_kind: RomfsKind::DebloatCanopusCleanWithHrv,
         },
         VariantSpec {
-            filename: "3.110.078_o65m_debloat_mod.zip",
-            ap_kind: ApKind::BaseNoHr,
+            filename: "3.110.078_o65m_hrv_debloat_canopus_clean_mod.zip",
+            ap_kind: ApKind::CanopusCleanNoHr,
             patch_sensor: false,
-            romfs_kind: RomfsKind::DebloatUiBoostNoHrv,
-        },
-        VariantSpec {
-            filename: "3.110.078_o65m_hrv_debloat_debug_mod.zip",
-            ap_kind: ApKind::DebugNoHr,
-            patch_sensor: false,
-            romfs_kind: RomfsKind::DebloatUiBoostWithHrv,
-        },
-        VariantSpec {
-            filename: "3.110.078_o65m_hrv_debloat_canopus_mod.zip",
-            ap_kind: ApKind::CanopusNoHr,
-            patch_sensor: false,
-            romfs_kind: RomfsKind::DebloatUiBoostCanopusWithHrv,
+            romfs_kind: RomfsKind::DebloatCanopusCleanWithHrv,
         },
         VariantSpec {
             filename: "3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip",
             ap_kind: ApKind::CanopusGnssNoHr,
             patch_sensor: true,
+            romfs_kind: RomfsKind::DebloatUiBoostCanopusWithHrv,
+        },
+        VariantSpec {
+            filename: "3.110.078_o65m_hrv_debloat_canopus_mod.zip",
+            ap_kind: ApKind::CanopusNoHr,
+            patch_sensor: false,
             romfs_kind: RomfsKind::DebloatUiBoostCanopusWithHrv,
         },
         VariantSpec {
@@ -828,22 +796,10 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
             romfs_kind: RomfsKind::StockUiBoostCanopusWithHrv,
         },
         VariantSpec {
-            filename: "3.110.078_o65m_debloat_canopus_gnss_mod.zip",
-            ap_kind: ApKind::CanopusGnssNoHr,
-            patch_sensor: true,
-            romfs_kind: RomfsKind::DebloatUiBoostCanopusNoHrv,
-        },
-        VariantSpec {
-            filename: "3.110.078_o65m_debloat_canopus_clean_mod.zip",
-            ap_kind: ApKind::CanopusCleanNoHr,
+            filename: "3.110.078_o65m_hrv_debloat_debug_mod.zip",
+            ap_kind: ApKind::DebugNoHr,
             patch_sensor: false,
-            romfs_kind: RomfsKind::DebloatCanopusCleanNoHrv,
-        },
-        VariantSpec {
-            filename: "3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip",
-            ap_kind: ApKind::CanopusGnssCleanNoHr,
-            patch_sensor: true,
-            romfs_kind: RomfsKind::DebloatCanopusCleanNoHrv,
+            romfs_kind: RomfsKind::DebloatUiBoostWithHrv,
         },
         VariantSpec {
             filename: "3.110.078_o65m_hrv_debloat_canopus_gnss_mod-private.zip",
@@ -871,13 +827,11 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
             diffs.push("vela_sensor.bin");
             same_size.push("vela_sensor.bin");
         }
-        if v.romfs_kind != RomfsKind::StockNoHrv {
-            reps.insert(
-                "vela_quickapp.bin".to_string(),
-                &romfs_entries[&v.romfs_kind],
-            );
-            diffs.push("vela_quickapp.bin");
-        }
+        reps.insert(
+            "vela_quickapp.bin".to_string(),
+            &romfs_entries[&v.romfs_kind],
+        );
+        diffs.push("vela_quickapp.bin");
 
         write_repacked_zip(&args.input_zip, &out_path, &reps)?;
         verify_output_zip(&args.input_zip, &out_path, &diffs, &same_size)?;

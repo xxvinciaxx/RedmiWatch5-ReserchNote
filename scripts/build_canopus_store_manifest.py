@@ -89,6 +89,12 @@ MODULE_DISPLAY_META: dict[str, dict[str, object]] = {
         "requires_uiboost": False,
         "order": 110,
     },
+    "o65m_core": {
+        "title": "HyperOS 4 核心引擎（四合一 · Dangerous 试验）",
+        "description": "【仅限 Dangerous 试验版】将液态玻璃、VelaMotion 灵动胶囊、快应用通知桥与 HRV 状态面板合并为单定时器核心模块；普通日常/极客版请继续使用独立模块，切勿与独立液态玻璃/动效引擎同时安装。",
+        "requires_uiboost": False,
+        "order": 120,
+    },
 }
 
 # Retired modules kept in-repo for archival reference only (never published to store).

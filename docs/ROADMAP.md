@@ -20,14 +20,14 @@
 | 协作与文档 | 双端文档站 + Coding Agent 全仓上下文指南 | 已完成 | 提供 `/user/`、`/dev/`、`/agent/`、`/roadmap/` 与免登录反馈墙，方便外部开发者直接用 Coding Agent 上手 |
 | 增量分发 | `slim` / `ddelta` 增量 OTA 镜像与 25 MiB 门禁 | 已完成 | 常规 `*_slim.zip` 与 `*_ddelta.zip` 随站托管（`/ota/manifest.json`），构建期自动校验单文件 `< 25 MiB` |
 | OTA 一致性 | `/quickapp/.rom_rev` 首启热覆盖自动清理 | 已完成 | 开机通过 NSH `cmp` 检测新固件，首启自动清理旧 `/data` 热覆盖与图标缓存，避免旧版遮蔽 OTA 更新，同时保留同版本开发热调试 |
-| 固件变体 | HyperOS 4 稳妥日常杂交版（`clean_mod-hybrid-os4`） | 已完成 | 基于无 HRV/原厂调频的 `debloat_canopus_gnss_clean_mod` 叠加 HyperOS 4 音效、字体、充电动画、53 个 OS4 桌面/入口图标（`grasslte` 49 枚 + 红米手表 7 `q65` 原生「活力指标」与「元气值」4 枚）、506 个 `q65` 原生应用内图标与热图标零解压，并自动产出 `code_slim` 增量热更包 |
+| 固件变体 | HyperOS 4 稳妥日常杂交版（`clean_mod-hybrid-os4`） | 已完成 | 基于默认内置 HRV + 原厂调频的 `hrv_debloat_canopus_gnss_clean_mod` 叠加（自 `v1.4.21` 起停止打包非 HRV 固件变体） HyperOS 4 音效、字体、充电动画、53 个 OS4 桌面/入口图标（`grasslte` 49 枚 + 红米手表 7 `q65` 原生「活力指标」与「元气值」4 枚）、506 个 `q65` 原生应用内图标与热图标零解压，并自动产出 `code_slim` 增量热更包 |
 | CI/CD 基础设施 | GitHub Actions 原生 Node 24 迁移与商店门禁 | 已完成 | 全仓工作流动作全面升级至原生 Node 24 主版本（`checkout@v5` / `setup-python@v6` / `setup-node@v6` / `cache@v5` / `upload-artifact@v6` / `download-artifact@v7` / `wrangler-action@v4` / Docker Actions v4/v6/v7），新增商店清单与模块资源完整性单测 |
 
 ## 二、进行中 / 待真机实测（In Progress）
 
 | 优先级 | 项目 / 任务 | 当前进度 | 下一步计划 |
 | :---: | :--- | :--- | :--- |
-| **P0** | Canopus 全模块功耗瘦身与异常轮询治理（详见 [审计报告](../analysis/CANOPUS-POWER-WAKEUP-AUDIT.md)） | 已合入核心 4 模块瘦身补丁（`motion_vg v0.5.1` / `video_player v2.1.8` / `frosted_glass v1.1.1` / `notify_bridge v0.1.1`） | 真机复测亮屏待机续航与多模块并存稳定性（`scrollbar` 交由原维护者独立跟进） |
+| **P0** | 全线固件默认内置 HRV（停止非 HRV 打包）+ `o65m_core v1.0.0`（仅限 Dangerous 试验） | 已完成：`o65m-pack` 与 CI 正式停止打包非 HRV 变体，所有固件默认内置低功耗 HRV；四合一核心模块 `o65m_core v1.0.0` 仅在 `hybrid-dangerous` 试验版引入，常规变体维持原有独立模块设计 | 在 `hybrid-dangerous` 实测 `o65m_core` 稳定性与续航，并推进 `sleep_h4` 接入底层 HRV 数据 |
 | **P0** | 多模块组合重启触发安全模式排查 | 定位中 | 复现并隔离多模块并存时的启动/内存竞争，确保全套模块同时启用稳定不回退 |
 | **P1** | HyperOS 4 实时 Q12 液态玻璃引擎（`frosted_glass v1.1.0` + `o65m_frosted_glass.h`） | 已默认启用精确白名单系统浮层拦截（`gaussian_blur_1/2.bin`）与零拷贝预览标记 | 真机复测系统级模糊浮层效果与小部件滑动稳定性 |
 | **P1** | 快应用托管通知与灵动胶囊桥（`notify_bridge v0.1.0` + `notify_client.js`） | 初版代码与开发者协议已合入（含 `quickapp_launch_app` `0x60A49E85` 路由唤醒与 `motion_vg v0.5.0` `show_pill_ex`） | 真机验证定时提醒、实时倒计时胶囊与点击唤醒快应用路由 |
