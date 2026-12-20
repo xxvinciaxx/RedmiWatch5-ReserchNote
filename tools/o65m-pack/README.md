@@ -4,7 +4,7 @@ High-performance Rust replacement for `scripts/patch_o65m_3110078.py` and `scrip
 
 ## Why Rust?
 - **Zero-copy ZIP repacking** (`zip::ZipWriter::raw_copy_file`): all 30 untouched OTA entries (~360 MB uncompressed / ~162 MB compressed) are copied verbatim without decompression or re-compression.
-- **Deduplicated parallel `build-all`** (`rayon` + SIMD-accelerated `zlib-rs`): reads `3.110.078.zip` once, patches & compresses each unique `vela_ap.bin`, `vela_sensor.bin`, and `vela_quickapp.bin` blob once in parallel, then assembles and verifies all 8 CI release `.zip` variants concurrently.
+- **Deduplicated parallel `build-all`** (`rayon` + SIMD-accelerated `zlib-rs`): reads `3.110.078.zip` once, patches & compresses each unique `vela_ap.bin`, `vela_sensor.bin`, and `vela_quickapp.bin` blob once in parallel, then assembles and verifies the three HyperOS 4 base ZIPs concurrently.
 - **100% byte-for-byte identical** to the Python reference scripts (which remain in `scripts/` as reference/fallback).
 
 ## Build & Test
@@ -33,7 +33,7 @@ tools/o65m-pack/target/release/o65m-pack patch-romfs out/3.110.078_mod.zip \
   -o out/3.110.078_final.zip
 ```
 
-### Parallel 8-variant CI build (`build-all`)
+### Parallel three-variant CI build (`build-all`)
 ```bash
 tools/o65m-pack/target/release/o65m-pack build-all 3.110.078.zip \
   -o out \
@@ -42,5 +42,6 @@ tools/o65m-pack/target/release/o65m-pack build-all 3.110.078.zip \
   --hrv-daemon out/hrv_daemon.wasm \
   --canopus-supervisor canopus/canopus_supervisor.elf \
   --canopus-icon canopus/manager_icon.bin \
-  --canopus-init out/cpc_boot_init.wasm
+  --canopus-init out/cpc_boot_init.wasm \
+  --store-bridge out/canopus_store_bridge.wasm
 ```
