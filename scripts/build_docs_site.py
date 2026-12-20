@@ -562,6 +562,34 @@ def render_markdown(md: str, github_repo: str) -> tuple[str, list[tuple[int, str
             i += 1
             continue
 
+        if stripped.lower().startswith("<details"):
+            open_attr = " open" if "open" in stripped.lower() else ""
+            i += 1
+            summary_text = "展开详情"
+            inner_lines: list[str] = []
+            depth = 1
+            while i < len(lines) and depth > 0:
+                cur_s = lines[i].strip()
+                low_s = cur_s.lower()
+                if low_s.startswith("<details"):
+                    depth += 1
+                    inner_lines.append(lines[i])
+                elif low_s.startswith("</details>"):
+                    depth -= 1
+                    if depth > 0:
+                        inner_lines.append(lines[i])
+                elif depth == 1 and low_s.startswith("<summary>") and low_s.endswith("</summary>"):
+                    summary_text = cur_s[9:-10].strip()
+                else:
+                    inner_lines.append(lines[i])
+                i += 1
+            inner_html, _ = render_markdown("\n".join(inner_lines), github_repo)
+            out.append(
+                f'<details class="md-fold"{open_attr}><summary>{render_inline(summary_text, github_repo)}</summary>'
+                f'<div class="md-fold-body">{inner_html}</div></details>'
+            )
+            continue
+
         if stripped.startswith("```"):
             lang = html.escape(stripped[3:].strip())
             code_lines: list[str] = []
@@ -639,7 +667,7 @@ def render_markdown(md: str, github_repo: str) -> tuple[str, list[tuple[int, str
             s = lines[i].strip()
             if (
                 not s
-                or s.startswith(("#", ">", "```", "|"))
+                or s.startswith(("#", ">", "```", "|", "<details", "</details"))
                 or re.match(r"^(?:[-*]|\d+\.)\s+", s)
             ):
                 break

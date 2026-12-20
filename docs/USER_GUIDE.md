@@ -1,119 +1,98 @@
 # REDMI Watch 5 eSIM (`o65m`) 普通用户指南
 
-> 本指南面向日常使用和刷机玩家，只讲**怎么选包、怎么装、怎么用、出问题怎么救**，不涉及底层汇编与逆向细节。如果你准备二次开发或研究固件原理，请移步 [开发者文档](DEVELOPER_GUIDE.md)。
+> 这份指南专门写给**日常使用和刷机的表友**：尽量不讲晦涩代码术语，只讲**选哪个包、装完能干嘛、哪些插件省电好用、出问题怎么一键恢复**。如果你是开发者，请直接看 [开发者文档](DEVELOPER_GUIDE.md)。
 
-> **适用设备与风险提示**：本仓库所有固件与模块**仅适用于 REDMI Watch 5 eSIM（`miwear.watch.o65m`，固件 `3.110.078`）**，切勿刷入蓝牙版或其他型号。刷机前请核对 `SHA256SUMS.txt`，并确认了解回退方式。
+> **刷机前必看**：所有固件和插件**仅适用于 REDMI Watch 5 eSIM（`3.110.078`）**，蓝牙版或其他型号切勿刷入。`*-dangerous.zip` 属于作者个人高危实验包，主力手表千万不要刷。
 
-## 一、30 秒选对固件包
+## 一、30 秒选对适合你的固件
 
-前往 [GitHub Releases 最新版本](https://github.com/xxvinciaxx/RedmiWatch5-ReserchNote/releases/latest) 下载对应 `.zip` 固件包，或直接从国内镜像索引 [`/ota/manifest.json`](https://canopus-store-o65m.pages.dev/ota/manifest.json) 获取常规版的 **`*_slim.zip`（约 12–19 MB）** 与 **`*_ddelta.zip`（约 1–8 MB）** 增量更新包，按你的需求任选其一：
+直接去 [在线下载页 (`/releases/`)](https://canopus-store-o65m.pages.dev/releases/)（国内直连）或 [GitHub Releases](https://github.com/xxvinciaxx/RedmiWatch5-ReserchNote/releases/latest) 下载。**绝大多数人只看下面 3 个推荐版本就够了：**
 
-- **大多数用户首选（稳妥日常版，不含 HRV）**：`3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip`
-  - 包含系统精简、Canopus 原生模块框架、模块商店桥接与完整 GNSS / 快应用 GPS 修复。
-  - **100% 保留原厂 CPU 调频策略**，无调试钩子、不含 HRV 后台，eSIM 稳定性与续航最稳。
-- **稳妥日常 + HyperOS 4 杂交版（不含 HRV）**：`3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip`
-  - 以稳妥日常版为基底（精简 + Canopus + GNSS 修复、**不含 HRV、无调试、100% 原厂调频**），叠加 HyperOS 4 音效、MiSans v4.009 字体、57 帧充电动画、53 个 OS4 桌面/入口图标（含红米手表 7 q65 原生「活力指标」与「元气值」桌面及应用图标）、506 个红米手表 7（q65）原生应用内图标与 66 个热图标零解压提速。
-- **想要更跟手流畅、不需要 HRV（极客纯净版）**：`3.110.078_o65m_debloat_canopus_gnss_mod.zip`
-  - 在日常版基础上加入 `ui_boost` 500 MHz 动态升频（息屏零唤醒）与按需唤醒的 `boot.sh` 调试桥（开机默认休眠零蓝牙唤醒，在「调试桥」快应用中一键唤醒/休眠）。
-- **需要 HRV 监测（全功能预装版）**：`3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip`
-  - 在极客版基础上预装独立沙箱 **`hrv_daemon.wasm`**（息屏自适应低频休眠，睡眠/摘表/充电时 15s 级唤醒）与 **「HRV监测」** 快应用（随时可放置 `/data/no_hrv` 关停）。
+1. **最稳日常首选（推荐 90% 用户）**：`3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip`
+   - **特点**：精简多余预装、解除 20 个应用上限、修复第三方软件 GPS 定位、支持手表商店装插件。
+   - **为什么推荐**：100% 保留原厂省电调频，没有后台采集和调试服务，**eSIM 信号和续航最稳**。
+2. **想要 HyperOS 4 颜值（稳妥杂交版）**：`3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip`
+   - **特点**：在最稳日常版的基础上，额外换装 HyperOS 4 字体、提示音、充电动画以及全套新版图标，**同样不含耗电后台**。
+3. **想要更跟手流畅（极客流畅版）**：`3.110.078_o65m_debloat_canopus_gnss_mod.zip`
+   - **特点**：滑动操作时自动瞬时升频更顺滑（息屏零额外唤醒），并自带按需唤醒的调试桥。
 
-> **严禁普通用户刷入 `*-dangerous.zip`**：Releases 中的 `3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-dangerous.zip` 为**极高风险激进实验版**（含未长期验证的遥测裁剪、底层轮询改动及外置 `breath.res` 改造），仅限作者本人测试，日常主力手表切勿刷入。
+### 刷机包后缀怎么选？（一句话记住）
 
-### 全量包、Slim 增量包、DDelta 差分包怎么选？
+- **原厂 `3.110.078` 第一次刷机** → 选 **`*_ddelta.zip`**（几 MB，最省流量，只认纯净原厂系统）。
+- **以后日常升级 / 换版本** → 选 **`*_slim.zip`**（十几 MB，不丢个人数据和已装插件）。
+- **从 `hybrid` 杂交版退回普通版，或救机兜底** → 选 **完整全量 `.zip`**（约 170 MB）。
 
-| 包类型 | 文件名后缀与体积 | 适用场景 | 能否跨版本升降级 / 互切变体？ |
-| :--- | :--- | :--- | :--- |
-| **DDelta 极速差分包**（本站直连） | `*_ddelta.zip`（约 0.8–8 MB） | **纯净原厂 `3.110.078` 首次刷入魔改版**（最省流量） | **不能**。只认原厂底层；若已在魔改版上刷它，会因校验不符自动安全退出（不变砖，但装不进去） |
-| **Slim 通用增量包**（本站直连） | `*_slim.zip`（约 12–19 MB） | **已在 `3.110.078` 魔改版上的日常升级、降级、切换变体首选** | **可以**。任意 tag 升级/降级、或从 `_hrv_` 切回无 HRV 版均可直接刷且不丢数据（**唯一例外**：从 `hybrid` 杂交版退回常规版需刷一次全量包） |
-| **全量固件包**（GitHub Releases） | `*.zip`（约 170+ MB） | 首次刷机保底、跨底层大版本、或从 `hybrid` 退回常规版 | **可以**（完整覆盖全部分区） |
+<details>
+<summary>展开查看全部 13 个固件变体完整对照表（含 HRV 版与个人定制版）</summary>
 
-> **一句话速记**：原厂 `3.110.078` 第一次刷选 **`ddelta`**，以后每次升级、降级或换版本（非 `hybrid`）一律用 **`slim`**，遇到异常或从 `hybrid` 退回常规版就用**全量包**。直接前往 [在线下载页 (`/releases/`)](https://canopus-store-o65m.pages.dev/releases/) 即可按类型一键下载。
+| 固件包名 | 预装 HRV | 精简预装 | 支持插件商店 | GPS 修复 | 说明与适用人群 |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| `3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip` | 否 | 是 | 是 | 是 | **首选日常版**：最稳、续航最好 |
+| `3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip` | 否 | 是 | 是 | 是 | **日常杂交版**：最稳基底 + HyperOS 4 字体/音效/图标 |
+| `3.110.078_o65m_debloat_canopus_clean_mod.zip` | 否 | 是 | 是 | 否 | 日常稳定版（不含 GPS 修复） |
+| `3.110.078_o65m_debloat_canopus_gnss_mod.zip` | 否 | 是 | 是 | 是 | **极客流畅版**：滑动动态升频 + 调试桥 |
+| `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip` | 是 | 是 | 是 | 是 | **全功能版**：极客版 + 内置 HRV 后台监测 |
+| `3.110.078_o65m_hrv_canopus_gnss_mod.zip` | 是 | 否 | 是 | 是 | 全功能但保留全部原厂预装应用 |
+| `3.110.078_o65m_hrv_debloat_canopus_mod.zip` | 是 | 是 | 是 | 否 | 极客版 + HRV（不含 GPS 修复） |
+| `3.110.078_o65m_hrv_debloat_debug_mod.zip` | 是 | 是 | 否 | 否 | 只要精简、升频与 HRV，不用插件生态 |
+| `3.110.078_o65m_debloat_mod.zip` | 否 | 是 | 否 | 否 | 仅精简 + 滑动升频 |
+| `3.110.078_o65m_base_mod.zip` | 否 | 否 | 否 | 否 | 仅解除安装上限，其余完全原厂 |
+| `...-mod-private.zip` | 是 | 是 | 是 | 是 | 作者个人定制版 |
+| `...-mod-hybrid-private.zip` | 是 | 是 | 是 | 是 | 作者个人定制 + HyperOS 4 杂交版 |
+| `...-mod-hybrid-dangerous.zip` | 是 | 激进精简 | 是 | 是 | **高危实验包，普通用户严禁刷入** |
 
-### 全部 13 个固件变体速查
+</details>
 
-| 固件包名 | 预装 HRV | 精简预装 | Canopus 生态 | GNSS / GPS 修复 | 调频与定位 | 适合谁 |
-| :--- | :---: | :---: | :---: | :---: | :--- | :--- |
-| `3.110.078_o65m_debloat_canopus_gnss_clean_mod.zip` | 否 | 是 | 是 | 是 | 原厂调频 / 无调试 | **首选日常版**：最稳、支持插件与 GPS 修复 |
-| `3.110.078_o65m_debloat_canopus_gnss_clean_mod-hybrid-os4.zip` | 否 | 是 | 是 | 是 | 原厂调频 / 无调试 + HyperOS 4 | **日常杂交版**：无 HRV 稳妥基底 + OS4 视听/字体/图标 |
-| `3.110.078_o65m_debloat_canopus_clean_mod.zip` | 否 | 是 | 是 | 否 | 原厂调频 / 无调试 | 日常稳定版（不需要 GNSS 修复） |
-| `3.110.078_o65m_debloat_canopus_gnss_mod.zip` | 否 | 是 | 是 | 是 | 500MHz 动态升频 + 调试 | **极客纯净版**：要流畅与插件，不要 HRV |
-| `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip` | 是 | 是 | 是 | 是 | 500MHz 动态升频 + 调试 | **全功能极客版**：全套能力 + 内置 HRV |
-| `3.110.078_o65m_hrv_canopus_gnss_mod.zip` | 是 | 否 | 是 | 是 | 500MHz 动态升频 + 调试 | 全功能但保留全部原厂预装快应用 |
-| `3.110.078_o65m_hrv_debloat_canopus_mod.zip` | 是 | 是 | 是 | 否 | 500MHz 动态升频 + 调试 | 极客版 + HRV（不含 GNSS 补丁） |
-| `3.110.078_o65m_hrv_debloat_debug_mod.zip` | 是 | 是 | 否 | 否 | 500MHz 动态升频 + 调试 | 只要精简、升频、调试与 HRV，不用 Canopus |
-| `3.110.078_o65m_debloat_mod.zip` | 否 | 是 | 否 | 否 | 500MHz 动态升频 / 无调试 | 仅需精简 + 滑动升频 |
-| `3.110.078_o65m_base_mod.zip` | 否 | 否 | 否 | 否 | 仅基础补丁 / 原厂调频 | 保留全部原厂预装与原厂调频 |
-| `...-mod-private.zip` | 是 | 是 | 是 | 是 | 500MHz + 个人定制 | 作者个人定制版（含特定快捷入口改动） |
-| `...-mod-hybrid-private.zip` | 是 | 是 | 是 | 是 | 500MHz + HyperOS 4 杂交 | Private + OS4 音效/字体/充电动画/图标 |
-| `...-mod-hybrid-dangerous.zip` | 是 | 激进精简 | 是 | 是 | **极高风险实验项** | **仅作者自测，普通用户切勿刷入** |
+## 二、最值得装的核心插件与主打功能
 
-## 二、Canopus Store 模块商店使用教程
+刷好带插件支持的固件后，用 **OronBox / AstroBox** 安装一次 **「模块商店」**（`com.canopus.store.release.*.rpk`），以后就能直接在手表上联网一键安装、更新插件（国内自动走 Cloudflare 节点，无需电脑）。
 
-**「模块商店」（`com.canopus.store`）** 让你无需连电脑，直接在手表上浏览、校验并一键安装/更新原生插件。
+### 1. 主打高频插件（推荐优先体验）
 
-### 1. 准备工作
+| 插件名称 | 它能干什么（大白话） | 续航影响 |
+| :--- | :--- | :--- |
+| **硬件视频播放器** (`video_player v2.1.7`) | 让手表流畅播放本地 MP4、B站离线/在线视频和电视直播（支持硬件缩放省内存、拖动进度、亮屏防熄屏） | 播放时正常耗电；不看视频时几乎无感 |
+| **录音机高速导出** (`rec_export v1.3.0`) | 原厂蓝牙导录音慢如蜗牛；装完它可直连安卓手机 Termux 高速导出（提速 5–8 倍，支持断点续传与失败重试） | **零待机耗电**（仅导出时运行） |
+| **HyperOS 4 健康三件套** (`sleep_h4` / `pressure_h4` / `breath_h4` `v1.2.2`) | 全新圆角卡片风格的睡眠、压力、呼吸应用：直接读原厂数据不改算法，带独立桌面图标，可联动 60 帧流畅动效卡 | **零待机耗电**（打开才运行） |
+| **实时液态玻璃** (`frosted_glass v1.1.0`) | 给手表带来类似 HyperOS 4 的实时毛玻璃模糊质感，并开放给桌面浮层和新版健康插件使用 | 轻度（仅亮屏生效） |
+| **VelaMotion 动效引擎** (`motion_vg v0.5.0`) | 给睡眠/压力/呼吸提供 60 帧丝滑弹簧动效卡，并支持可点击交互的顶部灵动胶囊 | 轻中度（可在面板关闭系统事件提示进一步省电） |
+| **通知与灵动胶囊桥** (`notify_bridge v0.1.0`) | 让普通快应用也能定时弹出顶部灵动胶囊、挂实时倒计时，并支持点胶囊直达对应页面（退出快应用依然生效） | 轻度（息屏自动挂起，无后台传感器占用） |
+| **CPU 频率控制** (`cpu_freq v1.3.1`) | 在手表上直接切换省电 / 均衡 / 流畅档位（注意：`333 MHz` 档仅建议关闭 eSIM 时使用） | 极低（息屏自动挂起） |
 
-1. 刷入任意包含 `canopus` 的固件包。
-2. 从 Releases 下载 `com.canopus.store.release.*.rpk`，通过 **OronBox / AstroBox** 安装到手表。
-3. 确保手表已联网（通过手机蓝牙网络共享 `bt-net` 或手表 eSIM）。
+> **续航小贴士**：插件并非装得越多越好。上面标为「零待机耗电」的插件可以放心全装；如果近期追求最长待机，建议只装自己真正每天会用的 3–5 个核心插件。
 
-### 2. 表端安装插件步骤
+<details>
+<summary>展开查看次要 / 极客实验插件（滚动条增强、GPU 演示、外部资源加载器）</summary>
 
-1. 打开手表应用列表中的 **「模块商店」**，确认顶部桥接状态在线。
-2. 点击 **「刷新」** 获取最新模块列表。
-3. 点击目标模块的安装或更新按钮：商店会自动下载、做 SHA-256 完整性校验并完成安装激活。
-4. 安装后在 **Canopus Manager** 或手表桌面应用列表中直接打开使用。
+| 插件名称 | 用途说明 | 安装建议 |
+| :--- | :--- | :--- |
+| **原生滚动条增强** (`scrollbar v7.0.1`) | 强行显示系统隐藏的列表滚动条 | 亮屏期需要周期扫描界面，**追求续航或流畅度不建议常驻安装** |
+| **GPU 矢量演示** (`vglite_demo v1.0.3`) | 测试手表硬件图形芯片的 30 帧矢量动画演示 | 仅用于体验测试，不占后台，随时可卸 |
+| **外部资源加载器** (`ext_res v1.0.3`) | 仅配合 `hybrid-dangerous` 实验包自动下载外置呼吸动画资源 | 普通固件无需安装 |
 
-### 3. 下载源切换
+</details>
 
-点击首页顶部 **「源设置」** 可切换 3 种模式：
+## 三、录音机高速导出 & 手机传视频（免电脑）
 
-- **自动切换（推荐）**：优先走国内访问更快的 **Cloudflare Pages**（`https://canopus-store-o65m.pages.dev/manifest.json`），失败自动回退 GitHub Releases。
-- **仅 Cloudflare Pages**：适合国内直连环境。
-- **仅 GitHub Releases**：备用源。
+装好 **`rec_export v1.3.0`** 后，只需在安卓手机装一个 F-Droid 版 Termux，运行单文件接收脚本 [`rec_export_server/rec_server.py`](../rec_export_server/rec_server.py)：
 
-> **备选手动安装**：也可从 Releases 下载 `.canopus` 文件，用 OronBox / AstroBox 或 `canopus-push` 手动推送。
+- **导录音**：手表默认直连手机本机地址（户外没 Wi-Fi 也能导），录音自动存进手机 **「下载 → WatchRecordings」**，传完的文件下次秒跳过。
+- **传视频**：把 `.mp4` 放进手机 **「下载 → WatchVideos」**，手表视频播放器就能直接高速点播、随意拖进度条。
+- 电脑用户（Windows / macOS / Linux）直接运行 `python3 rec_server.py` 即可。完整图文步骤见 [保姆级教程](../rec_export_server/README.md)。
 
-### 4. 已上架与新增原生模块一览
+## 四、防变砖安全模式与常见问题
 
-| 模块 ID | 名称 | 功能简介 | 固件要求 |
-| :--- | :--- | :--- | :--- |
-| `video_player` | 硬件视频播放器与播放服务 | Hantro x170 硬解 + VG-Lite 播放 H.264/AAC（`v2.1.7+` 支持本地与网络流硬件缩放输出参数（可直播 360P 宽屏流并省内存），修复二次播放/切集卡加载、原厂堆回退与快应用 SDK 兼容性、亮屏锁与遮盖息屏恢复），并为 `iptv_quickapp` 等快应用提供嵌入式硬解播放 | 任意 `canopus` 固件 |
-| `cpu_freq` | CPU 频率控制 | 表端切换 `200 / 250 / 333.3 / 500 MHz` 与动态/常驻策略（`333 MHz` 仅建议关闭 eSIM 时使用） | 含 `ui_boost` 的 `canopus` 固件 |
-| `scrollbar` | 原生滚动条增强 | 解锁系统隐藏的原生 LVGL 滚动条，支持自动淡出或常驻显示 | 任意 `canopus` 固件 |
-| `vglite_demo` | VG-Lite 2.5D GPU 演示 | 直调原厂 Vivante VG-Lite 硬件矢量 GPU 自检与 30 FPS 贝塞尔动画 | 任意 `canopus` 固件 |
-| `frosted_glass` | 实时液态玻璃引擎（v1.1.0） | 移植红米手表 7（q65）HyperOS 4 Q12 线性空间实时高斯模糊，默认开启精确白名单系统浮层拦截（仅 `gaussian_blur_1/2.bin`，支持 `/data/no_frosted_sys` 紧急开关与面板切换），并向原生应用 / Canopus 模块 / 快应用开放模糊能力 | 任意 `canopus` 固件 |
-| `motion_vg` | VelaMotion 动效引擎（v0.5.0） | 真机实测 60 FPS（约 2 ms/帧、峰值 6 ms、0 超时）的 VG-Lite 硬件矢量 + 可打断弹簧动效引擎，新增系统事件灵动药丸（监听充电连接/断开与亮屏高心率，支持面板开关与 `/data/no_motion_events` 紧急关闭），内置液态玻璃灵动胶囊、矢量形变开关与共享动效卡接口 | 任意 `canopus` 固件 |
-| `notify_bridge` | 快应用通知与灵动胶囊桥（v0.1.0） | 为快应用提供托管定时提醒、自驱动倒计时灵动胶囊与点击直达指定页面的能力（联动 `motion_vg`，退出快应用后仍可到点提醒） | 任意 `canopus` 固件 |
-| `rec_export` | 录音机高速导出服务 | 走 `bt-net` 明文 HTTP 满速推送原厂录音（`v1.3.0+` `100 KB/s` 稳态高速推送，支持大文件 HTTP 断点续传、已传秒过、手表端直改电脑 IP 与「仅导出失败的录音」重试，提速 5–8 倍），兼容蓝牙 L2 导出 | 任意 `canopus` 固件 |
-| `ext_res` | 外部资源加载器 | 配合 `hybrid-dangerous` 实验版自动拉取外置 `breath.res` | 仅 `hybrid-dangerous` 实验版 |
-| `sleep_h4` | HyperOS 4 风格睡眠（v1.2.0） | 直接读取原厂睡眠与分期数据（不改算法），提供 H4 视觉前端、桌面图标与 60 FPS 液态睡眠动效卡（联动 `motion_vg`） | 任意 `canopus` 固件（`feat/o65m`） |
-| `pressure_h4` | HyperOS 4 风格压力（v1.2.0） | 直接读取原厂压力分布与趋势数据，提供四档状态卡片、桌面图标与 60 FPS 液态压力动效卡（联动 `motion_vg`） | 任意 `canopus` 固件（`feat/o65m`） |
-| `breath_h4` | HyperOS 4 风格呼吸（v1.2.0） | 独立呼吸引导应用（4-4 / 4-7-8 / 5-5 节律 + 阶段震动引导），支持一键启动 60 FPS 液态呼吸光环（联动 `motion_vg`），资源外置 `/data` 不占 app 分区 | 任意 `canopus` 固件（`feat/o65m`） |
+- **开机前 30 秒插件还没出现？** 这是正常的错峰保护机制——开机先让原厂系统稳稳启动，第 45 秒左右插件服务才陆续就绪。
+- **装错插件导致重启怎么办？** 放心不会变砖。只要 90 秒内连续异常重启 2 次，第 3 次开机会自动触发**安全模式**，跳过全部第三方插件直接进纯净原厂系统，你可以从容卸载问题插件。
+- **刷了新版固件会自动清理旧残留**：每次通过 `slim` / `ddelta` / 全量包升级后，首次开机会自动比对版本并清理旧的热覆盖残留，同时完整保留你已安装的插件与个人数据。
+- **不想要 HRV 了怎么彻底关掉？** 直接刷一个不含 `_hrv_` 的常规 **`*_slim.zip`** 增量包（不丢数据）最干净；或者先在「HRV监测」里把自动采集切为「关闭」。
 
-### HyperOS 4 前端候选版
+<details>
+<summary>展开查看进阶内容：HRV 趋势看板（Docker 部署）、数据导出与调试桥紧急开关</summary>
 
-此分支适配 REDMI Watch 5 eSIM 3.110.078。以下变化还没有实机验证。
+### 1. HRV 电脑 / NAS 趋势看板与开放数据导出
 
-- **动效**　打开 VelaMotion 的胶囊演示，轻点图形可在展开和收起之间反向切换。高光跟随形变移动。退出演示后可看绘制耗时、超时帧和失败帧。打开演示时取一次背景，未启用玻璃模块时使用深色底。
-- **液态玻璃**　预览出现 `Fallback` 表示未取得可用的完整屏幕，显示的是备用渐变。预览占用画面时，请关闭预览再导出图片。
-- **睡眠、压力、呼吸**　三个独立的 Canopus 页面采用圆角分组。睡眠页分行显示已有的 HRV 指标，压力页展示完整的四档插画，呼吸页用随呼吸阶段变化的色块和进度条引导节奏。现有记录读取、传感器、震动节奏与同步逻辑保持原样。
-- **血氧**　测量波形和提醒图属于杂交包原厂页面的资源更新。只安装上述模块不会改变血氧页面。
-
-## 三、录音机高速导出与明文视频中转（手机 Termux 零依赖直收）
-
-原厂录音经蓝牙小包导出约 `20 KB/s`；装好 **`rec_export v1.2.2+`** 后可走手表 `bt-net` 通道明文 HTTP 满速直推，**无需电脑与 Docker**，同一个接收脚本还兼任手机端明文视频中转站：
-
-- **安卓手机（推荐）**：安装 F-Droid 版 Termux，运行单文件脚本 [`rec_export_server/rec_server.py`](../rec_export_server/rec_server.py)。手表默认目标地址即为 `http://127.0.0.1:8768`（免填 IP、户外无 Wi-Fi 也能导），录音自动保存到手机 **「下载 → WatchRecordings」**。
-- **视频高速直传与免 TLS 中转**：把 `.mp4` 视频放进手机 **「下载 → WatchVideos」** 即可通过 `http://127.0.0.1:8768/videos/<文件名>` 明文高速传给手表（支持断点续传与进度拖动）；公网 HTTPS 视频流也可经手机 Termux 的 `/proxy?url=...` 卸载加密开销后再转发给手表。
-- **电脑接收**：Windows / macOS / Linux 直接运行 `python3 rec_server.py` 即可（如需局域网内共享 `/proxy` 可加 `--allow-lan-proxy`）。
-- 详细图文步骤见 [录音机高速导出与明文视频中转教程](../rec_export_server/README.md)。
-
-## 四、HRV 监测与趋势看板（可选）
-
-- **手表端**：刷入文件名含 `_hrv_` 的固件后，开机第 45 秒自动启动独立沙箱 `hrv_daemon.wasm`，打开「HRV监测」快应用即可查看实时数据与历史趋势。
-- **电脑 / NAS 趋势看板**：使用 Docker 一键部署接收端（`:8765`）和趋势看板（`:8766`）：
+如果你刷了 `_hrv_` 版固件，可以用 Docker 一键启动趋势看板（支持查看睡眠恢复趋势、自动过滤松动异常数据，并一键导出至 **Intervals.icu / Apple Health / Android Health Connect / CSV / JSON**）：
 
 ```bash
 mkdir -p hrv-server/exports && cd hrv-server
@@ -121,16 +100,7 @@ curl -fsSLO https://raw.githubusercontent.com/xxvinciaxx/RedmiWatch5-ReserchNote
 docker compose up -d
 ```
 
-打开 `http://<服务器IP>:8766` 查看 `lnRMSSD` 正常带、恢复评分与 PPG 波形；在手表 **「HRV监测 → 历史 → 导出」** 填入服务器局域网 IP 即可增量同步。
-
-### 开放数据导出（Intervals.icu / Apple Health / Health Connect / CSV / JSON）
-
-- **看板一键导出**：在看板顶部栏选好时间范围与状态筛选（如「7天」「睡眠」）后，右侧选择目标格式并点击 **「导出」**（对应接口 `GET /api/export?format=intervals|apple_health|health_connect|csv|json`），自动过滤松动/异常记录并下载标准文件：
-  - **Intervals.icu Wellness CSV**（`intervals`）：生成 `date,hrv,hrvSDNN,restingHR,readiness`，夜间睡眠自动归属到次日清晨日期，可直接上传至 Intervals.icu；
-  - **Apple Health XML**（`apple_health`）：生成含 `HKQuantityTypeIdentifierHeartRateVariabilitySDNN` 与 `HeartRate` 的标准 `export.xml`；
-  - **Android Health Connect JSON**（`health_connect`）：生成 `HeartRateVariabilityRmssdRecord` 与 `HeartRateRecord` 结构化数据；
-  - **标准 CSV / JSON**（`csv` / `json`）：适合自行用 Excel、Python 或 BI 工具二次分析。
-- **离线直转手表日志**：若直接从手表拷贝出 `/data/quickapp/files/com.hrv.o65m/hrv_history.jsonl` 或本地 `exports/` 目录，也可不启动看板直接转换：
+打开 `http://<服务器IP>:8766` 即可使用；手表端在 **「HRV监测 → 历史 → 导出」** 填入局域网 IP 即可增量同步。离线直转手表导出的 `hrv_history.jsonl` 可运行：
 
 ```bash
 python3 scripts/hrv_open_export.py --input hrv_history.jsonl --format intervals --output wellness.csv
@@ -138,17 +108,15 @@ python3 scripts/hrv_open_export.py --input hrv_history.jsonl --format intervals 
 
 > macOS / Windows Docker Desktop 用户请注释 `docker-compose.yml` 中的 `network_mode: host`，并取消注释 `ports: ["8765:8765", "8766:8766"]`。
 
-## 五、防变砖安全模式与常见问题
+### 2. 单组件紧急开关（仅限已开启调试桥的高级用户）
 
-- **开机错峰启动**：刷机后开机前 30 秒优先保障原厂系统稳定，第三方后台会在第 45 秒后陆续启动，属正常现象。
-- **OTA 刷机自动生效（不留旧版残留）**：每次刷入新版全量包或 `slim` / `ddelta` 增量包后，系统会在首次开机时自动比对固件版本指纹，清理 `/data` 中旧版的底层热覆盖文件并同步新版图标，确保修复立即生效，同时完整保留你已安装的插件与个人数据。
-- **自动安全模式（三连重启熔断）**：如果某个插件导致手表连续 2 次在 90 秒内异常重启，第 3 次开机会自动触发安全模式（`/tmp/.u_safe_mode`），**一次性跳过全部第三方组件**并以纯净原厂状态开机，故障记录保存在 `/data/safe_mode.log`。
-- **不想用 HRV 了怎么关（无需 Root / 调试桥）**：如果刷了 `_hrv_` 版但不再需要 HRV，普通用户推荐直接采用以下任一方式：
-  - **最干净**：直接刷一个不含 `_hrv_` 的常规 **`*_slim.zip`** 增量包（约 14 MB，不丢数据），即可彻底移除 HRV 后台；
-  - **免刷机**：在手表「HRV监测」快应用里把自动采集模式切为「关闭」，后台不再自动采集。
-- **单组件紧急开关（仅限已启用调试桥的高级用户）**：普通快应用无权写入 `/data/` 根目录；已接入调试桥的用户可在 `ap>` 终端执行 `echo 1 > /data/<文件名>` 并重启来单独停用某项后台：
-  - `/data/no_canopus`：停用 Canopus 框架
-  - `/data/no_canopus_store`：停用模块商店桥接
-  - `/data/no_uiboost`：停用动态升频守护
-  - `/data/no_hrv`：停用 HRV 后台采集
-- **关于 `hrv_engine` 下线**：原 Canopus 后装版 `hrv_engine` 已归档，现在需要 HRV 请直接刷 `_hrv_` 固件，不需要则刷普通版。
+在调试终端执行 `echo 1 > /data/<文件名>` 并重启，即可单独停用对应组件：
+
+- `/data/no_canopus`：停用 Canopus 插件框架
+- `/data/no_canopus_store`：停用模块商店桥接
+- `/data/no_uiboost`：停用滑动动态升频
+- `/data/no_hrv`：停用 HRV 后台采集
+- `/data/no_frosted_sys`：关闭液态玻璃的系统浮层拦截
+- `/data/no_motion_events`：关闭 VelaMotion 的充电/高心率灵动药丸监听
+
+</details>
