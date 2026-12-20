@@ -58,6 +58,7 @@ from egmi_res_tool import (  # noqa: E402
     lv_rle_compress,
     lv_rle_decompress,
     parse_egmi_res,
+    reorder_romfs_for_delta,
 )
 from patch_quickapp_romfs import (  # noqa: E402
     DATA_ALIGN,
@@ -126,6 +127,24 @@ DIFF_DIM_SKIP: Set[Tuple[str, str]] = {
     ("sports.res", "go_not_ready.bin"),
     ("weather.res", "uv.bin"),
     ("worldclock.res", "add_btn.bin"),
+    # Visually verified cross-dimension UI role / state / 9-slice / alpha mismatches:
+    ("common.res", "instruction.bin"),       # q65 144x140 has huge transparent padding (shrinks to tiny dot at 48x48)
+    ("control_center.res", "add.bin"),       # o65 48x48 green '+' badge vs q65 128x128 dark grey tile
+    ("recorder.res", "main.bin"),            # o65 48x48 bare white dot inside LVGL button vs q65 110x110 baked red circle
+    ("recorder.res", "mark.bin"),            # o65 48x48 bare white flag vs q65 94x94 baked grey circle
+    ("settings.res", "battery.bin"),         # o65 32x30 lightning indicator vs q65 64x64 green app icon
+    ("womenhealth.res", "left_icon.bin"),    # o65 80x80 transparent chevron vs q65 48x48 opaque black box
+    ("womenhealth.res", "right_icon.bin"),   # o65 80x80 transparent chevron vs q65 48x48 opaque black box
+    ("womenhealth.res", "bar11.bin"),        # o65 16x32 vs q65 16x42 (letterboxes 25% narrower than bar1..10)
+    ("womenhealth.res", "bar12.bin"),
+    ("womenhealth.res", "bar13.bin"),
+    ("womenhealth.res", "bar14.bin"),
+    ("watchface.res", "rect_edit_box.bin"),  # 9-slice edit frame (288x139 vs 424x187) blurs/letterboxes thin border
+    ("sport_record.res", "dashed_line.bin"), # 368x4 vs 304x4 divider (letterboxing leaves 32px blank gaps on both sides)
+    ("sport_reminder.res", "target_flag.bin"), # o65 64x64 yellow celebration flag vs q65 32x34 tiny grey status icon
+    ("activities.res", "calories.bin"),      # o65 48x44 bright active icon vs q65 32x32 dim inactive icon
+    ("activities.res", "intensity.bin"),
+    ("activities.res", "step.bin"),
     # Handled by dedicated full-sequence phase mapper (15 -> 22 frames)
     ("heartrate.res", "hr_L_anim_1.bin"),
     ("heartrate.res", "hr_L_anim_2.bin"),
@@ -149,11 +168,8 @@ for _i in range(1, 11):
 
 # Verified safe high-scale square/near-square icons & full-frame animations allowed above default 2.2x scale
 DIFF_DIM_ALLOW: Set[Tuple[str, str]] = {
-    ("common.res", "instruction.bin"),
-    ("control_center.res", "add.bin"),
     ("notifications.res", "otaupdata.bin"),
     ("notifications.res", "phone.bin"),
-    ("recorder.res", "main.bin"),
     ("system.res", "battery_1.bin"),
     ("system.res", "battery_2.bin"),
     ("system.res", "battery_5.bin"),
@@ -162,12 +178,23 @@ DIFF_DIM_ALLOW: Set[Tuple[str, str]] = {
 for _i in range(0, 17):
     DIFF_DIM_ALLOW.add(("remote_camera.res", f"camera_{_i}.bin"))
 
+# Verified content crop boxes for q65 full-screen (432x514) animations whose o65m slots
+# sit at fixed y=110 above fixed labels (e.g. drain y=320, find_phone y=110). Cropping out
+# q65's empty black canvas margins avoids letterboxing and makes animations 1.2x-1.6x larger.
+Q65_DRAIN_CROP_BOX: Tuple[int, int, int, int] = (56, 86, 424, 405)  # 368x319 (matches 240x208 AR)
+Q65_ANIM_CROP_BOXES: Dict[Tuple[str, str], Tuple[int, int, int, int]] = {}
+for _i in range(1, 18):
+    Q65_ANIM_CROP_BOXES[("find_phone.res", f"find_{_i}.bin")] = (0, 41, 432, 473)  # centered 432x432
+for _i in range(0, 17):
+    Q65_ANIM_CROP_BOXES[("remote_camera.res", f"camera_{_i}.bin")] = (0, 41, 432, 473)  # centered 432x432
+
 # Explicit renamed asset mappings across native apps where o65m and q65 use different filenames:
 # (o65m_res_name, o65m_entry_name, q65_resource_path)
 Q65_RENAMED_APP_ASSETS: Tuple[Tuple[str, str, str], ...] = (
-    # --- Control Center (14 renamed HyperOS 4 tiles & status bar icons) ---
-    ("control_center.res", "bright_close_OS2.bin", "app/control_center/icon/raise_bright_close.bin"),
-    ("control_center.res", "bright_open_OS2.bin", "app/control_center/icon/raise_bright_open.bin"),
+    # --- Control Center (13 renamed HyperOS 4 tiles & status bar icons) ---
+    # Note: o65m `bright_{close,open}_OS2.bin` is Keep-Screen-On (持续亮屏, glowing watch),
+    # which q65 does not ship; `raise_close.bin` is Raise-to-Wake (抬腕亮屏, wrist icon).
+    ("control_center.res", "raise_close.bin", "app/control_center/icon/raise_bright_close.bin"),
     ("control_center.res", "disturb_close.bin", "app/control_center/icon/not_disturb_close.bin"),
     ("control_center.res", "disturb_open.bin", "app/control_center/icon/not_disturb_open.bin"),
     ("control_center.res", "drain_all_OS2.bin", "app/control_center/icon/drain_close.bin"),
@@ -451,6 +478,7 @@ def transcode_q65_to_o65m_entry(
     o_pay: bytes,
     *,
     bg_rgba: Optional[Tuple[int, int, int, int]] = None,
+    crop_box: Optional[Tuple[int, int, int, int]] = None,
 ) -> Optional[bytes]:
     """Transcode a q65 LVGL v9 I8 image to match `o_pay`'s exact dimensions and compression flag."""
     o_dec = decode_lvgl_v9_i8_body(o_pay)
@@ -471,6 +499,8 @@ def transcode_q65_to_o65m_entry(
         q_img = decode_lvgl_v9_i8_to_pil(q_pay)
         if q_img is None:
             return None
+        if crop_box is not None:
+            q_img = q_img.crop(crop_box)
         fitted = fit_pil_to_size(q_img, (ow, oh), bg_rgba=bg_rgba)
         new_pay = encode_lvgl_v9_i8(fitted, compress=compress)
 
@@ -693,6 +723,105 @@ def port_pressure_anim(q_files: Dict[str, bytes], entries: Dict[int, bytes]) -> 
     return staged
 
 
+
+def port_control_center_os4_tiles(q_files: Dict[str, bytes], entries: Dict[int, bytes]) -> Dict[int, bytes]:
+    """Restyle o65m-exclusive Control Center tiles to match HyperOS 4 frosted-glass & ice-white aesthetics.
+
+    Covers Keep-Screen-On (`bright_{close,open}_OS2.bin`), eSIM Cellular
+    (`mobile_network_{close,open,forbid}.bin`), and Airplane Mode (`air_mode_{open,forbid}.bin`),
+    sampling exact circle alpha, frosted-glass background, ice-white open circle, and accent blue
+    directly from q65's `raise_bright_{close,open}.bin`.
+    """
+    from PIL import Image
+
+    q_close_raw = q_files.get("app/control_center/icon/raise_bright_close.bin")
+    q_open_raw = q_files.get("app/control_center/icon/raise_bright_open.bin")
+    if q_close_raw is None or q_open_raw is None:
+        return {}
+    q_close_ref = decode_lvgl_v9_i8_to_pil(q_close_raw)
+    q_open_ref = decode_lvgl_v9_i8_to_pil(q_open_raw)
+    if q_close_ref is None or q_open_ref is None or q_close_ref.size != (128, 128) or q_open_ref.size != (128, 128):
+        return {}
+
+    close_bg_r, close_bg_g, close_bg_b, close_bg_a = q_close_ref.getpixel((64, 15))
+    open_bg_r, open_bg_g, open_bg_b, _ = q_open_ref.getpixel((64, 15))
+    accent_r, accent_g, accent_b, _ = max(
+        (q_open_ref.getpixel((x, y)) for y in range(30, 98) for x in range(30, 98)),
+        key=lambda c: c[2] - c[0],
+    )
+    qopx = q_open_ref.load()
+
+    def restyle(src_img, mode: str):
+        w, h = src_img.size
+        bg_r, bg_g, bg_b, bg_a = src_img.getpixel((64, 15))
+        l_bg = (bg_r + bg_g + bg_b) / 3.0
+        use_alpha_glyph = bg_a < 200
+        out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        opx = src_img.load()
+        npx = out.load()
+        for y in range(h):
+            for x in range(w):
+                qa = qopx[x, y][3]
+                if qa == 0:
+                    continue
+                r, g, b, a = opx[x, y]
+                if use_alpha_glyph:
+                    t = max(0.0, min(1.0, (a - bg_a) / max(1.0, 255.0 - bg_a)))
+                else:
+                    l_cur = (r + g + b) / 3.0
+                    t = max(0.0, min(1.0, (l_cur - l_bg) / max(1.0, 255.0 - l_bg)))
+                if mode == "close":
+                    ca = int(round((close_bg_a * (1.0 - t) + 255.0 * t) * (qa / 255.0)))
+                    cr = int(round(close_bg_r * (1.0 - t) + 255.0 * t))
+                    cg = int(round(close_bg_g * (1.0 - t) + 255.0 * t))
+                    cb = int(round(close_bg_b * (1.0 - t) + 255.0 * t))
+                    npx[x, y] = (cr, cg, cb, ca)
+                elif mode == "forbid":
+                    ca = int(round((close_bg_a * (1.0 - t) + 115.0 * t) * (qa / 255.0)))
+                    npx[x, y] = (255, 255, 255, ca)
+                else:  # "open"
+                    nr = int(round(open_bg_r * (1.0 - t) + accent_r * t))
+                    ng = int(round(open_bg_g * (1.0 - t) + accent_g * t))
+                    nb = int(round(open_bg_b * (1.0 - t) + accent_b * t))
+                    npx[x, y] = (nr, ng, nb, qa)
+        return out
+
+    # (target_entry, glyph_source_entry, mode)
+    specs = (
+        ("bright_close_OS2.bin", "bright_close_OS2.bin", "close"),
+        ("bright_open_OS2.bin", "bright_close_OS2.bin", "open"),
+        ("mobile_network_close.bin", "mobile_network_close.bin", "close"),
+        ("mobile_network_open.bin", "mobile_network_close.bin", "open"),
+        ("mobile_network_forbid.bin", "mobile_network_close.bin", "forbid"),
+        ("air_mode_close.bin", "air_mode_close.bin", "close"),
+        ("air_mode_open.bin", "air_mode_close.bin", "open"),
+        ("air_mode_forbid.bin", "air_mode_close.bin", "forbid"),
+    )
+    staged: Dict[int, bytes] = {}
+    src_cache: Dict[str, object] = {}
+    for target_name, glyph_src_name, mode in specs:
+        t_hash = bkdr1313(target_name)
+        s_hash = bkdr1313(glyph_src_name)
+        if t_hash not in entries or s_hash not in entries:
+            continue
+        t_dec = decode_lvgl_v9_i8_body(entries[t_hash])
+        if t_dec is None or t_dec[:2] != (128, 128):
+            continue
+        if glyph_src_name not in src_cache:
+            src_img = decode_lvgl_v9_i8_to_pil(entries[s_hash])
+            if src_img is None or src_img.size != (128, 128):
+                continue
+            src_cache[glyph_src_name] = src_img
+        styled = restyle(src_cache[glyph_src_name], mode)
+        compress = t_dec[3] == LV_IMAGE_FLAGS_COMPRESSED
+        payload = encode_lvgl_v9_i8(styled, compress=compress)
+        rw, rh, _, rflags = decode_lvgl_v9_i8_any(payload)
+        if (rw, rh) != (128, 128) or rflags != (LV_IMAGE_FLAGS_COMPRESSED if compress else 0):
+            raise ValueError(f"Invalid restyled Control Center tile {target_name}")
+        staged[t_hash] = payload
+    return staged
+
+
 def patch_egmi(
     q_files: Dict[str, bytes],
     o65m_source: Path,
@@ -758,7 +887,8 @@ def patch_egmi(
                 scale_max = max(ow / qw, qw / ow, oh / qh, qh / oh)
                 if (node.name, q_base) not in DIFF_DIM_ALLOW and (ar_diff > 1.35 or scale_max > 2.2):
                     continue
-                new_pay = transcode_q65_to_o65m_entry(q_pay, o_pay)
+                crop_box = Q65_ANIM_CROP_BOXES.get((node.name, q_base))
+                new_pay = transcode_q65_to_o65m_entry(q_pay, o_pay, crop_box=crop_box)
                 if new_pay is None:
                     continue
                 payload_delta += len(new_pay) - len(o_pay)
@@ -820,6 +950,18 @@ def patch_egmi(
             per_module[res_name] = per_module.get(res_name, 0) + mod_added
             renamed_total += mod_added
 
+    # 3b) Restyle o65m-exclusive Control Center tiles (Keep-Screen-On, eSIM Cellular, Airplane Mode)
+    cc_rf = o_root.get_file("control_center.res")
+    if cc_rf is not None:
+        cc_app_hash, cc_entries = parse_egmi_res(cc_rf.data)
+        cc_staged = port_control_center_os4_tiles(q_files, cc_entries)
+        if cc_staged:
+            payload_delta += sum(len(v) - len(cc_entries[k]) for k, v in cc_staged.items())
+            cc_entries.update(cc_staged)
+            o_root.set_file(cc_rf.name, build_egmi_res(cc_app_hash, cc_entries), executable=cc_rf.executable)
+            per_module[cc_rf.name] = per_module.get(cc_rf.name, 0) + len(cc_staged)
+            renamed_total += len(cc_staged)
+
     # 4) Cross-resolution Redmi Watch 7 (q65) HyperOS 4 launcher icons (activities + vitality)
     from PIL import Image
 
@@ -851,6 +993,7 @@ def patch_egmi(
         scaled_replaced += 1
         per_module[res_name] = per_module.get(res_name, 0) + 1
 
+    reorder_romfs_for_delta(o_root)
     rebuilt = build_romfs(vol_name, o_root, data_align=DATA_ALIGN, pad_align=IMAGE_PAD_ALIGN)
     if len(rebuilt) > O65M_STOCK_APP_MAX_SIZE:
         raise ValueError(
@@ -978,7 +1121,9 @@ def patch_drain(
             q_pay = q_files.get(f"system/drain/drain_{src_idx}.bin")
             if q_pay is None:
                 raise ValueError(f"Missing q65 drain frame system/drain/drain_{src_idx}.bin")
-            new_pay = transcode_q65_to_o65m_entry(q_pay, o_files[rel_path], bg_rgba=(0, 0, 0, 255))
+            new_pay = transcode_q65_to_o65m_entry(
+                q_pay, o_files[rel_path], bg_rgba=(0, 0, 0, 255), crop_box=Q65_DRAIN_CROP_BOX
+            )
             if new_pay is None:
                 raise ValueError(f"Failed to transcode q65 drain frame {src_idx}")
             encoded_cache[src_idx] = new_pay

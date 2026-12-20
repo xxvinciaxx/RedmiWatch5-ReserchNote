@@ -137,3 +137,47 @@ class TestFullQ65Porting(unittest.TestCase):
         for k, v in pr_staged.items():
             w, h, _, flags = q65.decode_lvgl_v9_i8_any(v)
             self.assertEqual((w, h, flags), (280, 280, q65.LV_IMAGE_FLAGS_COMPRESSED))
+
+    def test_frontend_audit_skip_list_and_anim_crop_boxes(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow required for resource conversion")
+
+        for bad in (
+            ("settings.res", "battery.bin"),
+            ("control_center.res", "add.bin"),
+            ("common.res", "instruction.bin"),
+            ("recorder.res", "main.bin"),
+            ("recorder.res", "mark.bin"),
+            ("womenhealth.res", "left_icon.bin"),
+            ("womenhealth.res", "right_icon.bin"),
+            ("watchface.res", "rect_edit_box.bin"),
+            ("sport_record.res", "dashed_line.bin"),
+            ("sport_reminder.res", "target_flag.bin"),
+            ("activities.res", "calories.bin"),
+        ):
+            self.assertIn(bad, q65.DIFF_DIM_SKIP)
+            self.assertNotIn(bad, q65.DIFF_DIM_ALLOW)
+
+        q_img = Image.new("RGBA", (432, 514), (0, 0, 0, 255))
+        for y in range(100, 380):
+            for x in range(80, 380):
+                q_img.putpixel((x, y), (0, 180, 255, 255))
+        q_pay = q65.encode_lvgl_v9_i8(q_img, compress=True)
+        o_pay = self._asset((240, 208))
+        out_pay = q65.transcode_q65_to_o65m_entry(
+            q_pay, o_pay, bg_rgba=(0, 0, 0, 255), crop_box=q65.Q65_DRAIN_CROP_BOX
+        )
+        self.assertIsNotNone(out_pay)
+        rw, rh, _, _ = q65.decode_lvgl_v9_i8_any(out_pay)
+        self.assertEqual((rw, rh), (240, 208))
+
+        # Keep-Screen-On (bright_*_OS2.bin) must NOT be mapped to Raise-to-Wake (raise_bright_*.bin)
+        renamed_pairs = {(r, e) for r, e, _ in q65.Q65_RENAMED_APP_ASSETS}
+        self.assertNotIn(("control_center.res", "bright_close_OS2.bin"), renamed_pairs)
+        self.assertNotIn(("control_center.res", "bright_open_OS2.bin"), renamed_pairs)
+        self.assertIn(
+            ("control_center.res", "raise_close.bin", "app/control_center/icon/raise_bright_close.bin"),
+            q65.Q65_RENAMED_APP_ASSETS,
+        )
