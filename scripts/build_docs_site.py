@@ -938,24 +938,19 @@ def render_releases_page(github_repo: str, ver: str) -> str:
     )
     full_items = [
         (
-            "稳妥日常版（首选 · 默认内置 HRV）",
-            "3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod.zip",
-            "精简预装 + Canopus 生态 + GNSS/GPS 修复 + 低功耗内置 HRV + 100% 原厂调频，最稳最省电。",
+            "日常首选版（HyperOS 4 杂交 · 最稳最省电）",
+            "3.110.078_o65m_os4.zip",
+            "全套 HyperOS 4 视听与原生 App 资源 + 内置 HRV + GNSS 完整修复 + Canopus 商店 + 精简预装 + 原厂调频无调试，最稳最省电。",
         ),
         (
-            "稳妥日常 HyperOS 4 杂交版（默认内置 HRV）",
-            "3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod-hybrid-os4.zip",
-            "稳妥日常版基底（内置 HRV / 无调试 / 原厂调频）+ HyperOS 4 音效、字体、充电动画与图标。",
+            "极客定制版（HyperOS 4 杂交 · 500MHz 升频 + 调试桥）",
+            "3.110.078_o65m_os4_private.zip",
+            "在日常版基础上加入息屏零唤醒 ui_boost 500MHz 动态升频、调试桥钩子与骑行心率广播，适合极客与开发者。",
         ),
         (
-            "全功能极客版（500MHz 升频 · 内置 HRV）",
-            "3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip",
-            "日常版基础上加入息屏零唤醒 ui_boost 动态升频与调试桥钩子，全功能一步到位。",
-        ),
-        (
-            "保留原厂预装全功能版（内置 HRV）",
-            "3.110.078_o65m_hrv_canopus_gnss_mod.zip",
-            "保留全部原厂预装应用 + Canopus + GNSS/GPS 修复 + 500MHz 动态升频 + 内置 HRV。",
+            "高危实验版（Lab · 仅作者自测，主力表勿刷）",
+            "3.110.078_o65m_os4_lab.zip",
+            "8ms 触控轮询、255KB 字体缓存、激进遥测裁剪、外置 breath.res 与 829 枚零解压热图标试验项，普通用户切勿刷入。",
         ),
     ]
     full_cards = []
@@ -981,7 +976,7 @@ def render_releases_page(github_repo: str, ver: str) -> str:
         <div>
           <h1 style="margin:0 0 6px;font-size:25px;">固件与增量包下载（{html.escape(ver)}）</h1>
           <p style="margin:0;color:var(--muted);font-size:14.5px;">
-            <strong>一句话选包</strong>：纯净原厂 <code>3.110.078</code> 首次刷入选 <strong>DDelta</strong>（0.8–8 MB）；已在魔改版上升级、降级或互切常规变体一律选 <strong>Slim</strong>（12–19 MB，不丢数据）；首次保底或从 <code>hybrid</code> 退回常规版请下载<strong>全量包（GitHub Releases）</strong>。
+            <strong>一句话选包</strong>：全线统一为 <strong>HyperOS 4 杂交版</strong>（均内置 HRV + GNSS 完整修复 + Canopus 商店 + 精简预装）。<strong>首次从原厂 <code>3.110.078</code> 或旧版 OS 3 刷入</strong>请下载<strong>全量包</strong>（GitHub Releases）；<strong>已在 HyperOS 4 杂交版上日常升级或切换变体</strong>直接刷下方 <strong>Code Slim 仅代码热更包</strong>（约 15–18 MiB，本站直连，不丢数据）。
           </p>
         </div>
         <a class="rel-btn-sec" href="{gh_latest}" target="_blank" rel="noopener">前往 GitHub Releases 全部资产 →</a>
@@ -999,13 +994,12 @@ def render_releases_page(github_repo: str, ver: str) -> str:
     <section class="rel-card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
         <div>
-          <h2 style="margin:0 0 4px;font-size:20px;">二、增量更新包（本站直连下载）</h2>
-          <p style="margin:0;color:var(--muted);font-size:14px;">单文件严格 &lt; 25 MiB，由本站直接托管分发：<code>slim</code>（12–19 MB）支持任意 tag 升降级与常规变体互切（<code>hybrid</code> 退回普通版除外）；<code>ddelta</code>（0.8–8 MB）<strong>仅限纯净原厂 3.110.078 首次刷入</strong>，已在魔改版上会校验失败自动退出。</p>
+          <h2 style="margin:0 0 4px;font-size:20px;">二、仅代码热更包 Code Slim（本站直连下载）</h2>
+          <p style="margin:0;color:var(--muted);font-size:14px;">单文件约 15–18 MiB（严格 &lt; 25 MiB），由本站直连分发：仅更新 AP / Sensor / QuickApp 代码分区，跳过静态 HyperOS 4 资源分区。<strong>已刷过全量 HyperOS 4 杂交版的用户</strong>，后续日常升级或在 <code>os4</code> / <code>os4_private</code> / <code>os4_lab</code> 之间互切，直接刷对应 <code>*_code_slim.zip</code> 即可（保留全部个人数据与已装插件）。</p>
         </div>
         <div class="tab-group" id="ota-mode-tabs">
           <button class="tab-btn active" data-mode="" type="button">全部</button>
-          <button class="tab-btn" data-mode="slim" type="button">Slim 通用增量</button>
-          <button class="tab-btn" data-mode="ddelta" type="button">DDelta 极速差分</button>
+          <button class="tab-btn" data-mode="slim" type="button">Code Slim 热更包</button>
         </div>
       </div>
       <div id="ota-list" class="rel-grid">
@@ -1031,20 +1025,12 @@ def render_releases_page(github_repo: str, ver: str) -> str:
       return (Number(bytes || 0) / (1024 * 1024)).toFixed(2) + " MiB";
     }}
     function friendlyName(name) {{
-      if (name.indexOf("mod-hybrid-dangerous_code_slim") >= 0) return "Hybrid-Dangerous 仅代码热更（已装 Hybrid 专用）";
-      if (name.indexOf("hrv_debloat_canopus_gnss_clean_mod-hybrid-os4_code_slim") >= 0) return "稳妥日常 HyperOS 4 杂交仅代码热更（内置 HRV）";
-      if (name.indexOf("debloat_canopus_gnss_clean_mod-hybrid-os4_code_slim") >= 0) return "稳妥日常 HyperOS 4 杂交仅代码热更（已装 Hybrid 专用）";
-      if (name.indexOf("mod-hybrid-private_code_slim") >= 0) return "Hybrid-Private 仅代码热更（已装 Hybrid 专用）";
-      if (name.indexOf("hrv_debloat_canopus_gnss_clean_mod") >= 0) return "稳妥日常版（首选 · 内置 HRV）";
-      if (name.indexOf("hrv_debloat_canopus_clean_mod") >= 0) return "日常稳定版（无 GNSS · 内置 HRV）";
-      if (name.indexOf("hrv_debloat_canopus_gnss_mod-private") >= 0) return "Private 个人定制版";
-      if (name.indexOf("hrv_debloat_canopus_gnss_mod") >= 0) return "全功能 HRV 极客版";
-      if (name.indexOf("debloat_canopus_gnss_mod") >= 0) return "极客纯净版（500MHz）";
-      if (name.indexOf("hrv_canopus_gnss_mod") >= 0) return "全功能 HRV（保留预装）";
-      if (name.indexOf("hrv_debloat_canopus_mod") >= 0) return "极客 HRV（无 GNSS）";
-      if (name.indexOf("hrv_debloat_debug_mod") >= 0) return "精简调试 HRV（无 Canopus）";
-      if (name.indexOf("debloat_mod") >= 0) return "精简升频版";
-      if (name.indexOf("base_mod") >= 0) return "基础补丁版";
+      if (name.indexOf("o65m_os4_lab_code_slim") >= 0) return "高危实验版 Lab 仅代码热更（仅作者自测）";
+      if (name.indexOf("o65m_os4_private_code_slim") >= 0) return "极客定制版 Private 仅代码热更";
+      if (name.indexOf("o65m_os4_code_slim") >= 0) return "日常首选版 OS4 仅代码热更（推荐）";
+      if (name.indexOf("mod-hybrid-dangerous_code_slim") >= 0) return "Hybrid-Dangerous 仅代码热更（旧命名）";
+      if (name.indexOf("clean_mod-hybrid-os4_code_slim") >= 0) return "稳妥日常 HyperOS 4 杂交仅代码热更（旧命名）";
+      if (name.indexOf("mod-hybrid-private_code_slim") >= 0) return "Hybrid-Private 仅代码热更（旧命名）";
       return name;
     }}
     function render() {{

@@ -87,7 +87,7 @@ class TestCanopusStoreManifest(unittest.TestCase):
             )
 
             ids = [m["id"] for m in manifest["modules"]]
-            for retired in ("hrv_engine", "frosted_glass", "motion_vg", "notify_bridge"):
+            for retired in ("hrv_engine", "frosted_glass", "motion_vg", "notify_bridge", "vglite_demo"):
                 self.assertNotIn(retired, ids)
             self.assertIn("o65m_core", ids)
             self.assertEqual(set(ids), set(expected_files.keys()))

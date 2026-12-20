@@ -20,7 +20,7 @@
 | 协作与文档 | 双端文档站 + Coding Agent 全仓上下文指南 | 已完成 | 提供 `/user/`、`/dev/`、`/agent/`、`/roadmap/` 与免登录反馈墙，方便外部开发者直接用 Coding Agent 上手 |
 | 增量分发 | `slim` / `ddelta` 增量 OTA 镜像与 25 MiB 门禁 | 已完成 | 常规 `*_slim.zip` 与 `*_ddelta.zip` 随站托管（`/ota/manifest.json`），构建期自动校验单文件 `< 25 MiB` |
 | OTA 一致性 | `/quickapp/.rom_rev` 首启热覆盖自动清理 | 已完成 | 开机通过 NSH `cmp` 检测新固件，首启自动清理旧 `/data` 热覆盖与图标缓存，避免旧版遮蔽 OTA 更新，同时保留同版本开发热调试 |
-| 固件变体 | HyperOS 4 稳妥日常杂交版（`clean_mod-hybrid-os4`） | 已完成 | 基于默认内置 HRV + 原厂调频的 `hrv_debloat_canopus_gnss_clean_mod` 叠加（自 `v1.4.21` 起停止打包非 HRV 固件变体） HyperOS 4 音效、字体、充电动画、53 个 OS4 桌面/入口图标（`grasslte` 49 枚 + 红米手表 7 `q65` 原生「活力指标」与「元气值」4 枚）、506 个 `q65` 原生应用内图标与热图标零解压，并自动产出 `code_slim` 增量热更包 |
+| 固件变体与资产收口 | 3 变体 HyperOS 4 杂交统一命名 + `o65m_dev_runtime.zip` | 已完成 | 退役全部纯 OS 3 固件及冗余 `*_slim` / `*_ddelta`，统一收口为 `os4` / `os4_private` / `os4_lab`（全量 + `*_code_slim.zip` 共 6 包，全线内置 HRV + GNSS 修复 + Canopus + 全量 `q65` 46 个原生 `.res` 资源替换）；8 个底层运行时文件合并为 `o65m_dev_runtime.zip`；下架 `vglite_demo` |
 | CI/CD 基础设施 | GitHub Actions 原生 Node 24 迁移与商店门禁 | 已完成 | 全仓工作流动作全面升级至原生 Node 24 主版本（`checkout@v5` / `setup-python@v6` / `setup-node@v6` / `cache@v5` / `upload-artifact@v6` / `download-artifact@v7` / `wrangler-action@v4` / Docker Actions v4/v6/v7），新增商店清单与模块资源完整性单测 |
 
 ## 二、进行中 / 待真机实测（In Progress）
@@ -36,7 +36,7 @@
 | **P1** | HyperOS 4 风格原生压力（`pressure_h4 v1.2.2`） | 已接入 60 FPS 液态压力动效卡与灵动药丸提示 | 真机实测四档分布弹簧动效与趋势卡片显示 |
 | **P1** | HyperOS 4 风格原生呼吸（`breath_h4 v1.2.2`） | 已接入 60 FPS 液态呼吸光环与节律灵动药丸 | 真机实测呼吸光环节奏、可打断暂停与震动引导同步 |
 | **P1** | 全量原厂 App HyperOS 4 纯资源替换（`q65` → `o65m`） | 已覆盖 46 个 `.res` 包共 1,130 项素材（含血氧 26 帧、心率 22 帧、压力 30 帧+表情、天气 25 张全屏背景+38 图标、控制中心 14 磁贴、找手机/遥控拍照各 17 帧、427 项跨尺寸图标）+ `vela_system.bin` 249 帧排水动画，净省 8.71 MB | 刷入完整杂交包实机复核各原生 App 动画与排版 |
-| **P2** | `hybrid-dangerous` 实验项长期观察 | 仅作者自测 | 验证激进遥测裁剪与 `breath.res` 外置稳定性，成熟后再决定是否合入常规固件 |
+| **P2** | `os4_lab` 实验项长期观察 | 仅作者自测 | 验证激进遥测裁剪与 `breath.res` 外置稳定性，成熟后再决定是否合入常规固件 |
 
 ## 三、后续规划（Planned / Backlog）
 

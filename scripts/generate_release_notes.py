@@ -56,8 +56,8 @@ QUICKAPP_DEFS: list[tuple[str, str, str, str, str]] = [
     (
         "hrv_quickapp/",
         "hrv_quickapp/src/manifest.json",
-        "「HRV 监测」快应用 (`com.hrv.o65m`，同时预装于 `_hrv_` 固件)",
-        "HRV Monitor QuickApp (`com.hrv.o65m`, also pre-baked in `_hrv_` builds)",
+        "「HRV 监测」快应用 (`com.hrv.o65m`，已全线预装于所有固件)",
+        "HRV Monitor QuickApp (`com.hrv.o65m`, pre-baked in all firmware builds)",
         "com.hrv.o65m.release.*.rpk",
     ),
     (
@@ -77,14 +77,12 @@ QUICKAPP_DEFS: list[tuple[str, str, str, str, str]] = [
 ]
 
 PUBLISHED_MODULE_DIRS: list[tuple[str, str]] = [
+    ("o65m-core-o65m", "o65m_core"),
     ("video-player-o65m", "video_player"),
     ("cpu-freq-o65m", "cpu_freq"),
     ("scrollbar-o65m", "scrollbar"),
-    ("vglite-demo-o65m", "vglite_demo"),
     ("ext-res-o65m", "ext_res"),
     ("rec-export-o65m", "rec_export"),
-    ("frosted-glass-o65m", "frosted_glass"),
-    ("motion-vg-o65m", "motion_vg"),
     ("sleep-h4-o65m", "sleep_h4"),
     ("pressure-h4-o65m", "pressure_h4"),
     ("breath-h4-o65m", "breath_h4"),
@@ -417,62 +415,48 @@ def render_release_notes(
 
 {zh_summary}
 
-### 中文下载指南（不知道下哪个？看这里）
+### 中文下载指南（精简为 3 款 HyperOS 4 杂交固件）
 
-- **绝大多数用户推荐（最稳 / 省心日常版 · 默认内置 HRV）**：下载 `3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod.zip`（精简 + Canopus 插件框架 + 完整 GPS/GNSS 修复 + 低功耗内置 HRV 后台与快应用，100% 保留原厂 CPU 调频、无调试后门，eSIM 与续航最稳）。
-- **想要 HyperOS 4 视听体验的稳妥日常版（默认内置 HRV）**：下载 `3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod-hybrid-os4.zip`（在首选日常版基础上集成 HyperOS 4 音效、MiSans v4.009 字体、57 帧充电动画、53 个 OS4 桌面/入口图标与 66 个热图标零解压提速；无调试后门、100% 原厂调频、默认内置 HRV）。
-- **折腾 / 追求流畅（全功能极客版 · 默认内置 HRV）**：下载 `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip`（精简 + Canopus + 完整 GPS/GNSS 修复 + `ui_boost` 500MHz 动态升频 + `boot.sh` 调试钩子 + 内置 HRV）。
-- **⚠️ 重要变更（停止打包非 HRV 固件）**：**从本版本开始，我们将不再提供非 HRV 固件的打包，所有固件变体均默认内置低功耗 `hrv_daemon.wasm` 独立沙箱与 `HRV监测` 快应用**（经过多轮功耗打磨已不会带来明显续航损失，同时为后续睡眠 HRV 融合提供底层数据支撑；如暂不需要，可在快应用中关闭自动采集或放置 `/data/no_hrv`）。
-- **模块商店统一收口为 `o65m_core`（旧版独立液态玻璃与动效引擎已下架）**：原独立 `frosted_glass`（液态玻璃）与 `motion_vg`（动效引擎）已从 Canopus 商店正式下架；需要液态玻璃、灵动胶囊动效与快应用通知桥的用户直接安装 **`o65m_core v1.0.0`** 即可，商店安装时会自动替你卸载清理旧版冲突模块。
-- **GNSS / 快应用 GPS 修复说明**：所有含 `_gnss_` 的变体均内置 `vela_ap.bin` **快应用 `system.geolocation` 零值过滤修复** + **海拔实时刷新修复**，以及 `vela_sensor.bin` **EPO 辅助定位与 FD 泄漏修复**。
+- **全线统一基线（告别繁杂选包）**：已正式停止打包纯 OS 3 固件及冗余的 `*_slim.zip` / `*_ddelta.zip`；以下全部 3 款固件均默认内置 **HyperOS 4 全套视听与原生 App 资源 + 低功耗 HRV（`hrv_daemon.wasm` + `HRV监测` 快应用）+ 完整 GNSS/GPS 修复（零值过滤 + 海拔刷新 + EPO 修复）+ Canopus 插件商店 + 精简预装**。
+- **绝大多数用户直接选**：`3.110.078_o65m_os4.zip`（100% 原厂调频、无调试后门，eSIM 与续航最稳）。
+- **已在 HyperOS 4 杂交版上日常升级 / 互切变体**：直接刷对应 `*_code_slim.zip`（仅约 15–18 MiB，跳过静态资源分区，保留个人数据与已装插件）；**首次从原厂 `3.110.078` 或旧版 OS 3 刷入**请刷完整 `.zip`。
+- **商店精简与资产收口**：`vglite_demo` 已正式下架（由 `o65m_core` 内置矢量动效演示替代）；原 8 个底层开发运行时文件已合并为单个 **`o65m_dev_runtime.zip`**。
 
-#### 1. 固件包对照表（按需任选一个 `.zip` 刷入即可）
+#### 1. 固件包对照表（全线仅 3 款，按需任选其一）
 
-| 文件名 | 预装 HRV (`hrv_daemon`) | 精简预装 | Canopus 插件 | GNSS / GPS 修复 | UI 升频 / 调试钩子 | 适合人群 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| `3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod.zip` | **是**（默认内置） | 是 | 是 | 是 | 原厂调频 / 无调试 | **首选日常版**：最稳、支持插件、GPS 修复与内置 HRV |
-| `3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod-hybrid-os4.zip` | **是**（默认内置） | 是 | 是 | 是 | 原厂调频 / 无调试 + HyperOS 4 杂交 | **日常版 + HyperOS 4 杂交**：最稳基底 + OS4 音效/字体/充电动画/图标与热图标零解压 |
-| `3.110.078_o65m_hrv_debloat_canopus_clean_mod.zip` | **是**（默认内置） | 是 | 是 | 否 | 原厂调频 / 无调试 | 同上，不需要 GNSS 补丁的稳定版 |
-| `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip` | **是**（默认内置） | 是 | 是 | 是 | 500MHz 动态升频 + 调试钩子 | **全功能极客版**：需调频、调试、GPS 修复与内置 HRV 后台 |
-| `3.110.078_o65m_hrv_canopus_gnss_mod.zip` | **是**（默认内置） | 否 | 是 | 是 | 500MHz 动态升频 + 调试钩子 | **全功能保留原厂版**：需调频、调试、Canopus、GPS 修复与内置 HRV，但保留全部原厂预装 |
-| `3.110.078_o65m_hrv_debloat_canopus_mod.zip` | **是**（默认内置） | 是 | 是 | 否 | 500MHz 动态升频 + 调试钩子 | 极客版（不含 GNSS 补丁） |
-| `3.110.078_o65m_hrv_debloat_debug_mod.zip` | **是**（默认内置） | 是 | 否 | 否 | 500MHz 动态升频 + 调试钩子 | 仅需精简 + 升频 + `boot.sh` 调试 + 内置 HRV，不用 Canopus |
-| `3.110.078_o65m_hrv_debloat_canopus_gnss_mod-private.zip` | **是**（已预装） | 是 | 是 | 是 | 500MHz 动态升频 + 调试钩子 + 个人定制 | **作者按个人需求定制的开发版**（含骑行心率广播、设置顶栏与指南针快捷入口改动，不一定适合所有人） |
-| `3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-private.zip` | **是**（已预装） | 是 | 是 | 是 | 500MHz 升频 + 调试 + 个人定制 + HyperOS 4 杂交 | **Private 全功能 + HyperOS 4 杂交全优化版** |
-| `3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-dangerous.zip` | **是**（已预装） | **激进精简** | 是 | 是 | **极高风险试验项** | **⚠️ 极高风险 / 激进精简（仅作者自测，普通用户切勿刷入！）** |
-
-- **高速增量刷机包（推荐已在 `3.110.078` 底包上的用户）**：
-  - **`*_slim.zip`（分区级精简增量包，约 12–21 MB）**：支持在任意 `3.110.078` 魔改变体之间互相升级/切换。
-  - **`*_ddelta.zip`（`DDELTA50` 字节级差分包，约 0.8–5 MB）**：**仅限从原厂未修改 `3.110.078` 首次升至对应魔改版**。
+| 全量固件包（首次刷入） | 仅代码热更包（日常升级 / 互切） | 核心特性与定位 | 适合人群 |
+| :--- | :--- | :--- | :--- |
+| `3.110.078_o65m_os4.zip` | `3.110.078_o65m_os4_code_slim.zip` | 原厂调频 / 无调试后门 / RIL 日志完整保留 | **首选日常版（90% 用户推荐）**：最稳最省电 |
+| `3.110.078_o65m_os4_private.zip` | `3.110.078_o65m_os4_private_code_slim.zip` | `ui_boost` 500MHz 动态升频 + `boot.sh` 调试钩子 + 骑行心率广播 | **极客 / 开发者定制版**：追求更流畅与调试能力 |
+| `3.110.078_o65m_os4_lab.zip` | `3.110.078_o65m_os4_lab_code_slim.zip` | 8ms 触控轮询 + 255KB 字体缓存 + 激进遥测裁剪 + 外置 `breath.res` + 829 枚零解压热图标 | **⚠️ 高危实验版（仅作者自测，普通用户切勿刷入！）** |
 
 #### 2. Canopus 模块商店（推荐：表端一键下载、校验并安装插件）
 
-- 下载安装 `com.canopus.store.release.*.rpk`（应用名 **「模块商店」**），配合全部 `canopus` 固件已预内置开机自启的 `canopus_store_bridge.wasm`，即可直接在手表上安装/更新原生插件，无需电脑：
-  1. 刷入任意带 `canopus` 的固件（如首选日常版或极客纯净版）；
+- 下载安装 `com.canopus.store.release.*.rpk`（应用名 **「模块商店」**），配合全线固件已预内置开机自启的 `canopus_store_bridge.wasm`，即可直接在手表上安装/更新原生插件，无需电脑：
+  1. 刷入上方任意一款 `os4` 固件；
   2. 使用 AstroBox / OronBox 安装本页的 `com.canopus.store.release.*.rpk`；
   3. 保持手表联网（`bt-net` 或 eSIM），打开手表 **「模块商店」→「刷新」**，点击模块即可自动校验并安装激活。
 - **默认下载源**：Cloudflare Pages 主源（`https://canopus-store-o65m.pages.dev/manifest.json`），失败自动回退至 GitHub Releases 备用源（`canopus_manifest.json`）。
 
 #### 3. 本版全部 Canopus 原生插件版本清单
 
+- `o65m_core-{v.get('o65m_core', '?')}.canopus`：**HyperOS 4 核心引擎（四合一）**（实时液态玻璃 + 60 帧灵动胶囊 + 快应用通知桥 + 内置 HRV 摘要，安装时自动清理旧版冲突模块）
 - `video_player-{v.get('video_player', '?')}.canopus`：**硬件视频播放器与快应用播放服务**（Hantro x170 硬解 + VG-Lite + File IPC）
 - `cpu_freq-{v.get('cpu_freq', '?')}.canopus`：**CPU 频率控制**（`200 / 250 / 333.3 / 500 MHz` + `动态 / 常驻`）
 - `scrollbar-{v.get('scrollbar', '?')}.canopus`：**原生滚动条增强**
-- `vglite_demo-{v.get('vglite_demo', '?')}.canopus`：**Vivante VG-Lite 2.5D 硬件矢量 GPU 测试**
-- `ext_res-{v.get('ext_res', '?')}.canopus`：**外部资源加载器**（配合 `hybrid-dangerous` 外置 `breath.res`）
+- `ext_res-{v.get('ext_res', '?')}.canopus`：**外部资源加载器**（配合 `os4_lab` 外置 `breath.res`）
 - `rec_export-{v.get('rec_export', '?')}.canopus`：**录音机高速导出服务**（`bt-net` 100–150 KB/s 直推 `rec_export_server/rec_server.py`）
-- `frosted_glass-{v.get('frosted_glass', '?')}.canopus`：**HyperOS 4 实时液态玻璃引擎**（q65 Q12 线性空间模糊 + 共享 ABI / PNG 桥接）
-- `motion_vg-{v.get('motion_vg', '?')}.canopus`：**VelaMotion 硬件矢量与弹簧物理动效引擎**（VG-Lite `.vmot` 形变 + 阻尼弹簧 + 灵动胶囊）
 - `sleep_h4-{v.get('sleep_h4', '?')}.canopus`：**HyperOS 4 睡眠（前端测试）**
 - `pressure_h4-{v.get('pressure_h4', '?')}.canopus`：**HyperOS 4 压力（前端测试）**
 - `breath_h4-{v.get('breath_h4', '?')}.canopus`：**HyperOS 4 呼吸（前端测试）**
 
 #### 4. 其他配套文件与 Docker 面板
 
-- `com.hrv.o65m.release.*.rpk`：独立 HRV 监测快应用前端（已随 `_hrv_` 固件预装，配合 `hrv_daemon.wasm`）。
-- `com.dbg.o65m.release.*.rpk` & `debug_agent.wasm`：独立「调试桥」快应用与反向终端 Agent。
-- `com.canopus.store.release.*.rpk`、`canopus_store_bridge.wasm` & `canopus_manifest.json`：Canopus 模块商店快应用与零唤醒桥接器。
-- `hrv_daemon.wasm`、`boot.sh.example`、`vital_flow_cycling_hr_120917345996.bin`、`ui_boost.wasm`、`cpc_boot_init.wasm`、`canopus_supervisor.elf`、`manager_icon.bin`、`SHA256SUMS.txt`。
+- `com.canopus.store.release.*.rpk` & `canopus_manifest.json`：Canopus 模块商店快应用与清单索引。
+- `com.hrv.o65m.release.*.rpk`：独立 HRV 监测快应用前端（已全线预装于固件中，配合 `hrv_daemon.wasm`）。
+- `com.dbg.o65m.release.*.rpk`：独立「调试桥」快应用（配合 `os4_private` / `os4_lab` 使用）。
+- `o65m_dev_runtime.zip`：底层开发运行时合集包（内含 `hrv_daemon.wasm`、`ui_boost.wasm`、`cpc_boot_init.wasm`、`canopus_store_bridge.wasm`、`debug_agent.wasm`、`canopus_supervisor.elf`、`manager_icon.bin`、`boot.sh.example`）。
+- `vital_flow_cycling_hr_120917345996.bin` & `SHA256SUMS.txt`：骑行心率表盘与全量文件校验和。
 
 ```bash
 docker pull ghcr.io/xxvinciaxx/redmiwatch5-hrv-server:{tag}
@@ -484,23 +468,27 @@ docker pull ghcr.io/xxvinciaxx/redmiwatch5-hrv-server:latest
 
 {en_summary}
 
+### Firmware Variants (3 HyperOS 4 Hybrid Builds)
+All 3 variants include HyperOS 4 hybrid assets, built-in low-power HRV, full GNSS/GPS fixes, Canopus plugin runtime, and debloating (pure OS 3 builds and redundant `_slim`/`_ddelta` zips are retired):
+- `3.110.078_o65m_os4.zip` + `3.110.078_o65m_os4_code_slim.zip` — Primary daily driver (stock CPU frequency, no debug hook, best eSIM/battery stability)
+- `3.110.078_o65m_os4_private.zip` + `3.110.078_o65m_os4_private_code_slim.zip` — Power-user build (`ui_boost` 500MHz, `boot.sh` debug hook, cycling HR broadcast)
+- `3.110.078_o65m_os4_lab.zip` + `3.110.078_o65m_os4_lab_code_slim.zip` — Experimental lab build (8ms touch poll, 255KB FT cache, aggressive telemetry removal, externalized `breath.res`; author self-test only)
+
 ### Canopus Modules Included
+- `o65m_core-{v.get('o65m_core', '?')}.canopus` — Unified HyperOS 4 core engine (Q12 frosted glass, VelaMotion 60 FPS, QuickApp notify bridge, HRV reader; `vglite_demo` retired)
 - `video_player-{v.get('video_player', '?')}.canopus` — H.264/AAC hardware video player & QuickApp File IPC service
 - `cpu_freq-{v.get('cpu_freq', '?')}.canopus` — CPU frequency & DVFS policy controller (`200/250/333.3/500 MHz`)
 - `scrollbar-{v.get('scrollbar', '?')}.canopus` — Native LVGL scrollbar enhancer
-- `vglite_demo-{v.get('vglite_demo', '?')}.canopus` — Vivante VG-Lite 2.5D hardware vector GPU verification & demo
 - `ext_res-{v.get('ext_res', '?')}.canopus` — External EGMI resource loader (`breath.res`)
 - `rec_export-{v.get('rec_export', '?')}.canopus` — High-speed stock voice recording exporter (`bt-net` HTTP PUT)
-- `frosted_glass-{v.get('frosted_glass', '?')}.canopus` — HyperOS 4 real-time Q12 frosted glass engine
-- `motion_vg-{v.get('motion_vg', '?')}.canopus` — VelaMotion hardware vector `.vmot` & spring physics engine
 - `sleep_h4-{v.get('sleep_h4', '?')}.canopus` — HyperOS 4 Sleep frontend (preview)
 - `pressure_h4-{v.get('pressure_h4', '?')}.canopus` — HyperOS 4 Pressure frontend (preview)
 - `breath_h4-{v.get('breath_h4', '?')}.canopus` — HyperOS 4 Breath frontend (preview)
 
 ### Companion Assets
-- Firmware variants (`3.110.078_o65m_*_mod.zip`), incremental `*_slim.zip` / `*_ddelta.zip` packages, and `SHA256SUMS.txt`
 - QuickApps: `com.canopus.store.release.*.rpk`, `com.hrv.o65m.release.*.rpk`, `com.dbg.o65m.release.*.rpk`
-- Daemons & watchface: `hrv_daemon.wasm`, `ui_boost.wasm`, `cpc_boot_init.wasm`, `canopus_store_bridge.wasm`, `debug_agent.wasm`, `boot.sh.example`, `vital_flow_cycling_hr_120917345996.bin`
+- Developer runtime bundle: `o65m_dev_runtime.zip` (bundles all 5 WASM daemons, `canopus_supervisor.elf`, `manager_icon.bin`, and `boot.sh.example`)
+- Watchface & checksums: `vital_flow_cycling_hr_120917345996.bin`, `canopus_manifest.json`, `SHA256SUMS.txt`
 
 </details>
 """

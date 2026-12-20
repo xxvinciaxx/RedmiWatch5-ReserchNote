@@ -15,8 +15,8 @@ class TestStagePagesOta(unittest.TestCase):
             ota_dir.mkdir()
             pages_dir.mkdir()
 
-            (ota_dir / "3.110.078_o65m_debloat_canopus_gnss_clean_mod_slim.zip").write_bytes(b"A" * 512)
-            (ota_dir / "3.110.078_o65m_debloat_canopus_gnss_clean_mod_ddelta.zip").write_bytes(b"B" * 256)
+            (ota_dir / "3.110.078_o65m_os4_code_slim.zip").write_bytes(b"A" * 512)
+            (ota_dir / "3.110.078_o65m_os4_private_code_slim.zip").write_bytes(b"B" * 256)
             (ota_dir / "3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-private_slim.zip").write_bytes(b"C" * 16384)
 
             manifest = stage_ota_for_pages(
@@ -30,7 +30,7 @@ class TestStagePagesOta(unittest.TestCase):
 
             self.assertEqual(manifest["hosted_count"], 2)
             self.assertEqual(manifest["fallback_only_count"], 1)
-            self.assertTrue((pages_dir / "ota/3.110.078_o65m_debloat_canopus_gnss_clean_mod_slim.zip").is_file())
+            self.assertTrue((pages_dir / "ota/3.110.078_o65m_os4_code_slim.zip").is_file())
             self.assertFalse((pages_dir / "ota/3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-private_slim.zip").is_file())
             saved = json.loads((pages_dir / "ota/manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["hosted_count"], 2)
@@ -44,7 +44,7 @@ class TestStagePagesOta(unittest.TestCase):
             ota_dir.mkdir()
             pages_dir.mkdir()
 
-            (ota_dir / "3.110.078_o65m_base_mod_slim.zip").write_bytes(b"X" * 16384)
+            (ota_dir / "3.110.078_o65m_os4_code_slim.zip").write_bytes(b"X" * 16384)
 
             with self.assertRaises(RuntimeError):
                 stage_ota_for_pages(

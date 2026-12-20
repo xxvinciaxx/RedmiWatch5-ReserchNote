@@ -18,18 +18,18 @@ class TestGenerateReleaseNotes(unittest.TestCase):
             repo_root=REPO_ROOT,
             prev_tag="v1.4.10",
             changed_files=[
-                "canopus/modules/motion-vg-o65m/motion_vg.c",
-                "canopus/modules/motion-vg-o65m/Canopus.toml",
-                "canopus/modules/vglite-demo-o65m/vglite_demo.c",
-                "canopus/modules/vglite-demo-o65m/Canopus.toml",
+                "canopus/modules/o65m-core-o65m/o65m_core.c",
+                "canopus/modules/o65m-core-o65m/Canopus.toml",
+                "canopus/modules/video-player-o65m/video_player.c",
+                "canopus/modules/video-player-o65m/Canopus.toml",
             ],
-            commits=[("51c18d1", "fix(vg-lite): override LVGL stale scissor rect")],
+            commits=[("51c18d1", "feat(o65m_core): intercept system notifications into Watch HyperIsland")],
         )
         self.assertIn("无固件改动", notes)
         self.assertIn("无需重新刷机", notes)
         self.assertIn("No Firmware Changes in This Release", notes)
-        self.assertIn("`motion_vg`", notes)
-        self.assertIn("`vglite_demo`", notes)
+        self.assertIn("`o65m_core`", notes)
+        self.assertIn("`video_player`", notes)
         self.assertIn("51c18d1", notes)
         self.assertNotIn("仅更新 Canopus 原生模块 **`video_player", notes)
 
@@ -76,6 +76,9 @@ class TestGenerateReleaseNotes(unittest.TestCase):
         self.assertNotIn("__MOTION_VG_VER__", notes)
         for _folder, mod_id in grn.PUBLISHED_MODULE_DIRS:
             self.assertIn(f"{mod_id}-", notes)
+        self.assertIn("3.110.078_o65m_os4.zip", notes)
+        self.assertIn("o65m_dev_runtime.zip", notes)
+        self.assertNotIn("vglite_demo-", notes)
 
 
 if __name__ == "__main__":

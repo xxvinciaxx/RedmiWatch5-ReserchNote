@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-stage_pages_ota.py — Stage incremental OTA packages (*_slim.zip / *_ddelta.zip)
+stage_pages_ota.py — Stage incremental OTA packages (*_code_slim.zip / *_slim.zip / *_ddelta.zip)
 into Cloudflare Pages `pages_dist/ota/` with a strict < 25 MiB per-file gate.
 
 Cloudflare Pages enforces a hard 25 MiB (26,214,400 bytes) per-file limit.

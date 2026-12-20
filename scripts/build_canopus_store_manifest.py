@@ -98,7 +98,7 @@ MODULE_DISPLAY_META: dict[str, dict[str, object]] = {
 }
 
 # Retired modules kept in-repo for archival reference only (never published to store).
-DEPRECATED_MODULE_IDS: set[str] = {"hrv_engine", "frosted_glass", "motion_vg", "notify_bridge"}
+DEPRECATED_MODULE_IDS: set[str] = {"hrv_engine", "frosted_glass", "motion_vg", "notify_bridge", "vglite_demo"}
 
 
 def parse_toml_fallback(path: Path) -> dict:

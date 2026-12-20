@@ -118,7 +118,7 @@ jobs:
           PY
           ls -lh out/*.wasm
 
-      - name: Patch & repack all 8 firmware variants in parallel + cycling watchface
+      - name: Patch & repack 3 HyperOS 4 base firmware variants in parallel + cycling watchface
         run: |
           RPK_FILE=$(ls in_rpk/*.rpk | head -n 1)
           tools/o65m-pack/target/release/o65m-pack build-all \
@@ -148,13 +148,13 @@ jobs:
           path: .cache/hyperos4_q65
           key: hyperos4-q65-4.100.125
 
-      - name: Build HyperOS 4 hybrid firmwares (clean-os4, hybrid-private, hybrid-dangerous)
+      - name: Build HyperOS 4 hybrid firmwares (os4, os4_private, os4_lab)
         env:
           HYPEROS4_URL: ${{ inputs.hyperos4_url }}
           Q65_URL: ${{ inputs.q65_url }}
         run: |
           python3 -m pip install --quiet pillow
-          python3 -m unittest scripts.test_hrv_open_export scripts.test_build_canopus_store_manifest scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site -v
+          python3 -m unittest scripts.test_hrv_open_export scripts.test_build_canopus_store_manifest scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site scripts.test_generate_release_notes scripts.test_stage_pages_ota -v
           EXTRA_ARGS=()
           if [ -n "$HYPEROS4_URL" ]; then
             EXTRA_ARGS+=(--grasslte-url "$HYPEROS4_URL")
@@ -162,69 +162,51 @@ jobs:
           if [ -n "$Q65_URL" ]; then
             EXTRA_ARGS+=(--q65-url "$Q65_URL")
           fi
-          # 1) Build public stable HyperOS 4 hybrid clean variant (debloat + Canopus + GNSS + built-in HRV, no debug / stock CPU)
+          # 1) Primary public daily driver (stock CPU frequency, no debug hook, built-in HRV + GNSS + Canopus + HyperOS 4)
           python3 scripts/build_hybrid_private.py \
-            --private-zip out/3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod.zip \
+            --private-zip out/3.110.078_o65m_os4-base.zip \
             --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
             --q65 .cache/hyperos4_q65/q65_fw.bin \
-            --output out/3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod-hybrid-os4.zip \
+            --output out/3.110.078_o65m_os4.zip \
             --no-externalize-breath \
             "${EXTRA_ARGS[@]}"
-          # 2) Keep hybrid-private conservative (built-in breath.res + proven 66 hot UI icons)
+          # 2) Power-user / author build (HR broadcast, ui_boost, debug boot hook + HyperOS 4)
           python3 scripts/build_hybrid_private.py \
-            --private-zip out/3.110.078_o65m_hrv_debloat_canopus_gnss_mod-private.zip \
+            --private-zip out/3.110.078_o65m_os4_private-base.zip \
             --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
             --q65 .cache/hyperos4_q65/q65_fw.bin \
-            --output out/3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-private.zip \
+            --output out/3.110.078_o65m_os4_private.zip \
             --no-externalize-breath \
             "${EXTRA_ARGS[@]}"
-          # 3) Build experimental hybrid-dangerous (aggressive telemetry removal, 8ms touch, 255KB FT cache,
+          # 3) Experimental lab build (aggressive telemetry removal, 8ms touch, 255KB FT cache,
           #    tileview opa skip, externalized breath.res + 829 uncompressed widget/hot-UI assets)
           python3 scripts/build_hybrid_private.py \
-            --private-zip out/3.110.078_o65m_hrv_debloat_canopus_gnss_mod-dangerous-base.zip \
+            --private-zip out/3.110.078_o65m_os4_lab-base.zip \
             --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
             --q65 .cache/hyperos4_q65/q65_fw.bin \
-            --output out/3.110.078_o65m_hrv_debloat_canopus_gnss_mod-hybrid-dangerous.zip \
+            --output out/3.110.078_o65m_os4_lab.zip \
             --export-external-dir external_res \
             "${EXTRA_ARGS[@]}"
-          rm -f out/3.110.078_o65m_hrv_debloat_canopus_gnss_mod-dangerous-base.zip
+          rm -f out/3.110.078_o65m_os4-base.zip out/3.110.078_o65m_os4_private-base.zip out/3.110.078_o65m_os4_lab-base.zip
           ls -lh out/ external_res/
 
-      - name: Build slim (partition-only) & DDELTA50 incremental OTA zips
+      - name: Build code-only incremental OTA zips (*_code_slim.zip)
         run: |
-          for fw in out/3.110.078_o65m_*.zip; do
+          for fw in out/3.110.078_o65m_os4.zip out/3.110.078_o65m_os4_private.zip out/3.110.078_o65m_os4_lab.zip; do
             [ -f "$fw" ] || continue
             base="${fw%.zip}"
-            # Partition-only slim OTA (~12-21 MB, works across any 3.110.078 mod variant)
+            # Code-only slim (~15-18 MiB, < 25 MiB Pages gate, skipping static HyperOS 4 asset partitions)
             python3 scripts/build_incremental_ota.py \
               --base 3.110.078.zip \
               --target "$fw" \
-              -o "${base}_slim.zip" \
-              --mode slim
-            # Byte-level DDELTA50 (~0.8-5 MB, stock -> mod) for standard variants,
-            # and code-only slim (~15-18 MB, skipping static HyperOS 4 asset partitions) for hybrid variants
-            case "$fw" in
-              *-hybrid-*)
-                python3 scripts/build_incremental_ota.py \
-                  --base 3.110.078.zip \
-                  --target "$fw" \
-                  -o "${base}_code_slim.zip" \
-                  --mode slim \
-                  --exclude-partition vela_app.bin \
-                  --exclude-partition vela_font.bin \
-                  --exclude-partition vela_misc.bin \
-                  --exclude-partition vela_system.bin
-                ;;
-              *)
-                python3 scripts/build_incremental_ota.py \
-                  --base 3.110.078.zip \
-                  --target "$fw" \
-                  -o "${base}_ddelta.zip" \
-                  --mode ddelta
-                ;;
-            esac
+              -o "${base}_code_slim.zip" \
+              --mode slim \
+              --exclude-partition vela_app.bin \
+              --exclude-partition vela_font.bin \
+              --exclude-partition vela_misc.bin \
+              --exclude-partition vela_system.bin
           done
-          ls -lh out/*_slim.zip out/*_ddelta.zip
+          ls -lh out/3.110.078_o65m_os4*.zip
 
       - name: Upload firmware & watchface artifact (non-release runs, uncompressed STORE)
         if: "!(startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true))"
@@ -264,25 +246,41 @@ jobs:
           name: canopus-modules
           path: release_assets
 
-      - name: Stage Canopus assets & production boot script (WASMs come from CI build)
+      - name: Bundle dev runtime archive & verify Canopus modules
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
         run: |
-          test -f release_assets/hrv_daemon.wasm
-          test -f release_assets/ui_boost.wasm
-          test -f release_assets/cpc_boot_init.wasm
-          test -f release_assets/canopus_store_bridge.wasm
-          test -f release_assets/debug_agent.wasm
-          cp debug_bridge/boot.sh.example release_assets/boot.sh.example
-          cp canopus/canopus_supervisor.elf release_assets/canopus_supervisor.elf
-          cp canopus/manager_icon.bin release_assets/manager_icon.bin
+          python3 - << 'PY'
+          from pathlib import Path
+          import zipfile
+
+          bundle_files = [
+              (Path("release_assets/hrv_daemon.wasm"), "hrv_daemon.wasm"),
+              (Path("release_assets/ui_boost.wasm"), "ui_boost.wasm"),
+              (Path("release_assets/cpc_boot_init.wasm"), "cpc_boot_init.wasm"),
+              (Path("release_assets/canopus_store_bridge.wasm"), "canopus_store_bridge.wasm"),
+              (Path("release_assets/debug_agent.wasm"), "debug_agent.wasm"),
+              (Path("canopus/canopus_supervisor.elf"), "canopus_supervisor.elf"),
+              (Path("canopus/manager_icon.bin"), "manager_icon.bin"),
+              (Path("debug_bridge/boot.sh.example"), "boot.sh.example"),
+          ]
+          for src, _ in bundle_files:
+              if not src.is_file():
+                  raise FileNotFoundError(f"Missing dev runtime asset: {src}")
+          out_zip = Path("release_assets/o65m_dev_runtime.zip")
+          with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for src, arcname in bundle_files:
+                  zf.write(src, arcname=arcname)
+          # Remove the 5 loose WASM files from top-level release_assets/ (bundled into o65m_dev_runtime.zip)
+          for src, _ in bundle_files[:5]:
+              src.unlink()
+          print(f"Bundled {len(bundle_files)} dev runtime files into {out_zip} ({out_zip.stat().st_size} bytes)")
+          PY
           CPU_FREQ_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/cpu-freq-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/cpu_freq-${CPU_FREQ_VER}.canopus"
           VIDEO_PLAYER_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/video-player-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/video_player-${VIDEO_PLAYER_VER}.canopus"
           SCROLLBAR_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/scrollbar-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/scrollbar-${SCROLLBAR_VER}.canopus"
-          VGLITE_DEMO_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/vglite-demo-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          test -f "release_assets/vglite_demo-${VGLITE_DEMO_VER}.canopus"
           EXT_RES_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/ext-res-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/ext_res-${EXT_RES_VER}.canopus"
           REC_EXPORT_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/rec-export-o65m/Canopus.toml", "rb"))["module"]["version"])')
@@ -610,10 +608,6 @@ jobs:
           "$CANOPUS_BIN" build --manifest canopus/modules/scrollbar-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/scrollbar-o65m/Canopus.toml \
             --output "out_canopus/scrollbar-${SCROLL_VER}.canopus"
-          VGLITE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/vglite-demo-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          "$CANOPUS_BIN" build --manifest canopus/modules/vglite-demo-o65m/Canopus.toml
-          "$CANOPUS_BIN" package --manifest canopus/modules/vglite-demo-o65m/Canopus.toml \
-            --output "out_canopus/vglite_demo-${VGLITE_VER}.canopus"
           EXT_RES_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/ext-res-o65m/Canopus.toml", "rb"))["module"]["version"])')
           "$CANOPUS_BIN" build --manifest canopus/modules/ext-res-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/ext-res-o65m/Canopus.toml \

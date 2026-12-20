@@ -557,21 +557,15 @@ fn cmd_patch_romfs(args: PatchRomfsArgs) -> Result<()> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum ApKind {
-    DebugNoHr,
-    CanopusNoHr,
-    CanopusGnssNoHr,
-    CanopusCleanNoHr,
-    CanopusGnssCleanNoHr,
-    CanopusGnssPrivate,
-    CanopusGnssDangerous,
+    Os4Clean,
+    Os4Private,
+    Os4Lab,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum RomfsKind {
-    DebloatUiBoostWithHrv,
-    DebloatUiBoostCanopusWithHrv,
-    StockUiBoostCanopusWithHrv,
     DebloatCanopusCleanWithHrv,
+    DebloatUiBoostCanopusWithHrv,
 }
 
 struct VariantSpec {
@@ -584,42 +578,25 @@ struct VariantSpec {
 fn ap_opts_for(kind: ApKind) -> ApPatchOptions {
     let mut o = ApPatchOptions::preset_all();
     match kind {
-        ApKind::DebugNoHr => {
+        ApKind::Os4Clean => {
+            // Primary public daily driver: stock CPU frequency, no debug hook,
+            // built-in HRV + full GNSS fix + Canopus + debloat, RIL tracing intact.
             o.disable_hr_broadcast();
-            o.enable_boot_hook = true;
-        }
-        ApKind::CanopusNoHr => {
-            o.disable_hr_broadcast();
-            o.enable_boot_hook = true;
+            o.disable_ril_trace = false;
             o.enable_canopus = true;
+            o.fix_gnss_altitude = true;
+            o.fix_gnss_epo = true;
         }
-        ApKind::CanopusGnssNoHr => {
-            o.disable_hr_broadcast();
+        ApKind::Os4Private => {
+            // Power-user / author build: HR broadcast, ui_boost, debug boot hook,
+            // built-in HRV + full GNSS fix + Canopus + debloat.
             o.enable_boot_hook = true;
             o.enable_canopus = true;
             o.fix_gnss_altitude = true;
             o.fix_gnss_epo = true;
         }
-        ApKind::CanopusCleanNoHr => {
-            o.disable_hr_broadcast();
-            o.disable_ril_trace = false; // keep eSIM RIL tracing untouched on clean builds
-            o.enable_canopus = true;
-        }
-        ApKind::CanopusGnssCleanNoHr => {
-            o.disable_hr_broadcast();
-            o.disable_ril_trace = false; // keep eSIM RIL tracing untouched on clean builds
-            o.enable_canopus = true;
-            o.fix_gnss_altitude = true;
-            o.fix_gnss_epo = true;
-        }
-        ApKind::CanopusGnssPrivate => {
-            o.enable_boot_hook = true;
-            o.enable_canopus = true;
-            o.fix_gnss_altitude = true;
-            o.fix_gnss_epo = true;
-        }
-        ApKind::CanopusGnssDangerous => {
-            // Experimental aggressive test build (author self-test only):
+        ApKind::Os4Lab => {
+            // Experimental lab build (author self-test only):
             // enables 8ms touch poll, 255KB FreeType cache, tileview opa skip,
             // telemetry/power_log/log_uploader removal, and OFONO_RIL_TRACE=0.
             o.enable_boot_hook = true;
@@ -660,20 +637,14 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
     let t_patch = Instant::now();
 
     let ap_kinds = [
-        ApKind::DebugNoHr,
-        ApKind::CanopusNoHr,
-        ApKind::CanopusGnssNoHr,
-        ApKind::CanopusCleanNoHr,
-        ApKind::CanopusGnssCleanNoHr,
-        ApKind::CanopusGnssPrivate,
-        ApKind::CanopusGnssDangerous,
+        ApKind::Os4Clean,
+        ApKind::Os4Private,
+        ApKind::Os4Lab,
     ];
 
     let romfs_kinds = [
-        RomfsKind::DebloatUiBoostWithHrv,
-        RomfsKind::DebloatUiBoostCanopusWithHrv,
-        RomfsKind::StockUiBoostCanopusWithHrv,
         RomfsKind::DebloatCanopusCleanWithHrv,
+        RomfsKind::DebloatUiBoostCanopusWithHrv,
     ];
 
     let ((ap_entries_res, sensor_entry_res), romfs_entries_res) = rayon::join(
@@ -704,38 +675,20 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
                 .par_iter()
                 .map(|&rk| {
                     let opts = match rk {
-                        RomfsKind::DebloatUiBoostWithHrv => RomfsTransformOptions {
+                        RomfsKind::DebloatCanopusCleanWithHrv => RomfsTransformOptions {
                             debloat: true,
                             inject_paths: vec![args.rpk.clone()],
-                            ui_boost_wasm_path: Some(args.ui_boost.clone()),
                             hrv_daemon_wasm_path: args.hrv_daemon.clone(),
+                            canopus_supervisor_path: Some(args.canopus_supervisor.clone()),
+                            canopus_icon_path: Some(args.canopus_icon.clone()),
+                            canopus_init_wasm_path: Some(args.canopus_init.clone()),
+                            canopus_store_bridge_wasm_path: args.store_bridge.clone(),
                             ..Default::default()
                         },
                         RomfsKind::DebloatUiBoostCanopusWithHrv => RomfsTransformOptions {
                             debloat: true,
                             inject_paths: vec![args.rpk.clone()],
                             ui_boost_wasm_path: Some(args.ui_boost.clone()),
-                            hrv_daemon_wasm_path: args.hrv_daemon.clone(),
-                            canopus_supervisor_path: Some(args.canopus_supervisor.clone()),
-                            canopus_icon_path: Some(args.canopus_icon.clone()),
-                            canopus_init_wasm_path: Some(args.canopus_init.clone()),
-                            canopus_store_bridge_wasm_path: args.store_bridge.clone(),
-                            ..Default::default()
-                        },
-                        RomfsKind::StockUiBoostCanopusWithHrv => RomfsTransformOptions {
-                            debloat: false,
-                            inject_paths: vec![args.rpk.clone()],
-                            ui_boost_wasm_path: Some(args.ui_boost.clone()),
-                            hrv_daemon_wasm_path: args.hrv_daemon.clone(),
-                            canopus_supervisor_path: Some(args.canopus_supervisor.clone()),
-                            canopus_icon_path: Some(args.canopus_icon.clone()),
-                            canopus_init_wasm_path: Some(args.canopus_init.clone()),
-                            canopus_store_bridge_wasm_path: args.store_bridge.clone(),
-                            ..Default::default()
-                        },
-                        RomfsKind::DebloatCanopusCleanWithHrv => RomfsTransformOptions {
-                            debloat: true,
-                            inject_paths: vec![args.rpk.clone()],
                             hrv_daemon_wasm_path: args.hrv_daemon.clone(),
                             canopus_supervisor_path: Some(args.canopus_supervisor.clone()),
                             canopus_icon_path: Some(args.canopus_icon.clone()),
@@ -758,58 +711,29 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
     let romfs_entries = romfs_entries_res?;
 
     println!(
-        "Patched & pre-compressed 7 unique AP + 1 Sensor + 4 ROMFS blobs in {:.2}s",
+        "Patched & pre-compressed 3 unique AP + 1 Sensor + 2 ROMFS blobs in {:.2}s",
         t_patch.elapsed().as_secs_f64()
     );
 
-    // 3. Assemble & verify all 8 HRV-builtin OTA .zip variants in parallel (non-HRV builds retired)
+    // 3. Assemble & verify the 3 HyperOS 4 hybrid base OTA .zips in parallel
+    //    (all 3 include built-in HRV + full GNSS fix + Canopus + debloat; pure OS 3 builds retired)
     let t_pack = Instant::now();
     let variants = [
         VariantSpec {
-            filename: "3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod.zip",
-            ap_kind: ApKind::CanopusGnssCleanNoHr,
+            filename: "3.110.078_o65m_os4-base.zip",
+            ap_kind: ApKind::Os4Clean,
             patch_sensor: true,
             romfs_kind: RomfsKind::DebloatCanopusCleanWithHrv,
         },
         VariantSpec {
-            filename: "3.110.078_o65m_hrv_debloat_canopus_clean_mod.zip",
-            ap_kind: ApKind::CanopusCleanNoHr,
-            patch_sensor: false,
-            romfs_kind: RomfsKind::DebloatCanopusCleanWithHrv,
-        },
-        VariantSpec {
-            filename: "3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip",
-            ap_kind: ApKind::CanopusGnssNoHr,
+            filename: "3.110.078_o65m_os4_private-base.zip",
+            ap_kind: ApKind::Os4Private,
             patch_sensor: true,
             romfs_kind: RomfsKind::DebloatUiBoostCanopusWithHrv,
         },
         VariantSpec {
-            filename: "3.110.078_o65m_hrv_debloat_canopus_mod.zip",
-            ap_kind: ApKind::CanopusNoHr,
-            patch_sensor: false,
-            romfs_kind: RomfsKind::DebloatUiBoostCanopusWithHrv,
-        },
-        VariantSpec {
-            filename: "3.110.078_o65m_hrv_canopus_gnss_mod.zip",
-            ap_kind: ApKind::CanopusGnssNoHr,
-            patch_sensor: true,
-            romfs_kind: RomfsKind::StockUiBoostCanopusWithHrv,
-        },
-        VariantSpec {
-            filename: "3.110.078_o65m_hrv_debloat_debug_mod.zip",
-            ap_kind: ApKind::DebugNoHr,
-            patch_sensor: false,
-            romfs_kind: RomfsKind::DebloatUiBoostWithHrv,
-        },
-        VariantSpec {
-            filename: "3.110.078_o65m_hrv_debloat_canopus_gnss_mod-private.zip",
-            ap_kind: ApKind::CanopusGnssPrivate,
-            patch_sensor: true,
-            romfs_kind: RomfsKind::DebloatUiBoostCanopusWithHrv,
-        },
-        VariantSpec {
-            filename: "3.110.078_o65m_hrv_debloat_canopus_gnss_mod-dangerous-base.zip",
-            ap_kind: ApKind::CanopusGnssDangerous,
+            filename: "3.110.078_o65m_os4_lab-base.zip",
+            ap_kind: ApKind::Os4Lab,
             patch_sensor: true,
             romfs_kind: RomfsKind::DebloatUiBoostCanopusWithHrv,
         },
