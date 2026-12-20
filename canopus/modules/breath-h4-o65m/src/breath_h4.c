@@ -17,10 +17,10 @@
 #include "../../motion-vg-o65m/o65m_motion_vg.h"
 
 #define BREATH_H4_MODULE_ID      "breath_h4"
-#define BREATH_H4_MODULE_VERSION "1.2.0"
+#define BREATH_H4_MODULE_VERSION "1.2.1"
 
 #define PATH_RES_LAUNCH "/data/canopus/m.breath_h4/breath_launcher.bin"
-#define PATH_RES_HERO   "/data/canopus/m.breath_h4/breath_hero.bin"
+#define PATH_RES_HERO   "S:/data/canopus/m.breath_h4/breath_hero.bin"
 
 #define EV_START        2001u
 #define EV_STOP         2002u
@@ -316,9 +316,11 @@ static int32_t render(const struct canopus_context_v1 *ctx,
         (void)ctx->ui->end(tree);
 
         add_button(ctx, tree, 20u, "开始呼吸", EV_START, CANOPUS_UI_VARIANT_FILLED);
-        if (o65m_mvg_has_h4_viz(o65m_mvg_discover_api(ctx))) {
-            add_button(ctx, tree, 21u, "液态呼吸光环 (60fps)", EV_START_LIQUID, CANOPUS_UI_VARIANT_TONAL);
-        }
+        add_button(ctx, tree, 21u,
+                   o65m_mvg_has_h4_viz(o65m_mvg_discover_api(ctx))
+                       ? "液态呼吸光环 (60fps)"
+                       : "液态光环 (需升级 VelaMotion)",
+                   EV_START_LIQUID, CANOPUS_UI_VARIANT_TONAL);
     } else if (s_eng.phase == BREATH_PHASE_DONE) {
         add_image(ctx, tree, 2u, PATH_RES_HERO);
         add_text(ctx, tree, 3u, "呼吸引导已完成", CANOPUS_UI_TEXT_TITLE, H4_RGB_MINT, 0u);
@@ -510,6 +512,9 @@ static int32_t on_event(const struct canopus_context_v1 *ctx,
             (void)mvg->show_breath_viz(spec.inhale_ms, spec.hold_ms, spec.exhale_ms,
                                        breath_duration_minutes(s_eng.duration_idx) * 60u);
             return CANOPUS_UI_OK;
+        }
+        if (mvg && mvg->show_pill) {
+            (void)mvg->show_pill("请先在商店更新 VelaMotion", 2200u);
         }
         start_session(ctx);
         return render(ctx, ui);

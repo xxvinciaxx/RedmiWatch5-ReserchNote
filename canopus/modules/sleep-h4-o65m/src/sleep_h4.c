@@ -18,7 +18,7 @@
 #include "../../motion-vg-o65m/o65m_motion_vg.h"
 
 #define SLEEP_H4_MODULE_ID      "sleep_h4"
-#define SLEEP_H4_MODULE_VERSION "1.2.0"
+#define SLEEP_H4_MODULE_VERSION "1.2.1"
 
 /* Verified NuttX VFS open() flag on o65m (NOT Linux). */
 #define NUTTX_O_RDONLY 0x0001
@@ -26,8 +26,8 @@
 #define PATH_SLEEP_VIEW "/data/fitness/view/sleep/view_sleep_v1"
 #define PATH_HRV_LIVE   "/data/quickapp/files/com.hrv.o65m/hrv_live.json"
 #define PATH_RES_LAUNCH "/data/canopus/m.sleep_h4/sleep_launcher.bin"
-#define PATH_RES_HERO   "/data/canopus/m.sleep_h4/sleep_hero.bin"
-#define PATH_RES_NODATA "/data/canopus/m.sleep_h4/sleep_nodata.bin"
+#define PATH_RES_HERO   "S:/data/canopus/m.sleep_h4/sleep_hero.bin"
+#define PATH_RES_NODATA "S:/data/canopus/m.sleep_h4/sleep_nodata.bin"
 
 #define EV_REFRESH     1001u
 #define EV_LIQUID_CARD 1002u
@@ -407,10 +407,12 @@ static int32_t render(const struct canopus_context_v1 *ctx,
         };
         rc = ctx->ui->section(tree, 19u, &sec);
     }
-    if (rc == CANOPUS_UI_OK && o65m_mvg_has_h4_viz(o65m_mvg_discover_api(ctx))) {
+    if (rc == CANOPUS_UI_OK) {
+        int has_viz = o65m_mvg_has_h4_viz(o65m_mvg_discover_api(ctx));
+        const char *sub = has_viz ? "VG-Lite 硬件弹簧分期图" : "需在商店更新 VelaMotion >= 0.3";
         struct canopus_ui_action_row_props_v1 viz = {
             sizeof(viz), "液态睡眠动效卡 (60fps)", str_len("液态睡眠动效卡 (60fps)"),
-            "VG-Lite 硬件弹簧分期图", str_len("VG-Lite 硬件弹簧分期图"),
+            sub, str_len(sub),
             EV_LIQUID_CARD, 1u
         };
         rc = ctx->ui->action_row(tree, 23u, &viz);
@@ -484,6 +486,8 @@ static int32_t on_event(const struct canopus_context_v1 *ctx,
                 (void)ctx->haptics->vibrate_preset(ctx, CANOPUS_HAPTIC_CLICK);
             }
             (void)mvg->show_gauge_viz(ttl, hero_pct, H4_RGB_ACCENT, bars, cols);
+        } else if (mvg && mvg->show_pill) {
+            (void)mvg->show_pill("请先在商店更新 VelaMotion", 2200u);
         }
         return CANOPUS_UI_OK;
     }

@@ -19,7 +19,7 @@
 #include "../../motion-vg-o65m/o65m_motion_vg.h"
 
 #define PRESSURE_H4_MODULE_ID      "pressure_h4"
-#define PRESSURE_H4_MODULE_VERSION "1.2.0"
+#define PRESSURE_H4_MODULE_VERSION "1.2.1"
 
 /* Verified NuttX VFS open() flag on o65m (NOT Linux). */
 #define NUTTX_O_RDONLY 0x0001
@@ -28,11 +28,11 @@
 #define PATH_PR_DIST    "/data/fitness/view/stress/pr_today_distribute_v1.algo"
 
 #define PATH_RES_LAUNCH   "/data/canopus/m.pressure_h4/pressure_launcher.bin"
-#define PATH_RES_RELAX    "/data/canopus/m.pressure_h4/tier_relax.bin"
-#define PATH_RES_MILD     "/data/canopus/m.pressure_h4/tier_mild.bin"
-#define PATH_RES_MODERATE "/data/canopus/m.pressure_h4/tier_moderate.bin"
-#define PATH_RES_SEVERE   "/data/canopus/m.pressure_h4/tier_severe.bin"
-#define PATH_RES_NODATA   "/data/canopus/m.pressure_h4/pressure_nodata.bin"
+#define PATH_RES_RELAX    "S:/data/canopus/m.pressure_h4/tier_relax.bin"
+#define PATH_RES_MILD     "S:/data/canopus/m.pressure_h4/tier_mild.bin"
+#define PATH_RES_MODERATE "S:/data/canopus/m.pressure_h4/tier_moderate.bin"
+#define PATH_RES_SEVERE   "S:/data/canopus/m.pressure_h4/tier_severe.bin"
+#define PATH_RES_NODATA   "S:/data/canopus/m.pressure_h4/pressure_nodata.bin"
 
 #define EV_REFRESH     2001u
 #define EV_LIQUID_CARD 2002u
@@ -346,10 +346,12 @@ static int32_t render(const struct canopus_context_v1 *ctx,
         };
         rc = ctx->ui->section(tree, 16u, &sec);
     }
-    if (rc == CANOPUS_UI_OK && o65m_mvg_has_h4_viz(o65m_mvg_discover_api(ctx))) {
+    if (rc == CANOPUS_UI_OK) {
+        int has_viz = o65m_mvg_has_h4_viz(o65m_mvg_discover_api(ctx));
+        const char *sub = has_viz ? "VG-Lite 硬件弹簧分布图" : "需在商店更新 VelaMotion >= 0.3";
         struct canopus_ui_action_row_props_v1 viz = {
             sizeof(viz), "液态压力动效卡 (60fps)", str_len("液态压力动效卡 (60fps)"),
-            "VG-Lite 硬件弹簧分布图", str_len("VG-Lite 硬件弹簧分布图"),
+            sub, str_len(sub),
             EV_LIQUID_CARD, 1u
         };
         rc = ctx->ui->action_row(tree, 18u, &viz);
@@ -412,6 +414,8 @@ static int32_t on_event(const struct canopus_context_v1 *ctx,
             }
             (void)mvg->show_gauge_viz(ttl, s_pr.has_detail ? (uint32_t)s_pr.latest : 42u,
                                       tier_rgb(s_pr.tier), bars, cols);
+        } else if (mvg && mvg->show_pill) {
+            (void)mvg->show_pill("请先在商店更新 VelaMotion", 2200u);
         }
         return CANOPUS_UI_OK;
     }
