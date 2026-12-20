@@ -2,23 +2,27 @@
  * Native WAMR Canopus Store Bridge Daemon for REDMI Watch 5 eSIM (o65m 3.110.078).
  *
  * Bridges the sandboxed QuickApp `com.canopus.store` with `/dev/canopus`:
- *   1. Sleeps with ZERO wakeups while screen is OFF via native NuttX poll()
+ *   1. Loads persistent installed-module version DB (`/data/canopus/store_installed.db`)
+ *      at startup (with fallback migration from `store_status.json`) and prunes any
+ *      module whose artifacts were removed from `/data/canopus/`.
+ *   2. Sleeps with ZERO wakeups while screen is OFF via native NuttX poll()
  *      on `/dev/uorb/screen_status0` (timeout = -1).
- *   2. While screen is ON, polls every 1000 ms for:
+ *   3. While screen is ON, polls every 1000 ms for:
  *        `/data/quickapp/files/com.canopus.store/install_cmd.txt`
- *      Line format:
- *        `install <id> <version> <sha256> <filename>`
- *   3. Extracts `artifacts/<target>/module.elf` and `receipts/<target>.cmi`
+ *      Supported commands:
+ *        - `install <id> <version> <sha256> <filename>`
+ *        - `probe <id1> <id2> ...`  (detects modules installed via canopus-push / manually)
+ *   4. Extracts `artifacts/<target>/module.elf` and `receipts/<target>.cmi`
  *      from `/data/quickapp/files/com.canopus.store/stage/<id>.canopus` (tar)
  *      to `/data/canopus/inbox/<id>.ko.next` and `<id>.cmi.next`.
- *   4. Sends verified CPC2 v2 frames to `/dev/canopus`:
+ *   5. Sends verified CPC2 v2 frames to `/dev/canopus`:
  *        - CMD_INSTALL      (2):  payload = "<id>\0"
  *        - CMD_ENABLE       (3):  payload = "<id>"
  *        - CMD_ACTIVATE     (11): payload = "<id>"
  *        - CMD_NATIVE_STAGE (13): payload = u32le(1) (register module pages)
  *        - CMD_NATIVE_STAGE (13): payload = u32le(2) (refresh launcher list)
- *   5. Removes staged payload & writes live status JSON to:
- *        `/data/quickapp/files/com.canopus.store/store_status.json`
+ *   6. Persists installed versions to `/data/canopus/store_installed.db` and writes
+ *      live status JSON to `/data/quickapp/files/com.canopus.store/store_status.json`.
  *
  * Kill-switch: `/data/no_canopus_store` or `/data/no_canopus`
  *
@@ -91,6 +95,7 @@ struct screen_ev_s {
 #define STATUS_PATH       STORE_ROOT "/store_status.json"
 #define STAGE_DIR         STORE_ROOT "/stage/"
 #define CANOPUS_DIR       "/data/canopus"
+#define INSTALLED_DB_PATH "/data/canopus/store_installed.db"
 #define INBOX_PATH        "/data/canopus/inbox"
 #define INBOX_DIR         "/data/canopus/inbox/"
 #define TARGET_ID         "redmi-watch-5-esim-3.110.078"
@@ -100,7 +105,7 @@ struct screen_ev_s {
 #define KILL_STORE        "/data/no_canopus_store"
 #define KILL_CANOPUS      "/data/no_canopus"
 
-#define MAX_TRACKED       16
+#define MAX_TRACKED       32
 #define COPY_BUF_SIZE     4096
 
 struct installed_rec {
@@ -115,6 +120,7 @@ static uint8_t g_tar_hdr[512];
 static uint8_t g_req_buf[CPC2_HEADER_SIZE + 128];
 static uint8_t g_resp_buf[64];
 static char    g_json_buf[2048];
+static char    g_db_buf[2048];
 static uint32_t g_req_seq = 500u;
 
 static uint32_t c_strlen(const char *s) {
@@ -253,23 +259,6 @@ static int is_safe_filename(const char *s) {
     return 1;
 }
 
-static void record_installed(const char *id, const char *ver) {
-    for (int i = 0; i < MAX_TRACKED; i++) {
-        if (g_installed[i].used && c_streq(g_installed[i].id, id)) {
-            c_strcpy_n(g_installed[i].ver, sizeof(g_installed[i].ver), ver);
-            return;
-        }
-    }
-    for (int i = 0; i < MAX_TRACKED; i++) {
-        if (!g_installed[i].used) {
-            g_installed[i].used = 1;
-            c_strcpy_n(g_installed[i].id, sizeof(g_installed[i].id), id);
-            c_strcpy_n(g_installed[i].ver, sizeof(g_installed[i].ver), ver);
-            return;
-        }
-    }
-}
-
 static uint32_t append_str(char *dst, uint32_t pos, uint32_t cap, const char *s) {
     while (*s && pos + 1 < cap) {
         dst[pos++] = *s++;
@@ -302,6 +291,179 @@ static uint32_t append_int(char *dst, uint32_t pos, uint32_t cap, int v) {
     }
     dst[pos] = '\0';
     return pos;
+}
+
+static int find_installed_idx(const char *id) {
+    for (int i = 0; i < MAX_TRACKED; i++) {
+        if (g_installed[i].used && c_streq(g_installed[i].id, id)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void record_installed(const char *id, const char *ver) {
+    if (!is_safe_id(id) || !is_safe_ver(ver)) return;
+    int idx = find_installed_idx(id);
+    if (idx >= 0) {
+        c_strcpy_n(g_installed[idx].ver, sizeof(g_installed[idx].ver), ver);
+        return;
+    }
+    for (int i = 0; i < MAX_TRACKED; i++) {
+        if (!g_installed[i].used) {
+            g_installed[i].used = 1;
+            c_strcpy_n(g_installed[i].id, sizeof(g_installed[i].id), id);
+            c_strcpy_n(g_installed[i].ver, sizeof(g_installed[i].ver), ver);
+            return;
+        }
+    }
+}
+
+/* Check whether a module's installed artifacts exist on disk in /data/canopus/. */
+static int module_exists_on_disk(const char *id) {
+    static const char *const kSuffixes[] = {
+        ".ko",
+        ".ko.c",
+        ".cmi",
+        ".cmi.c",
+    };
+    char path[128];
+    for (uint32_t i = 0; i < 4u; i++) {
+        uint32_t p = 0;
+        p = append_str(path, p, sizeof(path), CANOPUS_DIR "/");
+        p = append_str(path, p, sizeof(path), id);
+        append_str(path, p, sizeof(path), kSuffixes[i]);
+        if (file_exists(path)) return 1;
+    }
+    /* Also check pending inbox artifacts (e.g. staged for next reboot) */
+    uint32_t p = 0;
+    p = append_str(path, p, sizeof(path), INBOX_DIR);
+    p = append_str(path, p, sizeof(path), id);
+    append_str(path, p, sizeof(path), ".ko.next");
+    if (file_exists(path)) return 1;
+    return 0;
+}
+
+static void save_installed_db(void) {
+    uint32_t p = 0;
+    const uint32_t cap = sizeof(g_db_buf);
+    g_db_buf[0] = '\0';
+    for (int i = 0; i < MAX_TRACKED; i++) {
+        if (!g_installed[i].used) continue;
+        p = append_str(g_db_buf, p, cap, g_installed[i].id);
+        p = append_str(g_db_buf, p, cap, " ");
+        p = append_str(g_db_buf, p, cap, g_installed[i].ver);
+        p = append_str(g_db_buf, p, cap, "\n");
+    }
+    ensure_inbox_dirs();
+    uint32_t mode = 0666u;
+    int fd = open(INSTALLED_DB_PATH, O_WRONLY | O_CREAT | O_TRUNC, &mode);
+    if (fd >= 0) {
+        if (p > 0) write(fd, g_db_buf, p);
+        close(fd);
+    }
+}
+
+static void next_token(const char **cursor, char *out, uint32_t cap) {
+    const char *p = *cursor;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    uint32_t i = 0;
+    while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
+        if (i + 1 < cap) out[i++] = *p;
+        p++;
+    }
+    out[i] = '\0';
+    *cursor = p;
+}
+
+/* Load persistent `<id> <ver>\n` database from /data/canopus/store_installed.db. */
+static void load_installed_db(void) {
+    int fd = open(INSTALLED_DB_PATH, O_RDONLY, NULL);
+    if (fd < 0) return;
+    int n = read(fd, g_db_buf, sizeof(g_db_buf) - 1);
+    close(fd);
+    if (n <= 0) return;
+    g_db_buf[n] = '\0';
+
+    const char *cur = g_db_buf;
+    while (*cur) {
+        char id[32];
+        char ver[24];
+        next_token(&cur, id, sizeof(id));
+        if (!id[0]) break;
+        next_token(&cur, ver, sizeof(ver));
+        if (!ver[0]) break;
+        if (is_safe_id(id) && is_safe_ver(ver)) {
+            record_installed(id, ver);
+        }
+    }
+}
+
+/* One-time migration: parse `"installed":{"id":"ver",...}` from existing store_status.json. */
+static void migrate_from_status_json(void) {
+    int fd = open(STATUS_PATH, O_RDONLY, NULL);
+    if (fd < 0) return;
+    int n = read(fd, g_json_buf, sizeof(g_json_buf) - 1);
+    close(fd);
+    if (n <= 0) return;
+    g_json_buf[n] = '\0';
+
+    const char *needle = "\"installed\":{";
+    uint32_t nlen = c_strlen(needle);
+    const char *p = g_json_buf;
+    const char *found = NULL;
+    while (*p) {
+        uint32_t i = 0;
+        while (i < nlen && p[i] == needle[i]) i++;
+        if (i == nlen) {
+            found = p + nlen;
+            break;
+        }
+        p++;
+    }
+    if (!found) return;
+
+    p = found;
+    while (*p && *p != '}') {
+        while (*p && *p != '"' && *p != '}') p++;
+        if (*p != '"') break;
+        p++;
+        char id[32];
+        uint32_t ii = 0;
+        while (*p && *p != '"') {
+            if (ii + 1 < sizeof(id)) id[ii++] = *p;
+            p++;
+        }
+        id[ii] = '\0';
+        if (*p == '"') p++;
+        while (*p && *p != '"' && *p != '}') p++;
+        if (*p != '"') break;
+        p++;
+        char ver[24];
+        uint32_t vi = 0;
+        while (*p && *p != '"') {
+            if (vi + 1 < sizeof(ver)) ver[vi++] = *p;
+            p++;
+        }
+        ver[vi] = '\0';
+        if (*p == '"') p++;
+        if (is_safe_id(id) && is_safe_ver(ver) && find_installed_idx(id) < 0) {
+            record_installed(id, ver);
+        }
+    }
+}
+
+/* Remove tracked entries that are no longer present in /data/canopus/. */
+static int prune_missing_installed(void) {
+    int changed = 0;
+    for (int i = 0; i < MAX_TRACKED; i++) {
+        if (!g_installed[i].used) continue;
+        if (!module_exists_on_disk(g_installed[i].id)) {
+            g_installed[i].used = 0;
+            changed = 1;
+        }
+    }
+    return changed;
 }
 
 static void write_status_json(const char *last_id, const char *last_ver,
@@ -550,23 +712,34 @@ static int is_cpc2_ok(int rc) {
     return rc == (int)RESULT_COMPLETED || rc == (int)RESULT_REBOOT_REQUIRED;
 }
 
-static void next_token(const char **cursor, char *out, uint32_t cap) {
-    const char *p = *cursor;
-    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-    uint32_t i = 0;
-    while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
-        if (i + 1 < cap) out[i++] = *p;
-        p++;
+static void process_probe_cmd(const char *cur) {
+    int changed = prune_missing_installed();
+    char id[32];
+    for (int i = 0; i < MAX_TRACKED; i++) {
+        next_token(&cur, id, sizeof(id));
+        if (!id[0]) break;
+        if (!is_safe_id(id)) continue;
+        int on_disk = module_exists_on_disk(id);
+        int idx = find_installed_idx(id);
+        if (on_disk && idx < 0) {
+            record_installed(id, "installed");
+            changed = 1;
+        } else if (!on_disk && idx >= 0) {
+            g_installed[idx].used = 0;
+            changed = 1;
+        }
     }
-    out[i] = '\0';
-    *cursor = p;
+    if (changed) {
+        save_installed_db();
+    }
+    write_status_json("", "", 1, 0, "probed");
 }
 
 static void process_install_cmd(void) {
     int fd = open(CMD_PATH, O_RDONLY, NULL);
     if (fd < 0) return;
 
-    char line[256];
+    char line[512];
     int n = read(fd, line, sizeof(line) - 1);
     close(fd);
     unlink(CMD_PATH);
@@ -575,13 +748,19 @@ static void process_install_cmd(void) {
     line[n] = '\0';
 
     char action[16];
+    const char *cur = line;
+    next_token(&cur, action, sizeof(action));
+
+    if (c_streq(action, "probe")) {
+        process_probe_cmd(cur);
+        return;
+    }
+
     char id[32];
     char ver[24];
     char sha[72];
     char filename[96];
 
-    const char *cur = line;
-    next_token(&cur, action, sizeof(action));
     next_token(&cur, id, sizeof(id));
     next_token(&cur, ver, sizeof(ver));
     next_token(&cur, sha, sizeof(sha));
@@ -666,6 +845,7 @@ static void process_install_cmd(void) {
     unlink(src_path);
 
     record_installed(id, ver);
+    save_installed_db();
     write_status_json(id, ver, 1, install_rc,
                       install_rc == (int)RESULT_REBOOT_REQUIRED ? "installed_reboot" : "installed");
     log_str("store_bridge: installed & activated ");
@@ -693,7 +873,15 @@ int main(void) {
 
     ensure_store_dirs();
     ensure_inbox_dirs();
-    log_str("store_bridge: v1.0.3 ready (uORB poll event-driven)\n");
+    load_installed_db();
+    migrate_from_status_json();
+    if (prune_missing_installed()) {
+        save_installed_db();
+    } else {
+        /* Ensure store_installed.db exists if migrated from store_status.json */
+        save_installed_db();
+    }
+    log_str("store_bridge: v1.1.0 ready (persistent installed DB + probe)\n");
     write_status_json("", "", 1, 0, "ready");
 
     int fd_screen = open(SCREEN_TOPIC, O_RDONLY | O_NONBLOCK, NULL);

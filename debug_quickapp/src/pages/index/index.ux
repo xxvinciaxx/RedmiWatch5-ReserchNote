@@ -189,6 +189,7 @@ export default {
     statusMsg: '默认开机休眠，需要调试时点「唤醒调试桥」',
     bottomHint: '电脑端需运行 debug_bridge/debug_server.py',
     pollTimer: null,
+    cmdCheckTimer: null,
   },
 
   onInit() {
@@ -219,6 +220,10 @@ export default {
     if (this.pollTimer !== null) {
       clearInterval(this.pollTimer)
       this.pollTimer = null
+    }
+    if (this.cmdCheckTimer !== null) {
+      clearTimeout(this.cmdCheckTimer)
+      this.cmdCheckTimer = null
     }
   },
 
@@ -318,10 +323,25 @@ export default {
     } catch (e) {}
   },
 
+  scheduleCmdAckCheck() {
+    if (this.cmdCheckTimer !== null) {
+      clearTimeout(this.cmdCheckTimer)
+      this.cmdCheckTimer = null
+    }
+    this.cmdCheckTimer = setTimeout(async () => {
+      this.cmdCheckTimer = null
+      const pending = await readTextFileAsync(CMD_URI)
+      if (pending !== null && pending.trim().length > 0) {
+        this.statusMsg = '后台 debug_agent 未响应：请重启手表，或确认刷入含 boot-hook 固件'
+      }
+    }, 3000)
+  },
+
   async toggleWakeSleep() {
     if (this.isBusy) return
     this.isBusy = true
     try {
+      const noAgent = this.agentState === 'unknown'
       if (this.isAwake) {
         await writeTextFileAsync(CMD_URI, 'sleep\n')
         this.statusMsg = '已发送休眠指令（活跃会话断开后生效）'
@@ -329,8 +349,11 @@ export default {
         const target = formatDefaultTarget(this.oct3, this.oct4, DEBUG_TCP_PORT)
         await writeTextFileAsync('internal://files/debug_target.txt', `${target}\n`)
         await writeTextFileAsync(CMD_URI, 'wake\n')
-        this.statusMsg = `已唤醒调试桥，正在连接 ${target}…`
+        this.statusMsg = noAgent
+          ? '已写入唤醒指令；若无反应请重启手表（需 private/debug 固件）'
+          : `已唤醒调试桥，正在连接 ${target}…`
       }
+      this.scheduleCmdAckCheck()
       try {
         vibrator.vibrate({ mode: 'short' })
       } catch (e) {}

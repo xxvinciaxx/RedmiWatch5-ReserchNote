@@ -21,6 +21,7 @@ import {
 } from './store_core.js'
 
 const PREFS_KEY = 'canopus_store_prefs_v1'
+const INSTALLED_CACHE_KEY = 'canopus_store_installed_v1'
 const CACHE_MANIFEST_URI = 'internal://files/manifest_cache.json'
 const STATUS_URI = 'internal://files/store_status.json'
 const INSTALL_CMD_URI = 'internal://files/install_cmd.txt'
@@ -65,6 +66,48 @@ export function savePrefs(prefs, cb) {
     success: () => { if (cb) cb(true, merged) },
     fail: () => { if (cb) cb(false, merged) },
   })
+}
+
+export function loadInstalledCache(cb) {
+  storage.get({
+    key: INSTALLED_CACHE_KEY,
+    default: '',
+    success: (val) => {
+      if (!val) {
+        cb({})
+        return
+      }
+      try {
+        const parsed = JSON.parse(val)
+        cb(parsed && typeof parsed === 'object' ? parsed : {})
+      } catch (e) {
+        cb({})
+      }
+    },
+    fail: () => cb({}),
+  })
+}
+
+export function saveInstalledCache(installedMap, cb) {
+  const safe = installedMap && typeof installedMap === 'object' ? installedMap : {}
+  storage.set({
+    key: INSTALLED_CACHE_KEY,
+    value: JSON.stringify(safe),
+    success: () => { if (cb) cb(true) },
+    fail: () => { if (cb) cb(false) },
+  })
+}
+
+export function sendProbeInstalled(moduleIds, cb) {
+  const ids = (moduleIds || [])
+    .map((id) => String(id || '').trim())
+    .filter((id) => /^[a-z0-9][a-z0-9_-]{0,30}$/.test(id))
+  if (!ids.length) {
+    if (cb) cb(false)
+    return
+  }
+  const cmd = `probe ${ids.join(' ')}\n`
+  writeTextOverwrite(INSTALL_CMD_URI, cmd, cb)
 }
 
 export function readStoreStatus(cb) {

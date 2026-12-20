@@ -36,18 +36,32 @@ def detect_lan_ip() -> str:
         return "127.0.0.1"
 
 
-def build_boot_sh() -> str:
+def build_boot_sh(one_shot: bool = False) -> str:
+    if one_shot:
+        return (
+            "# One-shot anti-bootloop guard: consume boot.sh before running experimental agent\n"
+            "mv /data/quickapp/files/com.dbg.o65m/boot.sh /data/quickapp/files/com.dbg.o65m/boot.sh.ran\n"
+            'echo "boot.sh start (one-shot)" > /data/quickapp/files/com.dbg.o65m/boot.log\n'
+            "sleep 15\n"
+            "iwasm --interp --heap-size=16384 /data/quickapp/files/com.dbg.o65m/debug_agent.wasm "
+            ">> /data/quickapp/files/com.dbg.o65m/boot.log &\n"
+        )
+    # Persistent standby-first debug_agent (kill-switch: /data/no_debug).
+    # Keeps <= 2 nested `if` levels for NuttX NSH (CONFIG_NSH_NESTDEPTH=3).
     return (
-        "# Anti-bootloop guard: consume boot.sh before running experimental agent\n"
-        "mv /data/quickapp/files/com.dbg.o65m/boot.sh /data/quickapp/files/com.dbg.o65m/boot.sh.ran\n"
+        "# Persistent Debug Bridge autostart (kill-switch: /data/no_debug)\n"
         'echo "boot.sh start" > /data/quickapp/files/com.dbg.o65m/boot.log\n'
         "sleep 15\n"
-        "iwasm --interp --heap-size=16384 /data/quickapp/files/com.dbg.o65m/debug_agent.wasm "
+        "if [ ! -f /data/no_debug ]; then\n"
+        "  if [ -f /data/quickapp/files/com.dbg.o65m/debug_agent.wasm ]; then\n"
+        "    iwasm --interp --heap-size=16384 /data/quickapp/files/com.dbg.o65m/debug_agent.wasm "
         ">> /data/quickapp/files/com.dbg.o65m/boot.log &\n"
+        "  fi\n"
+        "fi\n"
     )
 
 
-def make_stage_handler(wasm_path: str, tcp_port: int, override_host: str | None):
+def make_stage_handler(wasm_path: str, tcp_port: int, override_host: str | None, one_shot: bool = False):
     class StageHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -78,11 +92,11 @@ def make_stage_handler(wasm_path: str, tcp_port: int, override_host: str | None)
                 target = f"{target_ip}:{tcp_port}"
                 print(
                     f"[stage] Watch {self.client_address[0]} fetched debug bundle "
-                    f"(wasm={len(wasm_bytes)}B, target={target})",
+                    f"(wasm={len(wasm_bytes)}B, target={target}, one_shot={one_shot})",
                     flush=True,
                 )
                 self._send_json(200, {
-                    "bootSh": build_boot_sh(),
+                    "bootSh": build_boot_sh(one_shot=one_shot),
                     "target": target,
                     "wasmB64": base64.b64encode(wasm_bytes).decode("ascii"),
                 })
@@ -123,6 +137,7 @@ def main() -> int:
     p.add_argument("--stage-port", type=int, default=9998, help="HTTP staging port (default: 9998, 0 disables)")
     p.add_argument("--wasm", default=DEFAULT_WASM_PATH, help="Path to compiled debug_agent.wasm")
     p.add_argument("--target-host", default=None, help="Override target IP written into debug_target.txt")
+    p.add_argument("--one-shot", action="store_true", help="Serve one-shot boot.sh (renames to boot.sh.ran on boot)")
     p.add_argument("--auto-probe", action="store_true", help="Run diagnostic NSH commands automatically on connect")
     p.add_argument("--daemon", action="store_true", help="Poll /tmp/o65m_cmd.queue instead of reading stdin")
     p.add_argument("--keepalive", type=float, default=5.0, help="Silent ping interval in seconds during daemon idle (0 disables)")
@@ -140,7 +155,7 @@ def main() -> int:
     if args.stage_port > 0:
         stage_srv = ThreadingHTTPServer(
             (args.host, args.stage_port),
-            make_stage_handler(args.wasm, args.port, args.target_host),
+            make_stage_handler(args.wasm, args.port, args.target_host, one_shot=args.one_shot),
         )
         threading.Thread(target=stage_srv.serve_forever, name="debug-stage", daemon=True).start()
         log(f"[debug_stage] HTTP bundle ready at http://{lan_ip}:{args.stage_port}/debug/bundle")

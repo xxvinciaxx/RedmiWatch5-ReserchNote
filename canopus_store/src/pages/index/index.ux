@@ -40,7 +40,7 @@
 
         <div class="meta-row">
           <text class="meta-txt">{{ item.sizeLabel }}</text>
-          <text class="meta-tag" if="{{ item.installedVer }}">已装 v{{ item.installedVer }}</text>
+          <text class="meta-tag" if="{{ item.installedLabel }}">{{ item.installedLabel }}</text>
           <text class="meta-tag-warn" if="{{ item.requires_uiboost }}">需升频固件</text>
         </div>
 
@@ -66,6 +66,9 @@ import vibrator from '@system.vibrator'
 import { formatBytes } from '../../common/store_core.js'
 import {
   loadPrefs,
+  loadInstalledCache,
+  saveInstalledCache,
+  sendProbeInstalled,
   readStoreStatus,
   readCachedManifest,
   fetchManifestWithFallback,
@@ -86,24 +89,33 @@ export default {
     stagedIds: {},
     modules: [],
     pollTimer: null,
+    probeTimer: null,
+    probedOnce: false,
   },
 
   onShow() {
     loadPrefs((prefs) => {
       this.prefs = prefs
-      readStoreStatus((st) => {
-        this.applyStatus(st)
-        if (this.modules.length === 0) {
-          readCachedManifest((cached) => {
-            if (cached && cached.modules && cached.modules.length > 0) {
-              this.applyManifest(cached, '本地缓存')
-            }
-            this.refreshList()
-          })
-        } else {
-          this.refreshInstalledFlags()
-          this.recoverBusyState(st)
+      loadInstalledCache((cachedInstalled) => {
+        if (cachedInstalled && Object.keys(cachedInstalled).length > 0 && Object.keys(this.installedMap).length === 0) {
+          this.installedMap = cachedInstalled
         }
+        readStoreStatus((st) => {
+          this.applyStatus(st)
+          if (this.modules.length === 0) {
+            readCachedManifest((cached) => {
+              if (cached && cached.modules && cached.modules.length > 0) {
+                this.applyManifest(cached, '本地缓存')
+                this.maybeProbeBridge()
+              }
+              this.refreshList()
+            })
+          } else {
+            this.refreshInstalledFlags()
+            this.recoverBusyState(st)
+            this.maybeProbeBridge()
+          }
+        })
       })
     })
   },
@@ -121,35 +133,84 @@ export default {
       clearInterval(this.pollTimer)
       this.pollTimer = null
     }
+    if (this.probeTimer) {
+      clearTimeout(this.probeTimer)
+      this.probeTimer = null
+    }
+  },
+
+  formatInstalledLabel(ver) {
+    if (!ver) return ''
+    if (ver === 'installed') return '已安装'
+    return '已装 v' + ver
   },
 
   applyStatus(st) {
     if (!st || typeof st !== 'object') return
     this.bridgeOnline = st.bridge === 'online'
     if (st.installed && typeof st.installed === 'object') {
-      this.installedMap = st.installed
+      const prev = this.installedMap || {}
+      const bridgeKeys = Object.keys(st.installed)
+      if (this.bridgeOnline) {
+        const merged = {}
+        for (let i = 0; i < bridgeKeys.length; i++) {
+          const id = bridgeKeys[i]
+          const bVer = st.installed[id]
+          // Preserve cached semver if bridge only knows disk presence ("installed")
+          merged[id] = (bVer === 'installed' && prev[id] && prev[id] !== 'installed') ? prev[id] : bVer
+        }
+        // Only overwrite local cache if bridge already probed/tracked modules (avoids clobbering on old v1.0.3 bridge)
+        if (bridgeKeys.length > 0 || st.last_msg === 'probed') {
+          this.installedMap = merged
+          saveInstalledCache(merged)
+        }
+      } else if (bridgeKeys.length > 0) {
+        this.installedMap = Object.assign({}, prev, st.installed)
+        saveInstalledCache(this.installedMap)
+      }
     }
+  },
+
+  maybeProbeBridge() {
+    if (!this.bridgeOnline || this.busyId || this.probedOnce || !this.modules.length) return
+    this.probedOnce = true
+    const ids = this.modules.map((m) => m.id)
+    sendProbeInstalled(ids, (ok) => {
+      if (!ok) return
+      if (this.probeTimer) clearTimeout(this.probeTimer)
+      this.probeTimer = setTimeout(() => {
+        this.probeTimer = null
+        readStoreStatus((st) => {
+          this.applyStatus(st)
+          this.refreshInstalledFlags()
+        })
+      }, 1500)
+    })
   },
 
   applyManifest(manifest, label) {
     this.sourceLabel = label || '在线'
     this.releaseTag = manifest.release_tag || ''
     const installed = this.installedMap || {}
-    this.modules = (manifest.modules || []).map((m) =>
-      Object.assign({}, m, {
+    this.modules = (manifest.modules || []).map((m) => {
+      const ver = installed[m.id] || ''
+      return Object.assign({}, m, {
         sizeLabel: formatBytes(m.size),
-        installedVer: installed[m.id] || '',
+        installedVer: ver,
+        installedLabel: this.formatInstalledLabel(ver),
       })
-    )
+    })
   },
 
   refreshInstalledFlags() {
     const installed = this.installedMap || {}
-    this.modules = this.modules.map((m) =>
-      Object.assign({}, m, {
-        installedVer: installed[m.id] || '',
+    this.modules = this.modules.map((m) => {
+      const ver = installed[m.id] || ''
+      return Object.assign({}, m, {
+        installedVer: ver,
+        installedLabel: this.formatInstalledLabel(ver),
       })
-    )
+    })
   },
 
   refreshList() {
@@ -162,6 +223,7 @@ export default {
       if (res && res.ok) {
         this.activeSource = res.activeSource
         this.applyManifest(res.manifest, res.activeSource ? res.activeSource.label : '在线')
+        this.maybeProbeBridge()
         this.statusMsg = `已同步 ${this.modules.length} 个模块 (${this.sourceLabel})`
       } else {
         this.statusMsg = `刷新失败: ${(res && res.error) || '网络异常'}`
@@ -172,7 +234,10 @@ export default {
   getBtnText(item) {
     if (this.busyId === item.id) return '处理中...'
     if (item.installedVer && item.installedVer === item.version) {
-      return this.bridgeOnline ? '已装最新 v' + item.version : '重新下载'
+      return this.bridgeOnline ? '已装最新 v' + item.version : '已装 v' + item.version + ' (重下)'
+    }
+    if (item.installedVer === 'installed') {
+      return this.bridgeOnline ? '已安装 · 覆盖更新' : '已安装 (重下)'
     }
     if (item.installedVer) {
       return this.bridgeOnline ? '一键更新' : '下载更新'
@@ -202,6 +267,10 @@ export default {
     this.busyId = ''
     this.refreshInstalledFlags()
     if (st.last_ok) {
+      const nextInstalled = Object.assign({}, this.installedMap, { [item.id]: item.version })
+      this.installedMap = nextInstalled
+      saveInstalledCache(nextInstalled)
+      this.refreshInstalledFlags()
       this.statusMsg = st.last_rc === 8
         ? `${item.title} v${item.version} 已更新，重启手表后生效`
         : `${item.title} v${item.version} 已安装并激活！`
