@@ -185,17 +185,32 @@ def parse_egmi_res(data: bytes) -> Tuple[int, Dict[int, bytes]]:
 
 
 def build_egmi_res(app_hash: int, entries: Dict[int, bytes]) -> bytes:
-    """Serialize {img_hash: payload_bytes} into an EGMI .res file (sorted by hash)."""
+    """Serialize {img_hash: payload_bytes} into an EGMI .res file (sorted by hash).
+
+    Identical payload blobs are deduplicated so multiple hash entries safely
+    share the same read-only `(offset, size)` slice in RomFS.
+    """
     sorted_items = sorted(entries.items(), key=lambda kv: kv[0])
     count = len(sorted_items)
     cur_off = 16 + count * 12
 
+    index_rows: List[Tuple[int, int, int]] = []
+    unique_payloads: List[bytes] = []
+    payload_offsets: Dict[bytes, int] = {}
+    for img_hash, payload in sorted_items:
+        off = payload_offsets.get(payload)
+        if off is None:
+            off = cur_off
+            payload_offsets[payload] = off
+            unique_payloads.append(payload)
+            cur_off += len(payload)
+        index_rows.append((img_hash & 0xFFFFFFFF, off, len(payload)))
+
     out = bytearray()
     out.extend(struct.pack("<4sIII", EGMI_MAGIC, app_hash & 0xFFFFFFFF, count, 0))
-    for img_hash, payload in sorted_items:
-        out.extend(struct.pack("<III", img_hash & 0xFFFFFFFF, cur_off, len(payload)))
-        cur_off += len(payload)
-    for _, payload in sorted_items:
+    for img_hash, off, sz in index_rows:
+        out.extend(struct.pack("<III", img_hash, off, sz))
+    for payload in unique_payloads:
         out.extend(payload)
     return bytes(out)
 
@@ -464,6 +479,122 @@ def uncompress_hot_ui_res(
     return converted, byte_delta
 
 
+def _crop_lvgl_v9_i8_rle_center(pay: bytes, dst_w: int, dst_h: int) -> bytes:
+    """Losslessly center-crop an LVGL v9 cf=10 (I8) image to (dst_w, dst_h) and RLE-encode."""
+    if len(pay) < 12:
+        raise ValueError("Truncated LVGL v9 image header")
+    magic, cf, flags, src_w, src_h, src_stride, _ = struct.unpack_from("<BBHHHHH", pay, 0)
+    if magic != LVGL_V9_MAGIC or cf != LV_COLOR_FORMAT_I8:
+        raise ValueError(f"Unsupported LVGL image format magic=0x{magic:02x} cf={cf}")
+    if dst_w > src_w or dst_h > src_h:
+        raise ValueError(f"Cannot crop {src_w}x{src_h} to larger {dst_w}x{dst_h}")
+
+    raw_len = 1024 + src_stride * src_h
+    if flags == 0:
+        body = pay[12 : 12 + raw_len]
+    elif flags == LV_IMAGE_FLAGS_COMPRESSED:
+        method_word, comp_sz, _ = struct.unpack_from("<III", pay, 12)
+        if (method_word & 0xF) != LV_IMAGE_COMPRESS_RLE:
+            raise ValueError(f"Unsupported compression method {method_word & 0xF}")
+        body = lv_rle_decompress(pay[24 : 24 + comp_sz], blk_size=1)[:raw_len]
+    else:
+        raise ValueError(f"Unsupported LVGL image flags=0x{flags:x}")
+
+    palette = body[:1024]
+    pixels = body[1024:]
+    x0 = (src_w - dst_w) // 2
+    y0 = (src_h - dst_h) // 2
+    cropped = bytearray(palette)
+    for row in range(dst_h):
+        row_off = (y0 + row) * src_stride + x0
+        cropped.extend(pixels[row_off : row_off + dst_w])
+
+    comp = lv_rle_compress(bytes(cropped) + b"\x00")
+    hdr = struct.pack(
+        "<BBHHHHHIII",
+        LVGL_V9_MAGIC,
+        LV_COLOR_FORMAT_I8,
+        LV_IMAGE_FLAGS_COMPRESSED,
+        dst_w,
+        dst_h,
+        dst_w,
+        0,
+        LV_IMAGE_COMPRESS_RLE,
+        len(comp),
+        len(cropped) + 1,
+    )
+    return hdr + comp
+
+
+def consolidate_breath_os4_anim(o_root: RomfsDir) -> Tuple[int, int]:
+    """Replace legacy OS 3 368x438 breath mode sequences (510 frames, ~17.1 MiB)
+    with a single deduplicated 37-frame HyperOS 4 inhale/exhale cycle derived
+    losslessly from `prepare/prepare_30..66.bin`.
+
+    Returns `(replaced_frame_count, saved_bytes)`.
+    """
+    rf = o_root.get_file("breath.res")
+    if rf is None:
+        return 0, 0
+    old_size = len(rf.data)
+    app_hash, entries = parse_egmi_res(rf.data)
+
+    # prepare_66 is minimum contracted flower, prepare_30 is maximum expanded flower.
+    # Build monotonic inhale curve [0..36]: prepare_66 -> prepare_30, cropped losslessly to 368x438.
+    inhale_frames: List[bytes] = []
+    for idx in range(66, 29, -1):
+        h = bkdr1313(f"prepare/prepare_{idx}.bin")
+        pay = entries.get(h)
+        if pay is None:
+            print(f"[APP_RES] Warning: breath.res missing prepare/prepare_{idx}.bin, skipping OS4 breath consolidation")
+            return 0, 0
+        inhale_frames.append(_crop_lvgl_v9_i8_rle_center(pay, 368, 438))
+
+    n_src = len(inhale_frames)
+
+    def _map_idx(slot: int, total: int, reverse: bool = False) -> int:
+        if total <= 1:
+            return (n_src - 1) if reverse else 0
+        pos = (slot * (n_src - 1) + (total - 1) // 2) // (total - 1)
+        return (n_src - 1 - pos) if reverse else pos
+
+    sequences = [
+        ("abdominal_inhale/abdominal_", 45, "inhale"),
+        ("abdominal_exhale/abdominal_", 75, "exhale"),
+        ("buzz_inhale/buzz_", 45, "inhale"),
+        ("buzz_exhale/buzz_", 105, "exhale"),
+        ("yogo_inhale/yogo_", 60, "inhale"),
+        ("yogo_exhale/yogo_", 120, "exhale"),
+        ("box_all/box_", 60, "cycle"),
+    ]
+
+    replaced = 0
+    for prefix, count, mode in sequences:
+        for i in range(count):
+            h = bkdr1313(f"{prefix}{i}.bin")
+            if h not in entries:
+                continue
+            if mode == "inhale":
+                src_i = _map_idx(i, count, reverse=False)
+            elif mode == "exhale":
+                src_i = _map_idx(i, count, reverse=True)
+            else:
+                half = count // 2
+                if i < half:
+                    src_i = _map_idx(i, half, reverse=False)
+                else:
+                    src_i = _map_idx(i - half, count - half, reverse=True)
+            entries[h] = inhale_frames[src_i]
+            replaced += 1
+
+    if replaced == 0:
+        return 0, 0
+
+    rebuilt = build_egmi_res(app_hash, entries)
+    o_root.set_file("breath.res", rebuilt, executable=rf.executable)
+    return replaced, old_size - len(rebuilt)
+
+
 def externalize_res_files(
     o_root: RomfsDir,
     res_names: List[str],
@@ -582,6 +713,11 @@ def cmd_patch_icons(args: argparse.Namespace) -> int:
         )
 
     uncomp_cnt = 0
+    breath_cnt = 0
+    breath_saved = 0
+    if args.consolidate_breath_os4:
+        breath_cnt, breath_saved = consolidate_breath_os4_anim(o_root)
+
     uncomp_delta = 0
     if args.uncompress_widgets:
         uncomp_cnt, uncomp_delta = uncompress_widget_ui_res(o_root)
@@ -607,7 +743,8 @@ def cmd_patch_icons(args: argparse.Namespace) -> int:
     print(
         f"[APP_RES] Built {args.out} ({len(rebuilt):,} B / ceiling {O65M_STOCK_APP_MAX_SIZE:,} B, "
         f"delta={delta:+,} B, vol={v_vol!r}, launcher.res={replaced_launcher_res}, "
-        f"<app>.res={replaced_app_res}, externalized={ext_cnt} (-{ext_saved:,} B), "
+        f"<app>.res={replaced_app_res}, breath_os4={breath_cnt} (-{breath_saved:,} B), "
+        f"externalized={ext_cnt} (-{ext_saved:,} B), "
         f"uncomp_ui={uncomp_cnt} ({uncomp_delta:+,} B), sha256={sha})"
     )
 
@@ -664,6 +801,11 @@ def main() -> int:
         "--uncompress-widgets",
         action="store_true",
         help="Convert all RLE-I8 widget & hot-UI .res packs (plus <=320px activities.res) to uncompressed cf=10 flags=0 (HyperOS 4 zero-CPU-decompression)",
+    )
+    p_pat.add_argument(
+        "--consolidate-breath-os4",
+        action="store_true",
+        help="Replace legacy OS 3 368x438 breath mode sequences with a deduplicated 37-frame HyperOS 4 animation (~16.3 MiB saved)",
     )
     p_pat.add_argument(
         "--externalize-res",

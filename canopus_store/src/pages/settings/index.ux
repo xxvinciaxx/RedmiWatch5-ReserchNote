@@ -1,5 +1,6 @@
 <template>
-  <div class="page">
+  <stack class="page">
+    <image class="glass-bg" if="{{ glassBgUri }}" src="{{ glassBgUri }}"></image>
     <scroll class="scroller" scroll-y="true" bounces="true">
       <div class="header">
         <text class="title">下载源设置</text>
@@ -31,6 +32,20 @@
         <text class="opt-sub">官方 Release 直连备用源</text>
       </div>
 
+      <text class="sec-label">o65m_core 引擎样例 ({{ coreOnline ? '在线' : '未连接' }})</text>
+
+      <div class="core-row">
+        <div class="core-btn" onclick="onDemoGlass">
+          <text class="core-btn-txt">液态玻璃</text>
+        </div>
+        <div class="core-btn" onclick="onDemoMotion">
+          <text class="core-btn-txt">VG动效</text>
+        </div>
+        <div class="core-btn" onclick="onDemoIsland">
+          <text class="core-btn-txt">超级岛</text>
+        </div>
+      </div>
+
       <div class="action-row">
         <div class="btn-sec" onclick="onClearCache">
           <text class="btn-txt">清除缓存</text>
@@ -42,7 +57,7 @@
 
       <text class="tip-txt" if="{{ tip }}">{{ tip }}</text>
     </scroll>
-  </div>
+  </stack>
 </template>
 
 <script>
@@ -51,6 +66,7 @@ import {
   DEFAULT_PAGES_BASE,
   DEFAULT_GITHUB_RELEASE_BASE,
 } from '../../common/store_core.js'
+import { o65mCore } from '../../common/o65m_core_sdk.js'
 import {
   loadPrefs,
   savePrefs,
@@ -63,6 +79,19 @@ export default {
     pagesBase: DEFAULT_PAGES_BASE,
     githubBase: DEFAULT_GITHUB_RELEASE_BASE,
     tip: '',
+    coreOnline: false,
+    glassBgUri: '',
+  },
+
+  onShow() {
+    o65mCore.probe().then((res) => {
+      this.coreOnline = Boolean(res && res.ok)
+      if (this.coreOnline) {
+        o65mCore.captureGlass({ out: 'store_glass.png', w: 108, h: 128, r: 6, tint: '1AFFFFFF' }).then((g) => {
+          if (g && g.ok && g.uri) this.glassBgUri = g.uri
+        })
+      }
+    })
   },
 
   onInit() {
@@ -93,6 +122,46 @@ export default {
     })
   },
 
+  onDemoGlass() {
+    this.tip = '正在渲染液态玻璃...'
+    o65mCore.captureGlass({ out: 'store_glass.png', w: 108, h: 128, r: 6, tint: '24A78BFA' }).then((res) => {
+      if (res && res.ok && res.uri) {
+        this.coreOnline = true
+        this.glassBgUri = res.uri
+        this.tip = '液态玻璃实时背景已刷新'
+      } else {
+        this.tip = '未检测到 o65m_core（已自动降级 CSS 样式）'
+      }
+    })
+  },
+
+  onDemoMotion() {
+    this.tip = '触发 VelaMotion VG-Lite 动效...'
+    o65mCore.triggerMotionDemo('pill').then((res) => {
+      this.tip = (res && res.ok) ? '已触发 60 FPS 矢量形变演示' : '需安装 o65m_core v1.3.2+'
+    })
+  },
+
+  onDemoIsland() {
+    this.tip = '弹出超级岛 2.0 交互浮窗...'
+    o65mCore.showMiniWindow({
+      id: 'store_demo',
+      title: '超级岛交互浮窗',
+      body: '支持进度条与双操作键 · 不打断当前前台',
+      progress: 82,
+      accentRgb: 0x38BDF8,
+      durationMs: 12000,
+      persistent: true,
+      expanded: true,
+      primaryLabel: '返回商店',
+      primaryUri: 'pages/index',
+      secondaryLabel: '设置页',
+      secondaryUri: 'pages/settings'
+    }).then((res) => {
+      this.tip = (res && res.ok) ? '已推送超级岛通知' : '未检测到 o65m_core'
+    })
+  },
+
   goBack() {
     router.back()
   },
@@ -104,7 +173,36 @@ export default {
   width: 432px;
   height: 100%;
   background-color: #000000;
-  flex-direction: column;
+}
+
+.glass-bg {
+  width: 432px;
+  height: 514px;
+  object-fit: cover;
+  opacity: 0.42;
+}
+
+.core-row {
+  width: 384px;
+  flex-direction: row;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.core-btn {
+  width: 120px;
+  height: 50px;
+  background-color: rgba(15, 41, 64, 0.85);
+  border-width: 1px;
+  border-color: rgba(56, 189, 248, 0.45);
+  border-radius: 22px;
+  justify-content: center;
+  align-items: center;
+}
+
+.core-btn-txt {
+  font-size: 20px;
+  color: #e0f2fe;
 }
 
 .scroller {

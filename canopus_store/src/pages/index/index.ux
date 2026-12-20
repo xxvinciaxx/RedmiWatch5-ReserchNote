@@ -1,5 +1,6 @@
 <template>
-  <div class="page">
+  <stack class="page">
+    <image class="glass-bg" if="{{ glassBgUri }}" src="{{ glassBgUri }}"></image>
     <scroll class="scroller" scroll-y="true" bounces="true">
       <div class="header">
         <text class="title">模块商店</text>
@@ -57,13 +58,14 @@
         <text class="footer-txt" if="{{ releaseTag }}">版本 {{ releaseTag }}</text>
       </div>
     </scroll>
-  </div>
+  </stack>
 </template>
 
 <script>
 import router from '@system.router'
 import vibrator from '@system.vibrator'
 import { formatBytes } from '../../common/store_core.js'
+import { o65mCore } from '../../common/o65m_core_sdk.js'
 import {
   loadPrefs,
   loadInstalledCache,
@@ -91,9 +93,17 @@ export default {
     pollTimer: null,
     probeTimer: null,
     probedOnce: false,
+    glassBgUri: '',
   },
 
   onShow() {
+    o65mCore.consumePendingAction(router)
+    o65mCore.restoreTombstone({ consume: true }).then((snap) => {
+      if (snap && snap.state && snap.state.statusMsg && !this.statusMsg) {
+        this.statusMsg = snap.state.statusMsg
+      }
+    })
+    this.refreshGlassBg()
     loadPrefs((prefs) => {
       this.prefs = prefs
       loadInstalledCache((cachedInstalled) => {
@@ -277,8 +287,30 @@ export default {
       try {
         vibrator.vibrate({ mode: 'short' })
       } catch (e) {}
+      o65mCore.showMiniWindow({
+        id: `store_${item.id}`,
+        title: st.last_rc === 8 ? `${item.title} 已更新` : `${item.title} 已安装`,
+        body: st.last_rc === 8 ? `v${item.version} 重启手表后生效` : `v${item.version} 已激活运行`,
+        progress: 100,
+        accentRgb: st.last_rc === 8 ? 0xF59E0B : 0x34D399,
+        durationMs: 8000,
+        persistent: false,
+        expanded: true,
+        primaryLabel: '查看商店',
+        primaryUri: 'pages/index',
+        secondaryLabel: '设置',
+        secondaryUri: 'pages/settings'
+      })
     } else {
       this.statusMsg = `${item.title} 安装失败: ${st.last_msg || 'err'} (${st.last_rc})`
+      o65mCore.showIsland({
+        id: `store_${item.id}`,
+        title: `${item.title} 安装失败`,
+        body: `${st.last_msg || 'err'} (${st.last_rc})`,
+        accentRgb: 0xFB7185,
+        durationMs: 5200,
+        action: { uri: 'pages/index' }
+      })
     }
   },
 
@@ -336,6 +368,29 @@ export default {
     )
   },
 
+  onHide() {
+    o65mCore.saveTombstone(
+      { statusMsg: this.statusMsg, installingId: this.installingId || '' },
+      {
+        ttlSec: 1800,
+        pinIsland: Boolean(this.installingId),
+        id: 'store_tombstone',
+        title: '模块商店',
+        body: '后台安装中 · 点击恢复现场',
+        accentRgb: 0x38BDF8,
+        uri: 'pages/index'
+      }
+    )
+  },
+
+  refreshGlassBg() {
+    o65mCore.captureGlass({ out: 'store_glass.png', w: 108, h: 128, r: 6, tint: '1AFFFFFF' }).then((res) => {
+      if (res && res.ok && res.uri) {
+        this.glassBgUri = res.uri
+      }
+    })
+  },
+
   openSettings() {
     router.push({ uri: 'pages/settings' })
   },
@@ -347,7 +402,13 @@ export default {
   width: 432px;
   height: 100%;
   background-color: #000000;
-  flex-direction: column;
+}
+
+.glass-bg {
+  width: 432px;
+  height: 514px;
+  object-fit: cover;
+  opacity: 0.42;
 }
 
 .scroller {
@@ -460,7 +521,9 @@ export default {
 
 .card {
   width: 384px;
-  background-color: #16181d;
+  background-color: rgba(22, 24, 29, 0.82);
+  border-width: 1px;
+  border-color: rgba(255, 255, 255, 0.12);
   border-radius: 22px;
   padding: 18px;
   margin-bottom: 14px;

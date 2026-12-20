@@ -1,20 +1,32 @@
 {
   "package": "com.canopus.store",
   "name": "模块商店",
-  "versionName": "1.0.3",
-  "versionCode": 4,
+  "versionName": "1.2.0",
+  "versionCode": 6,
   "minPlatformVersion": 1000,
   "icon": "/common/icon.png",
   "deviceTypeList": [
     "watch"
   ],
   "features": [
-    { "name": "system.app" },
-    { "name": "system.router" },
-    { "name": "system.storage" },
-    { "name": "system.file" },
-    { "name": "system.fetch" },
-    { "name": "system.vibrator" }
+    {
+      "name": "system.app"
+    },
+    {
+      "name": "system.router"
+    },
+    {
+      "name": "system.storage"
+    },
+    {
+      "name": "system.file"
+    },
+    {
+      "name": "system.fetch"
+    },
+    {
+      "name": "system.vibrator"
+    }
   ],
   "config": {
     "logLevel": "log",

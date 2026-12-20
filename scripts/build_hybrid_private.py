@@ -210,14 +210,19 @@ def main() -> int:
     )
     parser.add_argument("--output", type=Path, required=True, help="Output hybrid-private OTA zip")
     parser.add_argument(
+        "--uncompress-widgets",
+        action="store_true",
+        help="Enable full 829-icon zero-CPU-decompression widget/hot-UI optimization (fits natively with consolidated OS 4 breath.res)",
+    )
+    parser.add_argument(
         "--no-externalize-breath",
         action="store_true",
-        help="Keep breath.res inside vela_app.bin (falls back to <=96px --uncompress-hot-ui instead of full --uncompress-widgets)",
+        help="Deprecated compatibility no-op: breath.res is now always consolidated to ~3 MiB OS 4 animation and kept inside vela_app.bin",
     )
     parser.add_argument(
         "--export-external-dir",
         type=Path,
-        help="Directory to export externalized .res + manifest.json (default: <output_dir>/external_res)",
+        help="Optional legacy directory if externalizing .res files (unused by default since breath.res is built in)",
     )
     args = parser.parse_args()
 
@@ -295,16 +300,12 @@ def main() -> int:
         ]
         if args.q65 is not None:
             # Preserve q65's Redmi Watch 7 HyperOS 4 activities.res launcher.bin icon
-            egmi_cmd.extend(["--skip-app-res", "activities.res"])
-        if args.no_externalize_breath:
-            egmi_cmd.append("--uncompress-hot-ui")
+            # and consolidate breath.res into a compact deduplicated ~3 MiB OS 4 animation.
+            egmi_cmd.extend(["--skip-app-res", "activities.res", "--consolidate-breath-os4"])
+        if args.uncompress_widgets:
+            egmi_cmd.append("--uncompress-widgets")
         else:
-            ext_dir = args.export_external_dir or (args.output.parent / "external_res")
-            egmi_cmd.extend([
-                "--externalize-res", "breath.res",
-                "--export-external-dir", str(ext_dir),
-                "--uncompress-widgets",
-            ])
+            egmi_cmd.append("--uncompress-hot-ui")
         subprocess.run(egmi_cmd, check=True)
 
         repack_hybrid_ota(args.private_zip, patched_dir, args.output)

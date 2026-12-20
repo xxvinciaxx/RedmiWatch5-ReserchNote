@@ -297,6 +297,7 @@ typedef struct {
     int32_t                          pill_progress;   /* -1:none, 0..100:% */
     uint8_t                          pill_persistent;
     uint8_t                          pill_is_long_text;
+    uint8_t                          pill_has_secondary;
     char                             pill_title_buf[64];
     char                             pill_header_buf[64];
     char                             pill_sub_buf[384];
@@ -594,6 +595,7 @@ static int32_t mvg_api_draw_capsule(vg_lite_buffer_t *target,
 #define MVG_ISLAND_COMPACT             1u
 #define MVG_ISLAND_BANNER              2u
 #define MVG_ISLAND_EXPANDED            3u
+#define MVG_PILL_EV_SECONDARY          2u
 
 #define MVG_PILL_LV_EVENT_CLICKED      7u
 
@@ -816,6 +818,7 @@ static void mvg_close_pill(void)
     g_mvg.pill_closing       = 0u;
     g_mvg.pill_persistent    = 0u;
     g_mvg.pill_is_long_text  = 0u;
+    g_mvg.pill_has_secondary = 0u;
     g_mvg.pill_is_media_mode = 0u;
     g_mvg.pill_progress      = -1;
 }
@@ -889,7 +892,7 @@ static void mvg_island_apply_layout(int32_t w, int32_t h, int32_t y)
         mvg_obj_set_visible(g_mvg.pill_btn_pri, 1);
         mvg_obj_set_visible(g_mvg.pill_btn_mid, g_mvg.pill_is_media_mode ? 1 : 0);
         mvg_obj_set_visible(g_mvg.pill_btn_cls, 1);
-        mvg_obj_set_visible(g_mvg.pill_btn_x, g_mvg.pill_is_media_mode ? 1 : 0);
+        mvg_obj_set_visible(g_mvg.pill_btn_x, (g_mvg.pill_is_media_mode || g_mvg.pill_has_secondary) ? 1 : 0);
     } else {
         int32_t y_off = show_prog ? -4 : 0;
         if (g_mvg.pill_badge) {
@@ -932,9 +935,9 @@ static void mvg_island_set_state(uint32_t next_state)
             CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_label, g_mvg.pill_title_buf);
         }
     } else if (next_state == MVG_ISLAND_EXPANDED) {
-        tw = 380.0f;
+        tw = 336.0f;
         th = g_mvg.pill_is_long_text ? 268.0f : (g_mvg.pill_is_media_mode ? 186.0f : 172.0f);
-        ty = 16.0f;
+        ty = 24.0f;
         g_mvg.pill_closing = 0u;
         if (g_mvg.pill_label && g_mvg.pill_header_buf[0]) {
             CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_label, g_mvg.pill_header_buf);
@@ -1040,6 +1043,16 @@ static void mvg_island_on_close_click(void *lv_event)
         CALL_FW(fn_media_player_control_t, FW_MEDIA_PLAYER_CONTROL)(MVG_MEDIA_CMD_NEXT, 0u);
         return;
     }
+    if (g_mvg.pill_has_secondary && g_mvg.pill_cb) {
+        o65m_mvg_pill_cb_t cb = g_mvg.pill_cb;
+        void *ud = g_mvg.pill_cb_ud;
+        uint32_t pid = g_mvg.pill_active_id;
+        g_mvg.pill_cb = 0;
+        g_mvg.pill_cb_ud = 0;
+        mvg_close_pill();
+        cb(pid, MVG_PILL_EV_SECONDARY, ud);
+        return;
+    }
     g_mvg.pill_cb = 0;
     g_mvg.pill_cb_ud = 0;
     mvg_island_set_state(MVG_ISLAND_HIDDEN);
@@ -1072,6 +1085,12 @@ static void mvg_island_on_media_playpause(void *lv_event)
 static void mvg_island_on_media_dismiss(void *lv_event)
 {
     (void)lv_event;
+    if (!g_mvg.pill_is_media_mode) {
+        g_mvg.pill_cb = 0;
+        g_mvg.pill_cb_ud = 0;
+        mvg_island_set_state(MVG_ISLAND_HIDDEN);
+        return;
+    }
     g_mvg.media_dismissed = 1u;
     mvg_island_set_state(MVG_ISLAND_HIDDEN);
 }
@@ -1101,7 +1120,7 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
     if (!top) return -1;
 
     (void)mvg_utf8_truncate_1line(g_mvg.pill_title_buf, sizeof(g_mvg.pill_title_buf), banner_text, 14u);
-    (void)mvg_utf8_truncate_1line(g_mvg.pill_header_buf, sizeof(g_mvg.pill_header_buf), expanded_header, 14u);
+    (void)mvg_utf8_truncate_1line(g_mvg.pill_header_buf, sizeof(g_mvg.pill_header_buf), expanded_header, 11u);
     (void)mvg_utf8_copy_full(g_mvg.pill_sub_buf, sizeof(g_mvg.pill_sub_buf),
                              (full_body && full_body[0]) ? full_body : "点击收起或关闭");
 
@@ -1228,8 +1247,8 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
     if (bpri) {
         g_mvg.pill_btn_pri = bpri;
         CALL_FW(fn_lv_obj_remove_style_all_t, FW_LV_OBJ_REMOVE_STYLE_ALL)(bpri);
-        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(bpri, 158, 44);
-        CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bpri, MVG_ALIGN_BOTTOM_LEFT, 18, -14);
+        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(bpri, 142, 44);
+        CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bpri, MVG_ALIGN_BOTTOM_LEFT, 16, -14);
         CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bpri, MVG_STYLE_RADIUS, 22u, 0u);
         CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bpri, MVG_STYLE_BG_COLOR, g_mvg.pill_accent_rgb, 0u);
         CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bpri, MVG_STYLE_BG_OPA, 72u, 0u);
@@ -1251,8 +1270,8 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
     if (bcls) {
         g_mvg.pill_btn_cls = bcls;
         CALL_FW(fn_lv_obj_remove_style_all_t, FW_LV_OBJ_REMOVE_STYLE_ALL)(bcls);
-        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(bcls, 158, 44);
-        CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bcls, MVG_ALIGN_BOTTOM_RIGHT, -18, -14);
+        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(bcls, 142, 44);
+        CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bcls, MVG_ALIGN_BOTTOM_RIGHT, -16, -14);
         CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bcls, MVG_STYLE_RADIUS, 22u, 0u);
         CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bcls, MVG_STYLE_BG_COLOR, 0x1E2634u, 0u);
         CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bcls, MVG_STYLE_BG_OPA, 220u, 0u);
@@ -1297,6 +1316,50 @@ static int32_t mvg_show_island(const char *title, const char *subtitle,
 {
     return mvg_show_island_ex(title, title, subtitle, duration_ms, accent_rgb,
                               progress_pct, persistent, cb, user_data);
+}
+
+static void mvg_island_configure_mini_window(const char *pri_label, const char *sec_label,
+                                             uint8_t start_expanded)
+{
+    if (!g_mvg.pill_box || !g_mvg.pill_inner) return;
+    if (pri_label && pri_label[0] != '\0' && g_mvg.pill_btn_pri_lbl) {
+        CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_btn_pri_lbl, pri_label);
+    }
+    if (sec_label && sec_label[0] != '\0') {
+        g_mvg.pill_has_secondary = 1u;
+        if (g_mvg.pill_btn_cls_lbl) {
+            CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_btn_cls_lbl, sec_label);
+        }
+        /* Create compact top-right 'x' dismiss button so user has Primary + Secondary + Dismiss */
+        if (!g_mvg.pill_btn_x) {
+            void *bx = CALL_FW(fn_lv_obj_create_t, FW_LV_OBJ_CREATE)(g_mvg.pill_inner, (const void *)0);
+            if (bx) {
+                void *bxl;
+                g_mvg.pill_btn_x = bx;
+                CALL_FW(fn_lv_obj_remove_style_all_t, FW_LV_OBJ_REMOVE_STYLE_ALL)(bx);
+                CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(bx, 32, 32);
+                CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bx, MVG_ALIGN_TOP_RIGHT, -14, 14);
+                CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bx, MVG_STYLE_RADIUS, 16u, 0u);
+                CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bx, MVG_STYLE_BG_COLOR, 0x1E2634u, 0u);
+                CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bx, MVG_STYLE_BG_OPA, 210u, 0u);
+                CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_ADD_FLAG)(bx, MVG_FLAG_CLICKABLE);
+                CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
+                    bx, mvg_island_on_media_dismiss, MVG_PILL_LV_EVENT_CLICKED, (void *)0);
+                mvg_obj_set_visible(bx, 0);
+                bxl = CALL_FW(fn_lv_label_create_t, FW_LV_LABEL_CREATE)(bx, (const void *)0);
+                if (bxl) {
+                    g_mvg.pill_btn_x_lbl = bxl;
+                    CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(bxl, (const void *)(uintptr_t)CORE_STYLE_CJK_24, 255u, 0u);
+                    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bxl, MVG_STYLE_TEXT_COLOR, 0xA8B8CCu, 0u);
+                    CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(bxl, "×");
+                    CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bxl, MVG_ALIGN_CENTER, 0, -1);
+                }
+            }
+        }
+    }
+    if (start_expanded) {
+        mvg_island_set_state(MVG_ISLAND_EXPANDED);
+    }
 }
 
 /* --------------------------------------------------------------------------
@@ -1547,7 +1610,7 @@ static int32_t mvg_show_media_island(const char *song_title, const char *artist,
     (void)mvg_utf8_truncate_1line(m_banner + pos, sizeof(m_banner) - pos, song_title, 9u);
 
     pos = mvg_append_str(m_hdr, 0u, sizeof(m_hdr), "♪ ");
-    (void)mvg_utf8_truncate_1line(m_hdr + pos, sizeof(m_hdr) - pos, song_title, 12u);
+    (void)mvg_utf8_truncate_1line(m_hdr + pos, sizeof(m_hdr) - pos, song_title, 9u);
 
     if (artist && artist[0]) {
         pos = mvg_utf8_truncate_1line(m_sub, sizeof(m_sub), artist, 12u);
@@ -1565,8 +1628,8 @@ static int32_t mvg_show_media_island(const char *song_title, const char *artist,
 
     /* Reconfigure bottom row to 3 tactile media buttons: [上一首] [暂停/播放] [下一首] */
     if (g_mvg.pill_btn_pri) {
-        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(g_mvg.pill_btn_pri, 102, 44);
-        CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_btn_pri, MVG_ALIGN_BOTTOM_LEFT, 16, -14);
+        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(g_mvg.pill_btn_pri, 94, 44);
+        CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_btn_pri, MVG_ALIGN_BOTTOM_LEFT, 14, -14);
         CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
             g_mvg.pill_btn_pri, MVG_STYLE_BG_COLOR, 0x1E2634u, 0u);
         CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
@@ -1582,7 +1645,7 @@ static int32_t mvg_show_media_island(const char *song_title, const char *artist,
     if (bmid) {
         g_mvg.pill_btn_mid = bmid;
         CALL_FW(fn_lv_obj_remove_style_all_t, FW_LV_OBJ_REMOVE_STYLE_ALL)(bmid);
-        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(bmid, 114, 44);
+        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(bmid, 102, 44);
         CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bmid, MVG_ALIGN_BOTTOM_MID, 0, -14);
         CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bmid, MVG_STYLE_RADIUS, 22u, 0u);
         CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bmid, MVG_STYLE_BG_COLOR, 0xA78BFAu, 0u);
@@ -1602,8 +1665,8 @@ static int32_t mvg_show_media_island(const char *song_title, const char *artist,
     }
 
     if (g_mvg.pill_btn_cls) {
-        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(g_mvg.pill_btn_cls, 102, 44);
-        CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_btn_cls, MVG_ALIGN_BOTTOM_RIGHT, -16, -14);
+        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(g_mvg.pill_btn_cls, 94, 44);
+        CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_btn_cls, MVG_ALIGN_BOTTOM_RIGHT, -14, -14);
         if (g_mvg.pill_btn_cls_lbl) {
             CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_btn_cls_lbl, "下一首");
         }
@@ -1615,9 +1678,9 @@ static int32_t mvg_show_media_island(const char *song_title, const char *artist,
             void *bxl;
             g_mvg.pill_btn_x = bx;
             CALL_FW(fn_lv_obj_remove_style_all_t, FW_LV_OBJ_REMOVE_STYLE_ALL)(bx);
-            CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(bx, 34, 34);
-            CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bx, MVG_ALIGN_TOP_RIGHT, -14, 12);
-            CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bx, MVG_STYLE_RADIUS, 17u, 0u);
+            CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(bx, 32, 32);
+            CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bx, MVG_ALIGN_TOP_RIGHT, -14, 14);
+            CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bx, MVG_STYLE_RADIUS, 16u, 0u);
             CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bx, MVG_STYLE_BG_COLOR, 0x1E2634u, 0u);
             CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bx, MVG_STYLE_BG_OPA, 210u, 0u);
             CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_ADD_FLAG)(bx, MVG_FLAG_CLICKABLE);

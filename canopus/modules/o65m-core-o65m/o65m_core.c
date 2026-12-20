@@ -45,7 +45,7 @@
 #include "motion_backdrop.h"
 
 #define O65M_CORE_MODULE_ID       "o65m_core"
-#define O65M_CORE_MODULE_VERSION  "1.3.1"
+#define O65M_CORE_MODULE_VERSION  "1.3.2"
 #define O65M_CORE_TICK_MS         500u
 
 #ifndef CANOPUS_TARGET_ID
@@ -57,6 +57,7 @@
 #include "core_motion_vg.inc.c"
 #include "core_notify_bridge.inc.c"
 #include "core_hrv_reader.inc.c"
+#include "core_mass_gc.inc.c"
 
 /* --------------------------------------------------------------------------
  * Unified Core State & Single Shared 500 ms Foreground Timer
@@ -93,6 +94,7 @@ static void core_on_shared_tick(const struct canopus_context_v1 *ctx,
     if (!g_core.conflict_fg) fg_subsys_tick(ctx);
     if (!g_core.conflict_mvg) mvg_subsys_tick(ctx);
     nb_subsys_tick(ctx);
+    mass_gc_subsys_tick(ctx);
 }
 
 /* --------------------------------------------------------------------------
@@ -523,6 +525,7 @@ static int32_t core_activate(const struct canopus_context_v1 *ctx)
     if (!g_core.conflict_fg) fg_subsys_activate(ctx);
     if (!g_core.conflict_mvg) mvg_subsys_activate(ctx);
     nb_subsys_activate(ctx);
+    mass_gc_subsys_activate(ctx);
 
     /* Single shared 500 ms foreground timer for all three subsystems */
     if (ctx && ctx->time && ctx->time->timer_create && ctx->time->timer_start) {
@@ -544,6 +547,7 @@ static int32_t core_deactivate(const struct canopus_context_v1 *ctx)
         if (ctx->time->timer_destroy) (void)ctx->time->timer_destroy(ctx, g_core.shared_timer_id);
         g_core.shared_timer_id = -1;
     }
+    mass_gc_subsys_deactivate(ctx);
     nb_subsys_deactivate(ctx);
     if (!g_core.conflict_mvg) mvg_subsys_deactivate(ctx);
     if (!g_core.conflict_fg) fg_subsys_deactivate(ctx);
