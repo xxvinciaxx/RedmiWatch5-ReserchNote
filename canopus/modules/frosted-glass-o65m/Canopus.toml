@@ -2,8 +2,8 @@ schema = 1
 
 [module]
 id = "frosted_glass"
-version = "1.1.0"
-version_code = 5
+version = "1.1.1"
+version_code = 6
 kind = "target"
 language = "c"
 lifecycle = "removable"

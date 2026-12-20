@@ -60,7 +60,7 @@ typedef struct {
 /* --------------------------------------------------------------------------
  * Constants & Quotas
  * -------------------------------------------------------------------------- */
-#define NB_VERSION_STR          "0.1.0"
+#define NB_VERSION_STR          "0.1.1"
 #define NB_QA_FILES_ROOT        "/data/quickapp/files"
 #define NB_GLOBAL_IPC_DIR       "/data/canopus"
 #define NB_CMD_FILENAME         "notify_cmd.json"
@@ -69,9 +69,9 @@ typedef struct {
 #define NB_PERSIST_PATH         "/data/canopus/notify_schedules.json"
 #define NB_MVG_ABI_PATH         "/tmp/motion_vg.abi"
 
-#define NB_POLL_MS              300u
-#define NB_SCAN_DIV             5u      /* Full dir scan every ~1.5s */
-#define NB_LIVE_REFRESH_DIV     3u      /* Live pill countdown tick ~0.9s */
+#define NB_POLL_MS              500u
+#define NB_SCAN_DIV             8u      /* Full dir scan every ~4.0s */
+#define NB_LIVE_REFRESH_DIV     2u      /* Live pill countdown tick ~1.0s */
 #define NB_SEND_COOLDOWN_MS     1500u
 #define NB_DT_DIR               4u
 

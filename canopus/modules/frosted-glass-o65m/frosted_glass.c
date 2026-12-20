@@ -42,7 +42,7 @@
 #include "o65m_frosted_glass.h"
 
 #define FG_MODULE_ID      "frosted_glass"
-#define FG_MODULE_VERSION   "1.1.0"
+#define FG_MODULE_VERSION   "1.1.1"
 #define FG_NO_SYS_HOOK_PATH "/data/no_frosted_sys"
 
 #ifndef CANOPUS_TARGET_ID
@@ -121,7 +121,7 @@
 #define FG_CANVAS_PIXELS               (FG_CANVAS_W * FG_CANVAS_H)
 #define FG_LVBIN_SIZE                  ((uint32_t)sizeof(o65m_fg_lv_bin_hdr_t) + FG_CANVAS_PIXELS * 4u)
 #define FG_FRAME_CACHE_MS              150u
-#define FG_IPC_POLL_MS                 150u
+#define FG_IPC_POLL_MS                 500u
 
 /* LVGL v9 constants */
 #define LV_FS_RES_OK                   0u

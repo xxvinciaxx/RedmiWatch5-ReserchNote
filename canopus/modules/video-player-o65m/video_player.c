@@ -22,7 +22,7 @@
 #include "canopus_ui.h"
 
 #define VP_MODULE_ID      "video_player"
-#define VP_MODULE_VERSION "2.1.7"
+#define VP_MODULE_VERSION "2.1.8"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -267,7 +267,7 @@ typedef int (*fn_media_graph_send_cmd_t)(const char *, const char *, const char 
 #define VP_STATUS_FILENAME    "vp_status.json"
 #define VP_STATUS_TMP_NAME    "vp_status.tmp"
 #define VP_IPC_POLL_MS        250u
-#define VP_IPC_SCAN_DIV       6u     /* Scan /data/quickapp/files every ~1.5s */
+#define VP_IPC_SCAN_DIV       18u    /* Scan /data/quickapp/files every ~4.5s */
 
 /* Post-stop mediad teardown cooldown before 2nd play can safely reopen Video0 */
 #define VP_REOPEN_COOLDOWN_MS 600u
@@ -672,6 +672,14 @@ static void vp_release_wakelock(void)
 {
     if (g_vp.wakelock && g_vp.wakelock_held &&
         (!g_vp.is_playing || g_vp.is_paused || g_vp.is_eof)) {
+        CALL_FW(fn_wakelock_op_t, FW_WAKELOCK_RELEASE)(g_vp.wakelock);
+        g_vp.wakelock_held = 0u;
+    }
+}
+
+static void vp_force_release_wakelock(void)
+{
+    if (g_vp.wakelock && g_vp.wakelock_held) {
         CALL_FW(fn_wakelock_op_t, FW_WAKELOCK_RELEASE)(g_vp.wakelock);
         g_vp.wakelock_held = 0u;
     }
@@ -2813,6 +2821,7 @@ static int32_t vp_deactivate(const struct canopus_context_v1 *ctx)
     vp_ipc_stop_timer();
     g_vp.has_pending_play = 0u;
     close_video_overlay();
+    vp_force_release_wakelock();
     if (g_reopen_timer) {
         CALL_FW(fn_lv_timer_del_t, FW_LV_TIMER_DEL)(g_reopen_timer);
         g_reopen_timer = 0;

@@ -47,3 +47,11 @@
 5. **P2 · 后续新模块（如 `notify_bridge`）开发红线**：
    - **禁止**在未开启对应功能时常驻打开传感器/算法 uORB 节点。
    - **禁止** 低于 `300 ms` 的常驻空转轮询；纯 UI 类模块必须向 `sleep_h4` / `pressure_h4` / `rec_export` 看齐，做到**「打开才干活，退出零定时器」**。
+
+## 四、已落地治理记录（本轮补丁）
+
+- **`motion_vg v0.5.1`**：`sys_events_enabled` 默认改为 `0`（零常驻 uORB 打开，需充电/高心率药丸可在面板手动开启），`MVG_IPC_POLL_MS` 从 `150 ms` 降频至 `500 ms`。
+- **`video_player v2.1.8`**：`VP_IPC_SCAN_DIV` 从 `6`（~1.5 s）放宽至 `18`（~4.5 s），并在 `vp_deactivate()` 增加 `vp_force_release_wakelock()` 无条件兜底释放。
+- **`frosted_glass v1.1.1`**：`FG_IPC_POLL_MS` 从 `150 ms` 降频至 `500 ms`（`S:` 白名单拦截与 `/tmp/frosted_glass.abi` 保持零定时器即时响应）。
+- **`notify_bridge v0.1.1`**：`NB_POLL_MS` 调至 `500 ms`、`NB_SCAN_DIV` 放宽至 `8`（~4.0 s 扫盘），倒计时刷新保持 `1.0 s` 精度。
+- **`scrollbar`**：按分工保持原状，交由对应维护者独立处理。

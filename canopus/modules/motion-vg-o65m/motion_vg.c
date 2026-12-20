@@ -100,7 +100,7 @@
 #endif
 
 #define MVG_FRAME_MS                   16u   /* 60 FPS target */
-#define MVG_IPC_POLL_MS                150u
+#define MVG_IPC_POLL_MS                500u
 
 #define MVG_ALIGN_TOP_MID              2u
 #define MVG_ALIGN_BOTTOM_MID           5u
@@ -1819,7 +1819,8 @@ static void mvg_ensure_init(const struct canopus_context_v1 *ctx)
         g_mvg.fd_hr              = -1;
         g_mvg.prev_charging      = -1;
         g_mvg.screen_on          = 1u;
-        g_mvg.sys_events_enabled = 1u;
+        /* Default OFF for power & uORB sleep hygiene; user can toggle ON in panel */
+        g_mvg.sys_events_enabled = 0u;
         if (ctx && ctx->fs && ctx->fs->open && ctx->fs->close) {
             int32_t kfd = ctx->fs->open(ctx, MVG_NO_EVENTS_PATH, CANOPUS_FS_READ);
             if (kfd >= 0) {

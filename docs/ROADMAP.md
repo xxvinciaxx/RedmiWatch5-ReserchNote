@@ -27,7 +27,7 @@
 
 | 优先级 | 项目 / 任务 | 当前进度 | 下一步计划 |
 | :---: | :--- | :--- | :--- |
-| **P0** | Canopus 全模块功耗瘦身与异常轮询治理（详见 [审计报告](../analysis/CANOPUS-POWER-WAKEUP-AUDIT.md)） | 已完成全仓 13 模块静态审计 | 默认关闭 `motion_vg` uORB 监听并将 IPC 降频至 500 ms；放宽 `video_player` 扫盘周期并加固 `wakelock` 兜底；取消 `scrollbar` 3 秒强制全树 DFS |
+| **P0** | Canopus 全模块功耗瘦身与异常轮询治理（详见 [审计报告](../analysis/CANOPUS-POWER-WAKEUP-AUDIT.md)） | 已合入核心 4 模块瘦身补丁（`motion_vg v0.5.1` / `video_player v2.1.8` / `frosted_glass v1.1.1` / `notify_bridge v0.1.1`） | 真机复测亮屏待机续航与多模块并存稳定性（`scrollbar` 交由原维护者独立跟进） |
 | **P0** | 多模块组合重启触发安全模式排查 | 定位中 | 复现并隔离多模块并存时的启动/内存竞争，确保全套模块同时启用稳定不回退 |
 | **P1** | HyperOS 4 实时 Q12 液态玻璃引擎（`frosted_glass v1.1.0` + `o65m_frosted_glass.h`） | 已默认启用精确白名单系统浮层拦截（`gaussian_blur_1/2.bin`）与零拷贝预览标记 | 真机复测系统级模糊浮层效果与小部件滑动稳定性 |
 | **P1** | 快应用托管通知与灵动胶囊桥（`notify_bridge v0.1.0` + `notify_client.js`） | 初版代码与开发者协议已合入（含 `quickapp_launch_app` `0x60A49E85` 路由唤醒与 `motion_vg v0.5.0` `show_pill_ex`） | 真机验证定时提醒、实时倒计时胶囊与点击唤醒快应用路由 |
