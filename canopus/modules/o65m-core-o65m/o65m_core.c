@@ -329,9 +329,18 @@ static int32_t core_ui_on_event(const struct canopus_context_v1 *ctx,
 
     g_core.ui_ctx = ui;
     if (event->event_id == CORE_EV_TEST_PILL) {
-        nb_present_pill("global", "core_test", "HyperOS 4 核心已就绪",
-                        "液态玻璃 · 胶囊 · 通知桥", "", "{}",
-                        3000u, 0x0A84FFu, 0u, 0u, -1);
+        static char test_msg[44];
+        int32_t lvl = mvg_get_battery_level();
+        uint32_t tpos = mvg_append_str(test_msg, 0u, sizeof(test_msg), "超级岛 · 电量 ");
+        if (lvl >= 0) {
+            tpos = mvg_append_u32(test_msg, tpos, sizeof(test_msg), (uint32_t)lvl);
+            (void)mvg_append_str(test_msg, tpos, sizeof(test_msg), "%");
+        } else {
+            (void)mvg_append_str(test_msg, 0u, sizeof(test_msg), "HyperOS 超级岛就绪");
+        }
+        (void)mvg_show_island(test_msg, "点击胶囊展开大卡片 · 支持原地操作",
+                              5000u, 0x34D399u, lvl, 0u,
+                              (o65m_mvg_pill_cb_t)0, (void *)0);
     } else if (event->event_id == CORE_EV_PREVIEW_GLASS) {
         fg_open_preview();
     } else if (event->event_id == CORE_EV_TOGGLE_SYS_HOOK) {
