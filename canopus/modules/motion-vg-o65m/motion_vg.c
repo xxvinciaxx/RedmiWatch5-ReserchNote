@@ -378,6 +378,7 @@ static int32_t mvg_api_draw_vmot(vg_lite_buffer_t *target,
     mvg_dcache_clean_invalidate(g_mvg.path_slots[slot], plen);
     mvg_dcache_clean_invalidate(path, (uint32_t)sizeof(*path));
     mvg_dcache_clean_invalidate(mat, (uint32_t)sizeof(*mat));
+    (void)o65m_vg_lite_set_scissor(0, 0, target->width, target->height);
     return (int32_t)o65m_vg_lite_draw(target, path, fill, mat, blend, color);
 }
 
@@ -419,6 +420,7 @@ static int32_t mvg_api_draw_capsule(vg_lite_buffer_t *target,
     mvg_dcache_clean_invalidate(g_mvg.path_slots[slot], plen);
     mvg_dcache_clean_invalidate(path, (uint32_t)sizeof(*path));
     mvg_dcache_clean_invalidate(mat, (uint32_t)sizeof(*mat));
+    (void)o65m_vg_lite_set_scissor(0, 0, target->width, target->height);
     return (int32_t)o65m_vg_lite_draw(target, path, VG_LITE_FILL_NON_ZERO, mat, blend, fill_color);
 }
 
@@ -602,6 +604,8 @@ static void mvg_render_frame(void)
     if (!g_mvg.gpu_allocated || !g_mvg.gpu_buf.memory) return;
 
     g_mvg.draw_slot = 0u;
+    /* Override LVGL's stale partial-refresh scissor rect (s_context+0x738/0x744) */
+    (void)o65m_vg_lite_set_scissor(0, 0, MVG_CANVAS_W, MVG_CANVAS_H);
     /* 100% GPU clear: transparent when frosted backdrop_img is layered below */
     clear_col = g_mvg.backdrop_img ? 0x00000000u : 0xFF140E0Au;
     g_mvg.last_rc_clear = (int32_t)o65m_vg_lite_clear(&g_mvg.gpu_buf, (vg_lite_rectangle_t *)0, clear_col);
@@ -684,6 +688,9 @@ static void mvg_render_frame(void)
 finish:
     if (failed && g_mvg.last_rc_clear == 0) g_mvg.last_rc_draw = failed;
     g_mvg.last_rc_finish = (int32_t)o65m_vg_lite_finish();
+    (void)o65m_vg_lite_set_scissor(0, 0, MVG_SCREEN_W, MVG_SCREEN_H);
+    mvg_dcache_clean_invalidate(g_mvg.gpu_buf.memory,
+                                (uint32_t)g_mvg.gpu_buf.stride * MVG_CANVAS_H);
     failed |= g_mvg.last_rc_finish;
     if (failed) {
         g_mvg.draw_errors++;
@@ -821,6 +828,8 @@ static void mvg_open_demo(uint32_t mode)
     }
     g_mvg.gpu_allocated = 1u;
     if (!mvg_buffer_valid(&g_mvg.gpu_buf)) { mvg_close_demo(); return; }
+    mvg_dcache_clean_invalidate(g_mvg.gpu_buf.memory,
+                                (uint32_t)g_mvg.gpu_buf.stride * MVG_CANVAS_H);
     g_mvg.frame_count = g_mvg.last_frame_ms = g_mvg.peak_frame_ms = 0u;
     g_mvg.over_budget = g_mvg.draw_errors = 0u;
     g_mvg.last_rc_clear = g_mvg.last_rc_draw = g_mvg.last_rc_finish = 0;

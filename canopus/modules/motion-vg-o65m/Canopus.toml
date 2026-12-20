@@ -2,8 +2,8 @@ schema = 1
 
 [module]
 id = "motion_vg"
-version = "0.2.1"
-version_code = 5
+version = "0.2.2"
+version_code = 6
 kind = "target"
 language = "c"
 lifecycle = "removable"
@@ -17,6 +17,7 @@ allowed_constants = [
   "0x609b07f1",
   "0x60aa214d",
   "0x60aa2655",
+  "0x60faa7e9",
   "0x60faade1",
   "0x60fae939",
   "0x60faec45",

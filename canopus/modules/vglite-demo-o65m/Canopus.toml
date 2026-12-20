@@ -2,8 +2,8 @@ schema = 1
 
 [module]
 id = "vglite_demo"
-version = "1.0.1"
-version_code = 2
+version = "1.0.2"
+version_code = 3
 kind = "target"
 language = "c"
 lifecycle = "removable"
@@ -22,6 +22,7 @@ allowed_constants = [
   "0x609b07f1",
   "0x60aa214d",
   "0x60aa2655",
+  "0x60faa7e9",
   "0x60faade1",
   "0x60fac8a1",
   "0x60fae939",

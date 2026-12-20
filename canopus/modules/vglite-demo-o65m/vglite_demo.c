@@ -385,6 +385,7 @@ static void vg_run_selftest(void)
     g_vg.rc_alloc = o65m_vg_lite_allocate(&buf);
     if (g_vg.rc_alloc != VG_LITE_SUCCESS || !buf.memory) return;
 
+    (void)o65m_vg_lite_set_scissor(0, 0, VG_TEST_W, VG_TEST_H);
     g_vg.rc_clear = o65m_vg_lite_clear(&buf, 0, bg_color);
     g_vg.rc_grad  = vg_setup_gradient(&grad, (float)VG_TEST_W);
 
@@ -407,6 +408,7 @@ static void vg_run_selftest(void)
         &buf, &orb_p, VG_LITE_FILL_EVEN_ODD, &mat, VG_LITE_BLEND_SRC_OVER, 0xFFF8FAFCu);
 
     g_vg.rc_finish = o65m_vg_lite_finish();
+    (void)o65m_vg_lite_set_scissor(0, 0, 432, 514);
 
     /* Count rasterized non-background pixels & compute FNV-1a checksum */
     if (g_vg.rc_finish == VG_LITE_SUCCESS && buf.memory) {
@@ -450,6 +452,7 @@ static void vg_render_live_frame(void)
 
     if (!g_vg.overlay_active || !g_vg.fb.memory) return;
 
+    (void)o65m_vg_lite_set_scissor(0, 0, VG_DEMO_W, VG_DEMO_H);
     (void)o65m_vg_lite_clear(&g_vg.fb, 0, 0xFF0A0E17u);
 
     /* Outer rotating gradient cubic-Bezier star */
@@ -482,6 +485,7 @@ static void vg_render_live_frame(void)
         &mat, VG_LITE_BLEND_SRC_OVER, 0xFFF8FAFCu);
 
     (void)o65m_vg_lite_finish();
+    (void)o65m_vg_lite_set_scissor(0, 0, 432, 514);
 
     g_vg.frame_step = (g_vg.frame_step + 1u) & 63u;
     g_vg.frame_count++;
