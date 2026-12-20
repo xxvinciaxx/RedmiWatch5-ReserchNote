@@ -14,9 +14,11 @@
 #include "../../h4_health_ui.h"
 #include "canopus_target_config.h"
 #include "sleep_parser.h"
+#define O65M_MVG_CLIENT_ONLY 1
+#include "../../motion-vg-o65m/o65m_motion_vg.h"
 
 #define SLEEP_H4_MODULE_ID      "sleep_h4"
-#define SLEEP_H4_MODULE_VERSION "1.1.0"
+#define SLEEP_H4_MODULE_VERSION "1.2.0"
 
 /* Verified NuttX VFS open() flag on o65m (NOT Linux). */
 #define NUTTX_O_RDONLY 0x0001
@@ -27,7 +29,8 @@
 #define PATH_RES_HERO   "/data/canopus/m.sleep_h4/sleep_hero.bin"
 #define PATH_RES_NODATA "/data/canopus/m.sleep_h4/sleep_nodata.bin"
 
-#define EV_REFRESH 1001u
+#define EV_REFRESH     1001u
+#define EV_LIQUID_CARD 1002u
 
 /* HyperOS 4 Sleep Palette */
 #define H4_RGB_ACCENT 0x7A68FFu
@@ -404,6 +407,14 @@ static int32_t render(const struct canopus_context_v1 *ctx,
         };
         rc = ctx->ui->section(tree, 19u, &sec);
     }
+    if (rc == CANOPUS_UI_OK && o65m_mvg_has_h4_viz(o65m_mvg_discover_api(ctx))) {
+        struct canopus_ui_action_row_props_v1 viz = {
+            sizeof(viz), "液态睡眠动效卡 (60fps)", str_len("液态睡眠动效卡 (60fps)"),
+            "VG-Lite 硬件弹簧分期图", str_len("VG-Lite 硬件弹簧分期图"),
+            EV_LIQUID_CARD, 1u
+        };
+        rc = ctx->ui->action_row(tree, 23u, &viz);
+    }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_action_row_props_v1 act = {
             sizeof(act), "刷新睡眠数据", str_len("刷新睡眠数据"),
@@ -434,11 +445,55 @@ static int32_t on_event(const struct canopus_context_v1 *ctx,
                         void *user_data)
 {
     (void)user_data;
+    if (event->type == CANOPUS_UI_EVENT_ACTIVATE && event->event_id == EV_LIQUID_CARD) {
+        const o65m_mvg_api_v1_t *mvg = o65m_mvg_discover_api(ctx);
+        if (o65m_mvg_has_h4_viz(mvg)) {
+            uint8_t bars[4];
+            uint32_t cols[4];
+            uint32_t hero_pct;
+            char ttl[32];
+            uint32_t pos = 0u;
+            uint32_t wake_pct = 0u;
+            if (s_sleep.has_data && s_sleep.total_min > 0u) {
+                wake_pct = (s_sleep.awake_min * 100u) / s_sleep.total_min;
+                if (wake_pct > 100u) wake_pct = 100u;
+            }
+            bars[0] = s_sleep.has_stages ? s_sleep.deep_pct  : 28u;
+            bars[1] = s_sleep.has_stages ? s_sleep.light_pct : 48u;
+            bars[2] = s_sleep.has_stages ? s_sleep.rem_pct   : 20u;
+            bars[3] = s_sleep.has_stages ? (uint8_t)wake_pct : 4u;
+            cols[0] = H4_RGB_DEEP;
+            cols[1] = H4_RGB_LIGHT;
+            cols[2] = H4_RGB_REM;
+            cols[3] = H4_RGB_HRV;
+            if (s_hrv.valid && s_hrv.score > 0u) {
+                hero_pct = s_hrv.score > 100u ? 100u : s_hrv.score;
+            } else if (s_sleep.has_data) {
+                hero_pct = (s_sleep.total_min * 100u) / 480u;
+                if (hero_pct > 100u) hero_pct = 100u;
+            } else {
+                hero_pct = 82u;
+            }
+            pos = append_str(ttl, pos, sizeof(ttl), "睡眠 ");
+            if (s_sleep.has_data) {
+                format_hm(ttl + pos, sizeof(ttl) - pos, s_sleep.total_min);
+            } else {
+                (void)append_str(ttl, pos, sizeof(ttl), "演示");
+            }
+            if (ctx->haptics != 0 && ctx->haptics->vibrate_preset != 0) {
+                (void)ctx->haptics->vibrate_preset(ctx, CANOPUS_HAPTIC_CLICK);
+            }
+            (void)mvg->show_gauge_viz(ttl, hero_pct, H4_RGB_ACCENT, bars, cols);
+        }
+        return CANOPUS_UI_OK;
+    }
     if (event->type == CANOPUS_UI_EVENT_ACTIVATE && event->event_id == EV_REFRESH) {
+        const o65m_mvg_api_v1_t *mvg = o65m_mvg_discover_api(ctx);
         if (ctx->haptics != 0 && ctx->haptics->vibrate_preset != 0) {
             (void)ctx->haptics->vibrate_preset(ctx, CANOPUS_HAPTIC_CLICK);
         }
         refresh_sleep_data();
+        if (mvg && mvg->show_pill) (void)mvg->show_pill("睡眠数据已刷新", 1500u);
         return render(ctx, ui);
     }
     return CANOPUS_UI_OK;

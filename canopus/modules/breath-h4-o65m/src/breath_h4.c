@@ -13,9 +13,11 @@
 #include "../../h4_health_ui.h"
 #include "canopus_target_config.h"
 #include "breath_engine.h"
+#define O65M_MVG_CLIENT_ONLY 1
+#include "../../motion-vg-o65m/o65m_motion_vg.h"
 
 #define BREATH_H4_MODULE_ID      "breath_h4"
-#define BREATH_H4_MODULE_VERSION "1.1.0"
+#define BREATH_H4_MODULE_VERSION "1.2.0"
 
 #define PATH_RES_LAUNCH "/data/canopus/m.breath_h4/breath_launcher.bin"
 #define PATH_RES_HERO   "/data/canopus/m.breath_h4/breath_hero.bin"
@@ -26,6 +28,7 @@
 #define EV_CYCLE_PRESET 2004u
 #define EV_TOGGLE_HAPT  2005u
 #define EV_BACK_SETUP   2006u
+#define EV_START_LIQUID 2007u
 
 /* HyperOS 4 Breathing Palette */
 #define H4_RGB_TEAL    0x2CE6D2u
@@ -313,6 +316,9 @@ static int32_t render(const struct canopus_context_v1 *ctx,
         (void)ctx->ui->end(tree);
 
         add_button(ctx, tree, 20u, "开始呼吸", EV_START, CANOPUS_UI_VARIANT_FILLED);
+        if (o65m_mvg_has_h4_viz(o65m_mvg_discover_api(ctx))) {
+            add_button(ctx, tree, 21u, "液态呼吸光环 (60fps)", EV_START_LIQUID, CANOPUS_UI_VARIANT_TONAL);
+        }
     } else if (s_eng.phase == BREATH_PHASE_DONE) {
         add_image(ctx, tree, 2u, PATH_RES_HERO);
         add_text(ctx, tree, 3u, "呼吸引导已完成", CANOPUS_UI_TEXT_TITLE, H4_RGB_MINT, 0u);
@@ -482,10 +488,13 @@ static int32_t on_event(const struct canopus_context_v1 *ctx,
         s_eng.duration_idx = (uint8_t)((s_eng.duration_idx + 1u) % 4u);
         fire_haptic(ctx, CANOPUS_HAPTIC_TICK);
         return render(ctx, ui);
-    case EV_CYCLE_PRESET:
+    case EV_CYCLE_PRESET: {
+        const o65m_mvg_api_v1_t *mvg = o65m_mvg_discover_api(ctx);
         s_eng.preset_idx = (uint8_t)((s_eng.preset_idx + 1u) % BREATH_PRESET_COUNT);
         fire_haptic(ctx, CANOPUS_HAPTIC_TICK);
+        if (mvg && mvg->show_pill) (void)mvg->show_pill(preset_label(s_eng.preset_idx), 1400u);
         return render(ctx, ui);
+    }
     case EV_TOGGLE_HAPT:
         s_eng.haptic_on = s_eng.haptic_on ? 0u : 1u;
         fire_haptic(ctx, CANOPUS_HAPTIC_TICK);
@@ -493,6 +502,18 @@ static int32_t on_event(const struct canopus_context_v1 *ctx,
     case EV_START:
         start_session(ctx);
         return render(ctx, ui);
+    case EV_START_LIQUID: {
+        const o65m_mvg_api_v1_t *mvg = o65m_mvg_discover_api(ctx);
+        struct breath_preset_spec spec = breath_preset_spec_get(s_eng.preset_idx);
+        if (o65m_mvg_has_h4_viz(mvg)) {
+            fire_haptic(ctx, CANOPUS_HAPTIC_CLICK);
+            (void)mvg->show_breath_viz(spec.inhale_ms, spec.hold_ms, spec.exhale_ms,
+                                       breath_duration_minutes(s_eng.duration_idx) * 60u);
+            return CANOPUS_UI_OK;
+        }
+        start_session(ctx);
+        return render(ctx, ui);
+    }
     case EV_STOP:
     case EV_BACK_SETUP:
         stop_timer(ctx);

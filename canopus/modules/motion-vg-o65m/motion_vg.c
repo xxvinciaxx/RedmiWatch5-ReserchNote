@@ -24,7 +24,7 @@
 #include "motion_backdrop.h"
 
 #define MVG_MODULE_ID      "motion_vg"
-#define MVG_MODULE_VERSION "0.2.3"
+#define MVG_MODULE_VERSION "0.3.0"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -107,7 +107,7 @@
 #define MVG_STYLE_BG_COLOR             28u
 #define MVG_STYLE_BG_OPA               29u
 #define MVG_STYLE_TEXT_COLOR           88u
-#define MVG_MAX_DRAW_SLOTS             8u
+#define MVG_MAX_DRAW_SLOTS             16u
 
 #define MVG_LV_IMG_MAGIC               0x19u
 #define MVG_LV_CF_ARGB8888             0x10u
@@ -117,10 +117,18 @@
 #define EV_DEMO_LIQUID_PILL            501u
 #define EV_DEMO_MORPH_TOGGLES          502u
 #define EV_DEMO_DYNAMIC_TOAST          503u
+#define EV_DEMO_BREATH_VIZ             504u
 
 #define MVG_MODE_NONE                  0u
 #define MVG_MODE_LIQUID_PILL           1u
 #define MVG_MODE_MORPH_TOGGLES         2u
+#define MVG_MODE_BREATH_VIZ            3u
+#define MVG_MODE_GAUGE_VIZ             4u
+
+#define MVG_RGBA(r, g, b, a) \
+    (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(r))
+#define MVG_RGB_TO_BGRA(rgb, a) \
+    MVG_RGBA(((rgb) >> 16) & 0xFFu, ((rgb) >> 8) & 0xFFu, (rgb) & 0xFFu, (a))
 
 #define CALL_FW(type, addr) ((type)(uintptr_t)(addr))
 
@@ -216,6 +224,24 @@ typedef struct {
     /* Optional 108x128 frosted backdrop cache (55 KB) */
     uint8_t                          backdrop_bgra[O65M_FG_DEFAULT_W * O65M_FG_DEFAULT_H * 4u];
     uint32_t                         backdrop_valid;
+
+    /* HyperOS 4 Breath Visualizer state */
+    uint32_t                         br_inhale_ms;
+    uint32_t                         br_hold_ms;
+    uint32_t                         br_exhale_ms;
+    uint32_t                         br_total_ms;
+    uint32_t                         br_elapsed_ms;
+    uint32_t                         br_phase;        /* 0:inhale 1:hold 2:exhale 3:done */
+    uint32_t                         br_phase_ms;
+    uint32_t                         br_paused;
+    uint32_t                         br_last_sec_lbl;
+
+    /* HyperOS 4 Gauge / Telemetry Card state */
+    char                             gz_title[36];
+    uint32_t                         gz_hero_pct;
+    uint32_t                         gz_accent_bgra;
+    uint8_t                          gz_bars[4];
+    uint32_t                         gz_colors[4];
 
     /* QuickApp IPC timer */
     int32_t                          ipc_timer_id;
@@ -559,6 +585,11 @@ static uint32_t mvg_api_has_frosted_glass(void)
     return g_mvg.has_frosted;
 }
 
+static int32_t mvg_api_show_breath_viz(uint32_t inhale_ms, uint32_t hold_ms,
+                                       uint32_t exhale_ms, uint32_t total_sec);
+static int32_t mvg_api_show_gauge_viz(const char *title, uint32_t hero_pct, uint32_t accent_rgb,
+                                      const uint8_t bars_4[4], const uint32_t colors_rgb_4[4]);
+
 static const o65m_mvg_api_v1_t s_mvg_api_v1 = {
     O65M_MVG_ABI_MAGIC,
     O65M_MVG_ABI_VERSION,
@@ -568,6 +599,8 @@ static const o65m_mvg_api_v1_t s_mvg_api_v1 = {
     mvg_api_show_pill,
     mvg_api_get_last_frame_us,
     mvg_api_has_frosted_glass,
+    mvg_api_show_breath_viz,
+    mvg_api_show_gauge_viz,
 };
 
 static void mvg_publish_abi(void)
@@ -684,6 +717,123 @@ static void mvg_render_frame(void)
         failed |= mvg_api_draw_vmot(&g_mvg.gpu_buf, s_vmot_star_badge,
                                 (uint32_t)sizeof(s_vmot_star_badge), t2v,
                                 &m, 0xFFFFFFFFu, VG_LITE_BLEND_SRC_OVER);
+    } else if (g_mvg.demo_mode == MVG_MODE_BREATH_VIZ) {
+        /* HyperOS 4 Liquid Breathing Lotus: 3 concentric breathing halos + glowing core + .vmot star */
+        float e = g_mvg.sp_expand.value;
+        float shimmer = g_mvg.sp_morph0.value;
+        float e_clamped = e < 0.0f ? 0.0f : (e > 1.0f ? 1.0f : e);
+        uint32_t c_outer, c_mid, c_inner, c_core;
+        float d1, d2, d3, dc, cx, cy, sc;
+
+        if (g_mvg.br_phase == 1u) {
+            c_outer = o65m_mvg_lerp_color(MVG_RGBA(0x2C, 0xE6, 0xD2, 0x38), MVG_RGBA(0x52, 0xB6, 0xFF, 0x48), shimmer);
+            c_mid   = MVG_RGBA(0x52, 0xB6, 0xFF, 0x62);
+            c_inner = MVG_RGBA(0x74, 0xCC, 0xFF, 0x92);
+            c_core  = MVG_RGBA(0xB8, 0xEA, 0xFF, 0xDC);
+        } else if (g_mvg.br_phase == 2u) {
+            c_outer = MVG_RGBA(0x32, 0xD5, 0x83, 0x3A);
+            c_mid   = MVG_RGBA(0x2C, 0xE6, 0xD2, 0x58);
+            c_inner = MVG_RGBA(0x52, 0xE8, 0xB0, 0x88);
+            c_core  = MVG_RGBA(0xC2, 0xFF, 0xE4, 0xD4);
+        } else {
+            c_outer = MVG_RGBA(0x2C, 0xE6, 0xD2, 0x40);
+            c_mid   = MVG_RGBA(0x38, 0xD4, 0xEC, 0x60);
+            c_inner = MVG_RGBA(0x5A, 0xE4, 0xFF, 0x90);
+            c_core  = MVG_RGBA(0xD4, 0xFF, 0xFA, 0xDC);
+        }
+
+        d1 = 104.0f + e_clamped * 156.0f;
+        d2 = 82.0f  + e_clamped * 116.0f;
+        d3 = 60.0f  + e_clamped * 78.0f;
+        dc = 42.0f  + e_clamped * 36.0f;
+        cx = (float)MVG_CANVAS_W * 0.5f;
+        cy = (float)MVG_CANVAS_H * 0.5f;
+
+        /* Outer liquid halo */
+        failed |= mvg_api_draw_capsule(&g_mvg.gpu_buf, cx - d1 * 0.5f, cy - d1 * 0.5f,
+                                       d1, d1, d1 * 0.5f, c_outer, VG_LITE_BLEND_SRC_OVER);
+        /* Mid breathing ring */
+        failed |= mvg_api_draw_capsule(&g_mvg.gpu_buf, cx - d2 * 0.5f, cy - d2 * 0.5f,
+                                       d2, d2, d2 * 0.5f, c_mid, VG_LITE_BLEND_SRC_OVER);
+        /* Inner glass petal */
+        failed |= mvg_api_draw_capsule(&g_mvg.gpu_buf, cx - d3 * 0.5f, cy - d3 * 0.5f,
+                                       d3, d3, d3 * 0.5f, c_inner, VG_LITE_BLEND_SRC_OVER);
+        /* Luminous core */
+        failed |= mvg_api_draw_capsule(&g_mvg.gpu_buf, cx - dc * 0.5f, cy - dc * 0.5f,
+                                       dc, dc, dc * 0.5f, c_core, VG_LITE_BLEND_SRC_OVER);
+        /* Top specular arc highlight */
+        failed |= mvg_api_draw_capsule(&g_mvg.gpu_buf, cx - d2 * 0.24f, cy - d2 * 0.5f + 5.0f,
+                                       d2 * 0.48f, 4.0f, 2.0f,
+                                       MVG_RGBA(0xFF, 0xFF, 0xFF, 0x70), VG_LITE_BLEND_SRC_OVER);
+        /* Center morphing .vmot star emblem */
+        sc = 0.34f + e_clamped * 0.34f;
+        mvg_mat_translate_scale(&m, cx - 50.0f * sc, cy - 50.0f * sc, sc, sc);
+        failed |= mvg_api_draw_vmot(&g_mvg.gpu_buf, s_vmot_star_badge,
+                                    (uint32_t)sizeof(s_vmot_star_badge), e_clamped,
+                                    &m, 0xFFFFFFFFu, VG_LITE_BLEND_SRC_OVER);
+    } else if (g_mvg.demo_mode == MVG_MODE_GAUGE_VIZ) {
+        /* HyperOS 4 Liquid Glass Telemetry Card: hero bar + 4 spring-staggered distribution bars */
+        float e = g_mvg.sp_expand.value;
+        float e0 = e < 0.0f ? 0.0f : (e > 1.15f ? 1.15f : e);
+        float b_anim[4];
+        float card_w = 248.0f + (e0 - 1.0f) * 16.0f;
+        float card_h = 248.0f + (e0 - 1.0f) * 16.0f;
+        float card_x = ((float)MVG_CANVAS_W - card_w) * 0.5f;
+        float card_y = ((float)MVG_CANVAS_H - card_h) * 0.5f;
+        float track_x = card_x + 22.0f;
+        float track_w = card_w - 44.0f;
+        float hero_fill;
+        uint32_t i;
+
+        b_anim[0] = g_mvg.sp_morph0.value;
+        b_anim[1] = g_mvg.sp_morph1.value;
+        b_anim[2] = g_mvg.sp_morph2.value;
+        b_anim[3] = g_mvg.sp_expand.value;
+
+        /* Outer specular rim & translucent glass card */
+        failed |= mvg_api_draw_capsule(&g_mvg.gpu_buf, card_x - 2.0f, card_y - 2.0f,
+                                       card_w + 4.0f, card_h + 4.0f, 38.0f,
+                                       MVG_RGBA(0xD8, 0xEC, 0xFF, 0x60), VG_LITE_BLEND_SRC_OVER);
+        failed |= mvg_api_draw_capsule(&g_mvg.gpu_buf, card_x, card_y,
+                                       card_w, card_h, 36.0f,
+                                       g_mvg.backdrop_img ? MVG_RGBA(0x14, 0x1E, 0x2E, 0x90)
+                                                          : MVG_RGBA(0x14, 0x1E, 0x2E, 0xD8),
+                                       VG_LITE_BLEND_SRC_OVER);
+        /* Top specular catchlight */
+        failed |= mvg_api_draw_capsule(&g_mvg.gpu_buf, card_x + 48.0f, card_y + 4.0f,
+                                       card_w - 96.0f, 3.0f, 1.5f,
+                                       MVG_RGBA(0xFF, 0xFF, 0xFF, 0x6A), VG_LITE_BLEND_SRC_OVER);
+
+        /* Hero gauge capsule (top) */
+        failed |= mvg_api_draw_capsule(&g_mvg.gpu_buf, track_x, card_y + 28.0f,
+                                       track_w, 34.0f, 17.0f,
+                                       MVG_RGBA(0xFF, 0xFF, 0xFF, 0x24), VG_LITE_BLEND_SRC_OVER);
+        hero_fill = track_w * ((float)g_mvg.gz_hero_pct * 0.01f) * (e0 > 1.0f ? 1.0f : e0);
+        if (hero_fill < 20.0f && g_mvg.gz_hero_pct > 0u) hero_fill = 20.0f;
+        if (hero_fill > track_w) hero_fill = track_w;
+        if (hero_fill >= 6.0f) {
+            failed |= mvg_api_draw_capsule(&g_mvg.gpu_buf, track_x, card_y + 28.0f,
+                                           hero_fill, 34.0f, 17.0f,
+                                           g_mvg.gz_accent_bgra, VG_LITE_BLEND_SRC_OVER);
+        }
+
+        /* 4 distribution bars */
+        for (i = 0u; i < 4u; i++) {
+            float by = card_y + 84.0f + (float)i * 36.0f;
+            float a = b_anim[i] < 0.0f ? 0.0f : (b_anim[i] > 1.05f ? 1.05f : b_anim[i]);
+            float bw = track_w * ((float)g_mvg.gz_bars[i] * 0.01f) * a;
+            if (bw < 14.0f && g_mvg.gz_bars[i] > 0u) bw = 14.0f;
+            if (bw > track_w) bw = track_w;
+
+            failed |= mvg_api_draw_capsule(&g_mvg.gpu_buf, track_x, by,
+                                           track_w, 20.0f, 10.0f,
+                                           MVG_RGBA(0xFF, 0xFF, 0xFF, 0x1C), VG_LITE_BLEND_SRC_OVER);
+            if (bw >= 6.0f) {
+                failed |= mvg_api_draw_capsule(&g_mvg.gpu_buf, track_x, by,
+                                               bw, 20.0f, 10.0f,
+                                               g_mvg.gz_colors[i], VG_LITE_BLEND_SRC_OVER);
+            }
+        }
     }
 
 finish:
@@ -731,17 +881,105 @@ static void mvg_close_demo(void)
     g_mvg.demo_mode = MVG_MODE_NONE;
 }
 
+static void mvg_breath_update_label(void)
+{
+    static char b_lbl[56];
+    uint32_t rem_s, pos;
+    const char *ph_str;
+    if (!g_mvg.overlay_lbl) return;
+    if (g_mvg.br_phase == 3u) {
+        CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.overlay_lbl, "呼吸完成 | 关闭");
+        return;
+    }
+    if (g_mvg.br_paused) {
+        CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.overlay_lbl, "已暂停 · 点击继续 | 关闭");
+        return;
+    }
+    rem_s = (g_mvg.br_elapsed_ms < g_mvg.br_total_ms)
+          ? ((g_mvg.br_total_ms - g_mvg.br_elapsed_ms + 999u) / 1000u) : 0u;
+    ph_str = (g_mvg.br_phase == 0u) ? "慢慢吸气 " :
+             (g_mvg.br_phase == 1u) ? "轻柔屏息 " : "缓缓呼气 ";
+    pos = mvg_append_str(b_lbl, 0u, sizeof(b_lbl), ph_str);
+    pos = mvg_append_u32(b_lbl, pos, sizeof(b_lbl), rem_s);
+    (void)mvg_append_str(b_lbl, pos, sizeof(b_lbl), "s | 关闭");
+    CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.overlay_lbl, b_lbl);
+}
+
+static void mvg_fire_haptic(uint32_t preset)
+{
+    if (g_mvg.ctx && g_mvg.ctx->haptics && g_mvg.ctx->haptics->vibrate_preset) {
+        (void)g_mvg.ctx->haptics->vibrate_preset(g_mvg.ctx, preset);
+    }
+}
+
 static void mvg_demo_tick(void *timer)
 {
     uint32_t now = mvg_now_ms();
+    uint32_t dt_ms = 16u;
     float dt = 0.016f;
     int busy = 0;
 
     (void)timer;
     if (now != g_mvg.last_tick_ms) {
-        dt = (float)(now - g_mvg.last_tick_ms) * 0.001f;
+        dt_ms = now - g_mvg.last_tick_ms;
+        if (dt_ms > 100u) dt_ms = 100u;
+        dt = (float)dt_ms * 0.001f;
     }
     g_mvg.last_tick_ms = now;
+
+    if (g_mvg.demo_mode == MVG_MODE_BREATH_VIZ && !g_mvg.br_paused && g_mvg.br_phase < 3u) {
+        uint32_t ph_dur = (g_mvg.br_phase == 0u) ? g_mvg.br_inhale_ms :
+                          (g_mvg.br_phase == 1u) ? g_mvg.br_hold_ms : g_mvg.br_exhale_ms;
+        uint32_t rem_s;
+        float target_e = 0.0f;
+
+        g_mvg.br_elapsed_ms += dt_ms;
+        g_mvg.br_phase_ms   += dt_ms;
+
+        if (g_mvg.br_elapsed_ms >= g_mvg.br_total_ms) {
+            g_mvg.br_phase = 3u;
+            o65m_spring_retarget(&g_mvg.sp_expand, 0.5f);
+            mvg_fire_haptic(CANOPUS_HAPTIC_DOUBLE_CLICK);
+            mvg_breath_update_label();
+        } else {
+            if (ph_dur > 0u && g_mvg.br_phase_ms >= ph_dur) {
+                g_mvg.br_phase_ms -= ph_dur;
+                if (g_mvg.br_phase == 0u) {
+                    g_mvg.br_phase = (g_mvg.br_hold_ms > 0u) ? 1u : 2u;
+                    mvg_fire_haptic(CANOPUS_HAPTIC_TICK);
+                } else if (g_mvg.br_phase == 1u) {
+                    g_mvg.br_phase = 2u;
+                    mvg_fire_haptic(CANOPUS_HAPTIC_TICK);
+                } else {
+                    g_mvg.br_phase = 0u;
+                    mvg_fire_haptic(CANOPUS_HAPTIC_CLICK);
+                }
+                g_mvg.br_last_sec_lbl = 0xFFFFFFFFu;
+                ph_dur = (g_mvg.br_phase == 0u) ? g_mvg.br_inhale_ms :
+                         (g_mvg.br_phase == 1u) ? g_mvg.br_hold_ms : g_mvg.br_exhale_ms;
+            }
+            if (g_mvg.br_phase == 0u && ph_dur > 0u) {
+                target_e = (float)g_mvg.br_phase_ms / (float)ph_dur;
+                o65m_spring_retarget(&g_mvg.sp_morph0, 0.0f);
+            } else if (g_mvg.br_phase == 1u) {
+                target_e = 1.0f;
+                o65m_spring_retarget(&g_mvg.sp_morph0, 1.0f);
+            } else if (ph_dur > 0u) {
+                target_e = 1.0f - (float)g_mvg.br_phase_ms / (float)ph_dur;
+                o65m_spring_retarget(&g_mvg.sp_morph0, 0.0f);
+            }
+            if (target_e < 0.0f) target_e = 0.0f;
+            if (target_e > 1.0f) target_e = 1.0f;
+            o65m_spring_retarget(&g_mvg.sp_expand, target_e);
+
+            rem_s = (g_mvg.br_total_ms - g_mvg.br_elapsed_ms + 999u) / 1000u;
+            if (rem_s != g_mvg.br_last_sec_lbl) {
+                g_mvg.br_last_sec_lbl = rem_s;
+                mvg_breath_update_label();
+            }
+            busy = 1;
+        }
+    }
 
     busy |= o65m_spring_step(&g_mvg.sp_expand, dt);
     busy |= o65m_spring_step(&g_mvg.sp_morph0, dt);
@@ -771,6 +1009,37 @@ static void mvg_on_canvas_tap(void *event)
     if (CALL_FW(fn_lv_event_get_code_t, FW_LV_EVENT_GET_CODE)(event) != MVG_EVENT_CLICKED) return;
 
     if (g_mvg.draw_errors) { mvg_close_demo(); return; }
+
+    if (g_mvg.demo_mode == MVG_MODE_BREATH_VIZ) {
+        if (g_mvg.br_phase == 3u) {
+            g_mvg.br_elapsed_ms = 0u;
+            g_mvg.br_phase      = 0u;
+            g_mvg.br_phase_ms   = 0u;
+            g_mvg.br_paused     = 0u;
+        } else {
+            g_mvg.br_paused = g_mvg.br_paused ? 0u : 1u;
+        }
+        g_mvg.br_last_sec_lbl = 0xFFFFFFFFu;
+        mvg_breath_update_label();
+        if (!mvg_wake_demo()) mvg_close_demo();
+        return;
+    }
+    if (g_mvg.demo_mode == MVG_MODE_GAUGE_VIZ) {
+        /* Replay spring bloom with interruptible impulse velocity */
+        g_mvg.sp_expand.value = 0.08f;
+        g_mvg.sp_morph0.value = 0.0f;
+        g_mvg.sp_morph1.value = 0.0f;
+        g_mvg.sp_morph2.value = 0.0f;
+        o65m_spring_retarget(&g_mvg.sp_expand, 1.0f);
+        o65m_spring_retarget(&g_mvg.sp_morph0, 1.0f);
+        o65m_spring_retarget(&g_mvg.sp_morph1, 1.0f);
+        o65m_spring_retarget(&g_mvg.sp_morph2, 1.0f);
+        o65m_spring_impulse(&g_mvg.sp_morph0, 2.0f);
+        o65m_spring_impulse(&g_mvg.sp_morph1, 1.4f);
+        o65m_spring_impulse(&g_mvg.sp_morph2, 0.8f);
+        if (!mvg_wake_demo()) mvg_close_demo();
+        return;
+    }
 
     /* Interruptible spring retarget: preserves current velocity with zero jump! */
     g_mvg.toggled = g_mvg.toggled ? 0u : 1u;
@@ -958,6 +1227,66 @@ static void mvg_open_demo(uint32_t mode)
     }
 }
 
+static int32_t mvg_api_show_breath_viz(uint32_t inhale_ms, uint32_t hold_ms,
+                                       uint32_t exhale_ms, uint32_t total_sec)
+{
+    if (inhale_ms < 1000u) inhale_ms = 4000u;
+    if (exhale_ms < 1000u) exhale_ms = 4000u;
+    if (total_sec < 10u)   total_sec = 60u;
+
+    g_mvg.br_inhale_ms    = inhale_ms;
+    g_mvg.br_hold_ms      = hold_ms;
+    g_mvg.br_exhale_ms    = exhale_ms;
+    g_mvg.br_total_ms     = total_sec * 1000u;
+    g_mvg.br_elapsed_ms   = 0u;
+    g_mvg.br_phase        = 0u;
+    g_mvg.br_phase_ms     = 0u;
+    g_mvg.br_paused       = 0u;
+    g_mvg.br_last_sec_lbl = 0xFFFFFFFFu;
+
+    mvg_open_demo(MVG_MODE_BREATH_VIZ);
+    if (!g_mvg.overlay_root || g_mvg.draw_errors) return -1;
+
+    o65m_spring_init(&g_mvg.sp_expand, 0.0f, O65M_SPRING_SMOOTH);
+    o65m_spring_init(&g_mvg.sp_morph0, 0.0f, O65M_SPRING_SMOOTH);
+    mvg_fire_haptic(CANOPUS_HAPTIC_CLICK);
+    mvg_breath_update_label();
+    return 0;
+}
+
+static int32_t mvg_api_show_gauge_viz(const char *title, uint32_t hero_pct, uint32_t accent_rgb,
+                                      const uint8_t bars_4[4], const uint32_t colors_rgb_4[4])
+{
+    uint32_t i, pos;
+    static char g_lbl[48];
+
+    if (hero_pct > 100u) hero_pct = 100u;
+    g_mvg.gz_hero_pct    = hero_pct;
+    g_mvg.gz_accent_bgra = MVG_RGB_TO_BGRA(accent_rgb, 0xECu);
+    (void)mvg_append_str(g_mvg.gz_title, 0u, sizeof(g_mvg.gz_title),
+                         (title && title[0]) ? title : "HyperOS 4");
+    for (i = 0u; i < 4u; i++) {
+        uint8_t v = bars_4 ? bars_4[i] : 0u;
+        uint32_t rgb = colors_rgb_4 ? colors_rgb_4[i] : accent_rgb;
+        if (v > 100u) v = 100u;
+        g_mvg.gz_bars[i]   = v;
+        g_mvg.gz_colors[i] = MVG_RGB_TO_BGRA(rgb, 0xE6u);
+    }
+
+    mvg_open_demo(MVG_MODE_GAUGE_VIZ);
+    if (!g_mvg.overlay_root || g_mvg.draw_errors) return -1;
+
+    o65m_spring_impulse(&g_mvg.sp_morph0, 2.2f);
+    o65m_spring_impulse(&g_mvg.sp_morph1, 1.5f);
+    o65m_spring_impulse(&g_mvg.sp_morph2, 0.9f);
+    if (g_mvg.overlay_lbl) {
+        pos = mvg_append_str(g_lbl, 0u, sizeof(g_lbl), g_mvg.gz_title);
+        (void)mvg_append_str(g_lbl, pos, sizeof(g_lbl), " | 关闭");
+        CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.overlay_lbl, g_lbl);
+    }
+    return 0;
+}
+
 /* --------------------------------------------------------------------------
  * QuickApp File IPC Bridge (/tmp/motion_req.txt -> /tmp/motion_status.json)
  * Syntax: pill ms=2500 text=心率广播已开启
@@ -1070,7 +1399,7 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_section_props_v1 sec = {
-            sizeof(sec), "硬件矢量 + 弹簧物理 v0.2", mvg_strlen("硬件矢量 + 弹簧物理 v0.2")
+            sizeof(sec), "硬件矢量 + 弹簧物理 v0.3", mvg_strlen("硬件矢量 + 弹簧物理 v0.3")
         };
         rc = ctx->ui->section(tree, 10u, &sec);
     }
@@ -1114,6 +1443,15 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
         };
         rc = ctx->ui->action_row(tree, 14u, &a3);
     }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 a4 = {
+            sizeof(a4),
+            "HyperOS 4 液态呼吸光环", mvg_strlen("HyperOS 4 液态呼吸光环"),
+            "60fps 硬件光环 + 呼吸H4/压力H4/睡眠H4共享引擎", mvg_strlen("60fps 硬件光环 + 呼吸H4/压力H4/睡眠H4共享引擎"),
+            EV_DEMO_BREATH_VIZ, 1u
+        };
+        rc = ctx->ui->action_row(tree, 16u, &a4);
+    }
 
     if (rc == CANOPUS_UI_OK) rc = ctx->ui->end(tree);
     if (rc == CANOPUS_UI_OK) rc = ctx->ui->end(tree);
@@ -1149,6 +1487,8 @@ static int32_t ui_on_event(const struct canopus_context_v1 *ctx,
         mvg_open_demo(MVG_MODE_MORPH_TOGGLES);
     } else if (event->event_id == EV_DEMO_DYNAMIC_TOAST) {
         (void)mvg_api_show_pill("VelaMotion", 2400u);
+    } else if (event->event_id == EV_DEMO_BREATH_VIZ) {
+        (void)mvg_api_show_breath_viz(4000u, 0u, 4000u, 60u);
     }
     return render_ui(ctx, ui);
 }

@@ -15,9 +15,11 @@
 #include "../../h4_health_ui.h"
 #include "canopus_target_config.h"
 #include "pressure_parser.h"
+#define O65M_MVG_CLIENT_ONLY 1
+#include "../../motion-vg-o65m/o65m_motion_vg.h"
 
 #define PRESSURE_H4_MODULE_ID      "pressure_h4"
-#define PRESSURE_H4_MODULE_VERSION "1.1.0"
+#define PRESSURE_H4_MODULE_VERSION "1.2.0"
 
 /* Verified NuttX VFS open() flag on o65m (NOT Linux). */
 #define NUTTX_O_RDONLY 0x0001
@@ -32,7 +34,8 @@
 #define PATH_RES_SEVERE   "/data/canopus/m.pressure_h4/tier_severe.bin"
 #define PATH_RES_NODATA   "/data/canopus/m.pressure_h4/pressure_nodata.bin"
 
-#define EV_REFRESH 2001u
+#define EV_REFRESH     2001u
+#define EV_LIQUID_CARD 2002u
 
 /* HyperOS 4 4-Tier Stress Palette */
 #define H4_RGB_RELAX    0x2ED573u
@@ -343,6 +346,14 @@ static int32_t render(const struct canopus_context_v1 *ctx,
         };
         rc = ctx->ui->section(tree, 16u, &sec);
     }
+    if (rc == CANOPUS_UI_OK && o65m_mvg_has_h4_viz(o65m_mvg_discover_api(ctx))) {
+        struct canopus_ui_action_row_props_v1 viz = {
+            sizeof(viz), "液态压力动效卡 (60fps)", str_len("液态压力动效卡 (60fps)"),
+            "VG-Lite 硬件弹簧分布图", str_len("VG-Lite 硬件弹簧分布图"),
+            EV_LIQUID_CARD, 1u
+        };
+        rc = ctx->ui->action_row(tree, 18u, &viz);
+    }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_action_row_props_v1 act = {
             sizeof(act), "刷新压力数据", str_len("刷新压力数据"),
@@ -373,11 +384,44 @@ static int32_t on_event(const struct canopus_context_v1 *ctx,
                         void *user_data)
 {
     (void)user_data;
+    if (event->type == CANOPUS_UI_EVENT_ACTIVATE && event->event_id == EV_LIQUID_CARD) {
+        const o65m_mvg_api_v1_t *mvg = o65m_mvg_discover_api(ctx);
+        if (o65m_mvg_has_h4_viz(mvg)) {
+            uint8_t bars[4];
+            uint32_t cols[4];
+            char ttl[32];
+            uint32_t pos = 0u;
+            bars[0] = s_pr.has_dist ? s_pr.relax_pct    : 40u;
+            bars[1] = s_pr.has_dist ? s_pr.mild_pct     : 35u;
+            bars[2] = s_pr.has_dist ? s_pr.moderate_pct : 18u;
+            bars[3] = s_pr.has_dist ? s_pr.severe_pct   : 7u;
+            cols[0] = H4_RGB_RELAX;
+            cols[1] = H4_RGB_MILD;
+            cols[2] = H4_RGB_MODERATE;
+            cols[3] = H4_RGB_SEVERE;
+            pos = append_str(ttl, pos, sizeof(ttl), "压力 ");
+            if (s_pr.has_detail) {
+                pos = append_u32(ttl, pos, sizeof(ttl), (uint32_t)s_pr.latest);
+                pos = append_str(ttl, pos, sizeof(ttl), " ");
+                (void)append_str(ttl, pos, sizeof(ttl), tier_name(s_pr.tier));
+            } else {
+                (void)append_str(ttl, pos, sizeof(ttl), "演示");
+            }
+            if (ctx->haptics != 0 && ctx->haptics->vibrate_preset != 0) {
+                (void)ctx->haptics->vibrate_preset(ctx, CANOPUS_HAPTIC_CLICK);
+            }
+            (void)mvg->show_gauge_viz(ttl, s_pr.has_detail ? (uint32_t)s_pr.latest : 42u,
+                                      tier_rgb(s_pr.tier), bars, cols);
+        }
+        return CANOPUS_UI_OK;
+    }
     if (event->type == CANOPUS_UI_EVENT_ACTIVATE && event->event_id == EV_REFRESH) {
+        const o65m_mvg_api_v1_t *mvg = o65m_mvg_discover_api(ctx);
         if (ctx->haptics != 0 && ctx->haptics->vibrate_preset != 0) {
             (void)ctx->haptics->vibrate_preset(ctx, CANOPUS_HAPTIC_CLICK);
         }
         refresh_pressure_data();
+        if (mvg && mvg->show_pill) (void)mvg->show_pill("压力数据已刷新", 1500u);
         return render(ctx, ui);
     }
     return CANOPUS_UI_OK;
