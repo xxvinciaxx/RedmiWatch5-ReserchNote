@@ -207,6 +207,37 @@ static uint32_t nb_append_json_escaped(char *dst, uint32_t pos, uint32_t cap, co
     return pos;
 }
 
+/* Pure 32-bit-register 64-bit / 10 (zero __aeabi_uldivmod/__aeabi_llsl/__aeabi_llsr) */
+static uint64_t nb_u64_div10(uint64_t n, uint32_t *rem_out)
+{
+    uint32_t hi = (uint32_t)(n >> 32);
+    uint32_t lo = (uint32_t)n;
+    uint32_t q_hi = 0u;
+    uint32_t q_lo = 0u;
+    uint32_t r = 0u;
+    int i;
+    for (i = 0; i < 32; i++) {
+        r = (r << 1) | (hi >> 31);
+        hi <<= 1;
+        q_hi <<= 1;
+        if (r >= 10u) {
+            r -= 10u;
+            q_hi |= 1u;
+        }
+    }
+    for (i = 0; i < 32; i++) {
+        r = (r << 1) | (lo >> 31);
+        lo <<= 1;
+        q_lo <<= 1;
+        if (r >= 10u) {
+            r -= 10u;
+            q_lo |= 1u;
+        }
+    }
+    if (rem_out) *rem_out = r;
+    return ((uint64_t)q_hi << 32) | (uint64_t)q_lo;
+}
+
 static uint32_t nb_append_i64(char *dst, uint32_t pos, uint32_t cap, int64_t v)
 {
     char tmp[24];
@@ -219,8 +250,9 @@ static uint32_t nb_append_i64(char *dst, uint32_t pos, uint32_t cap, int64_t v)
         uv = (uint64_t)v;
     }
     do {
-        tmp[len++] = (char)('0' + (uv % 10u));
-        uv /= 10u;
+        uint32_t rem = 0u;
+        uv = nb_u64_div10(uv, &rem);
+        tmp[len++] = (char)('0' + rem);
     } while (uv > 0u && len < sizeof(tmp));
     while (len > 0u && pos + 1u < cap) {
         dst[pos++] = tmp[--len];
@@ -232,10 +264,14 @@ static uint32_t nb_append_i64(char *dst, uint32_t pos, uint32_t cap, int64_t v)
 static void nb_format_hms(char *dst, uint32_t cap, int64_t secs)
 {
     uint32_t pos = 0u;
-    uint64_t s = (secs < 0) ? 0u : (uint64_t)secs;
-    uint64_t h = s / 3600u;
-    uint64_t m = (s % 3600u) / 60u;
-    uint64_t r = s % 60u;
+    uint32_t s;
+    uint32_t h, m, r;
+    if (secs <= 0) s = 0u;
+    else if (secs > 359999) s = 359999u;
+    else s = (uint32_t)secs;
+    h = s / 3600u;
+    m = (s % 3600u) / 60u;
+    r = s % 60u;
     if (h > 0u) {
         if (h < 10u) pos = nb_append_str(dst, pos, cap, "0");
         pos = nb_append_i64(dst, pos, cap, (int64_t)h);
