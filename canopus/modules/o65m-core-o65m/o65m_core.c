@@ -360,7 +360,7 @@ static int32_t core_ui_on_event(const struct canopus_context_v1 *ctx,
             mvg_uorb_open_all();
         }
     } else if (event->event_id == CORE_EV_DEMO_MORPH) {
-        mvg_open_demo(0u);
+        mvg_open_demo(MVG_MODE_LIQUID_PILL);
     } else if (event->event_id == CORE_EV_CLEAR_NOTIFY) {
         nb_subsys_clear_all();
     } else if (event->event_id == CORE_EV_REFRESH_HRV) {

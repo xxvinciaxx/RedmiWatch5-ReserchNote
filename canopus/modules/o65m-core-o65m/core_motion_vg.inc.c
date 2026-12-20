@@ -144,7 +144,7 @@ typedef void  (*fn_lv_label_set_text_t)(void *, const char *);
 typedef uint32_t (*fn_lv_event_get_code_t)(void *);
 typedef void *(*fn_lv_timer_create_t)(void (*)(void *), uint32_t, void *);
 typedef void  (*fn_lv_timer_del_t)(void *);
-typedef void  (*fn_lvx_style_apply_t)(void *, const void *);
+typedef void  (*fn_lvx_style_apply_t)(void *, const void *, uint32_t, uint32_t);
 
 typedef struct {
     uint32_t magic : 8;
@@ -861,7 +861,7 @@ static int32_t mvg_show_island(const char *title, const char *subtitle,
     lbl = CALL_FW(fn_lv_label_create_t, FW_LV_LABEL_CREATE)(inner, (const void *)0);
     if (!lbl) { mvg_close_pill(); return -4; }
     g_mvg.pill_label = lbl;
-    CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(lbl, (const void *)(uintptr_t)CORE_STYLE_CJK_24);
+    CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(lbl, (const void *)(uintptr_t)CORE_STYLE_CJK_24, 255u, 0u);
     CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(lbl, MVG_STYLE_TEXT_COLOR, 0xFFFFFFu, 0u);
     CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(lbl, g_mvg.pill_title_buf);
 
@@ -869,7 +869,7 @@ static int32_t mvg_show_island(const char *title, const char *subtitle,
     sub = CALL_FW(fn_lv_label_create_t, FW_LV_LABEL_CREATE)(inner, (const void *)0);
     if (sub) {
         g_mvg.pill_sub_label = sub;
-        CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(sub, (const void *)(uintptr_t)CORE_STYLE_CJK_24);
+        CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(sub, (const void *)(uintptr_t)CORE_STYLE_CJK_24, 255u, 0u);
         CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(sub, MVG_STYLE_TEXT_COLOR, 0xA6B4C8u, 0u);
         CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(sub, g_mvg.pill_sub_buf);
         mvg_obj_set_visible(sub, 0);
@@ -912,7 +912,7 @@ static int32_t mvg_show_island(const char *title, const char *subtitle,
         bpri_lbl = CALL_FW(fn_lv_label_create_t, FW_LV_LABEL_CREATE)(bpri, (const void *)0);
         if (bpri_lbl) {
             g_mvg.pill_btn_pri_lbl = bpri_lbl;
-            CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(bpri_lbl, (const void *)(uintptr_t)CORE_STYLE_CJK_24);
+            CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(bpri_lbl, (const void *)(uintptr_t)CORE_STYLE_CJK_24, 255u, 0u);
             CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bpri_lbl, MVG_STYLE_TEXT_COLOR, 0xFFFFFFu, 0u);
             CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(bpri_lbl, cb ? "打开" : "收起");
             CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bpri_lbl, MVG_ALIGN_CENTER, 0, 0);
@@ -935,7 +935,7 @@ static int32_t mvg_show_island(const char *title, const char *subtitle,
         bcls_lbl = CALL_FW(fn_lv_label_create_t, FW_LV_LABEL_CREATE)(bcls, (const void *)0);
         if (bcls_lbl) {
             g_mvg.pill_btn_cls_lbl = bcls_lbl;
-            CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(bcls_lbl, (const void *)(uintptr_t)CORE_STYLE_CJK_24);
+            CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(bcls_lbl, (const void *)(uintptr_t)CORE_STYLE_CJK_24, 255u, 0u);
             CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bcls_lbl, MVG_STYLE_TEXT_COLOR, 0xD0DCE8u, 0u);
             CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(bcls_lbl, "关闭");
             CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bcls_lbl, MVG_ALIGN_CENTER, 0, 0);
@@ -1624,7 +1624,7 @@ static void mvg_open_demo(uint32_t mode)
         if (lbl) {
             g_mvg.overlay_lbl = lbl;
             CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(
-                lbl, (const void *)(uintptr_t)CORE_STYLE_CJK_24);
+                lbl, (const void *)(uintptr_t)CORE_STYLE_CJK_24, 255u, 0u);
             CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
                 lbl, MVG_STYLE_TEXT_COLOR, 0xFFFFFFu, 0u);
             CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(lbl, "Tap shape | Close");

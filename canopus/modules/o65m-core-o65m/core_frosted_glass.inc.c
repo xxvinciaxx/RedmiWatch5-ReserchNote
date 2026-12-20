@@ -189,7 +189,7 @@ typedef void  (*fn_lv_image_set_src_t)(void *, const void *);
 typedef void *(*fn_lv_label_create_t)(void *, const void *);
 typedef void  (*fn_lv_label_set_text_t)(void *, const char *);
 typedef uint32_t (*fn_lv_event_get_code_t)(void *);
-typedef void  (*fn_lvx_style_apply_t)(void *, const void *);
+typedef void  (*fn_lvx_style_apply_t)(void *, const void *, uint32_t, uint32_t);
 
 #define FG_MAX_HANDLES 4u
 
@@ -1006,7 +1006,7 @@ static void fg_open_preview(void)
             pos = fg_append_u32(info, pos, sizeof(info), g_fg.radius);
             (void)fg_append_str(info, pos, sizeof(info), " | Tap close");
             CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(
-                lbl, (const void *)(uintptr_t)CORE_STYLE_CJK_24);
+                lbl, (const void *)(uintptr_t)CORE_STYLE_CJK_24, 255u, 0u);
             CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
                 lbl, FG_STYLE_TEXT_COLOR, 0xFFFFFFu, 0u);
             CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(lbl, info);
