@@ -84,6 +84,8 @@ struct screen_ev_s {
 
 #define CMD_INSTALL       2u
 #define CMD_ENABLE        3u
+#define CMD_DISABLE       4u
+#define CMD_REMOVE        5u
 #define CMD_ACTIVATE      11u
 #define CMD_NATIVE_STAGE  13u
 
@@ -797,6 +799,38 @@ static void process_probe_cmd(const char *cur) {
     write_status_json("", "", 1, 0, "probed");
 }
 
+
+/* Best-effort disable + remove of a conflicting module via CPC2 (verified from supervisor op_disable=4 / op_remove=5). */
+static void remove_conflicting_module(const char *old_id) {
+    int idx = find_installed_idx(old_id);
+    int on_disk = module_exists_on_disk(old_id);
+    if (idx < 0 && !on_disk) return;
+
+    uint32_t old_len = c_strlen(old_id);
+    log_str("store_bridge: auto-removing conflicting module ");
+    log_str(old_id);
+    log_str("\n");
+    (void)send_cpc2_raw(CMD_DISABLE, old_id, old_len);
+    (void)send_cpc2_raw(CMD_REMOVE, old_id, old_len);
+
+    if (idx >= 0) {
+        g_installed[idx].used = 0;
+        save_installed_db();
+    }
+}
+
+static void cleanup_conflicting_modules(const char *installing_id) {
+    if (c_streq(installing_id, "o65m_core")) {
+        remove_conflicting_module("frosted_glass");
+        remove_conflicting_module("motion_vg");
+        remove_conflicting_module("notify_bridge");
+    } else if (c_streq(installing_id, "frosted_glass") ||
+               c_streq(installing_id, "motion_vg") ||
+               c_streq(installing_id, "notify_bridge")) {
+        remove_conflicting_module("o65m_core");
+    }
+}
+
 static void process_install_cmd(void) {
     int fd = open(CMD_PATH, O_RDONLY, NULL);
     if (fd < 0) return;
@@ -866,6 +900,9 @@ static void process_install_cmd(void) {
         write_status_json(id, ver, 0, ext_rc, "unpack_failed");
         return;
     }
+
+    /* 0. Auto-remove mutually exclusive legacy/unified modules to prevent S:/ABI conflicts */
+    cleanup_conflicting_modules(id);
 
     /* 1. CMD_INSTALL: NUL-terminated module id token (matches <id>.cmi.next + <id>.ko.next) */
     uint32_t id_len = c_strlen(id);

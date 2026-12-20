@@ -67,7 +67,21 @@ typedef struct {
     int32_t  shared_timer_id;
     uint8_t  initialized;
     uint8_t  ui_open;
+    uint8_t  conflict_fg;
+    uint8_t  conflict_mvg;
 } o65m_core_state_t;
+
+static uint8_t core_path_exists(const struct canopus_context_v1 *ctx, const char *path)
+{
+    int32_t fd;
+    if (!ctx || !ctx->fs || !ctx->fs->open || !ctx->fs->close) return 0u;
+    fd = ctx->fs->open(ctx, path, CANOPUS_FS_READ);
+    if (fd >= 0) {
+        (void)ctx->fs->close(ctx, fd);
+        return 1u;
+    }
+    return 0u;
+}
 
 static o65m_core_state_t g_core;
 
@@ -76,8 +90,8 @@ static void core_on_shared_tick(const struct canopus_context_v1 *ctx,
 {
     (void)timer_id;
     (void)user_data;
-    fg_subsys_tick(ctx);
-    mvg_subsys_tick(ctx);
+    if (!g_core.conflict_fg) fg_subsys_tick(ctx);
+    if (!g_core.conflict_mvg) mvg_subsys_tick(ctx);
     nb_subsys_tick(ctx);
 }
 
@@ -111,23 +125,31 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
     if (rc != CANOPUS_UI_OK || !tree) return rc;
 
     /* 1) Liquid Glass status */
-    pos = fg_append_str(glass_buf, 0u, sizeof(glass_buf),
-                        g_fg.hook_installed ? "运行中 · " : "未挂载 · ");
-    pos = fg_append_str(glass_buf, pos, sizeof(glass_buf),
-                        g_fg.sys_hook_enabled ? "系统拦截:开 · r=" : "系统拦截:关 · r=");
-    pos = fg_append_u32(glass_buf, pos, sizeof(glass_buf), g_fg.radius);
-    pos = fg_append_str(glass_buf, pos, sizeof(glass_buf), " · ");
-    pos = fg_append_u32(glass_buf, pos, sizeof(glass_buf), g_fg.last_cost_ms);
-    (void)fg_append_str(glass_buf, pos, sizeof(glass_buf), " ms");
+    if (g_core.conflict_fg) {
+        (void)fg_append_str(glass_buf, 0u, sizeof(glass_buf), "已自动退让 · 检测到旧版 frosted_glass");
+    } else {
+        pos = fg_append_str(glass_buf, 0u, sizeof(glass_buf),
+                            g_fg.hook_installed ? "运行中 · " : "未挂载 · ");
+        pos = fg_append_str(glass_buf, pos, sizeof(glass_buf),
+                            g_fg.sys_hook_enabled ? "系统拦截:开 · r=" : "系统拦截:关 · r=");
+        pos = fg_append_u32(glass_buf, pos, sizeof(glass_buf), g_fg.radius);
+        pos = fg_append_str(glass_buf, pos, sizeof(glass_buf), " · ");
+        pos = fg_append_u32(glass_buf, pos, sizeof(glass_buf), g_fg.last_cost_ms);
+        (void)fg_append_str(glass_buf, pos, sizeof(glass_buf), " ms");
+    }
 
     /* 2) VelaMotion / Dynamic Pill status */
-    pos = mvg_append_str(motion_buf, 0u, sizeof(motion_buf),
-                         "60FPS VG-Lite · 系统事件:");
-    pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf),
-                         g_mvg.sys_events_enabled ? "开" : "关(省电)");
-    pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), " · ");
-    pos = mvg_append_u32(motion_buf, pos, sizeof(motion_buf), g_mvg.frame_count);
-    (void)mvg_append_str(motion_buf, pos, sizeof(motion_buf), " 帧");
+    if (g_core.conflict_mvg) {
+        (void)mvg_append_str(motion_buf, 0u, sizeof(motion_buf), "已自动退让 · 检测到旧版 motion_vg");
+    } else {
+        pos = mvg_append_str(motion_buf, 0u, sizeof(motion_buf),
+                             "60FPS VG-Lite · 系统事件:");
+        pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf),
+                             g_mvg.sys_events_enabled ? "开" : "关(省电)");
+        pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), " · ");
+        pos = mvg_append_u32(motion_buf, pos, sizeof(motion_buf), g_mvg.frame_count);
+        (void)mvg_append_str(motion_buf, pos, sizeof(motion_buf), " 帧");
+    }
 
     /* 3) NotifyBridge status */
     pos = nb_append_str(notify_buf, 0u, sizeof(notify_buf), "待触发:");
@@ -397,9 +419,13 @@ static int32_t core_activate(const struct canopus_context_v1 *ctx)
     if (ctx && ctx->ui && ctx->ui->set_entry) {
         (void)ctx->ui->set_entry(ctx, &s_core_ui_entry);
     }
+    /* Runtime conflict-yield guard: never double-hook S: or clobber legacy ABI if standalone module is active */
+    g_core.conflict_fg  = core_path_exists(ctx, O65M_FG_ABI_PATH);
+    g_core.conflict_mvg = core_path_exists(ctx, O65M_MVG_ABI_PATH);
+
     /* Activate subsystems in dependency order: Glass -> Motion -> NotifyBridge */
-    fg_subsys_activate(ctx);
-    mvg_subsys_activate(ctx);
+    if (!g_core.conflict_fg) fg_subsys_activate(ctx);
+    if (!g_core.conflict_mvg) mvg_subsys_activate(ctx);
     nb_subsys_activate(ctx);
 
     /* Single shared 500 ms foreground timer for all three subsystems */
@@ -423,8 +449,10 @@ static int32_t core_deactivate(const struct canopus_context_v1 *ctx)
         g_core.shared_timer_id = -1;
     }
     nb_subsys_deactivate(ctx);
-    mvg_subsys_deactivate(ctx);
-    fg_subsys_deactivate(ctx);
+    if (!g_core.conflict_mvg) mvg_subsys_deactivate(ctx);
+    if (!g_core.conflict_fg) fg_subsys_deactivate(ctx);
+    g_core.conflict_fg = 0u;
+    g_core.conflict_mvg = 0u;
     if (ctx && ctx->ui && ctx->ui->set_entry) {
         (void)ctx->ui->set_entry(ctx, (const struct canopus_ui_entry_v1 *)0);
     }
