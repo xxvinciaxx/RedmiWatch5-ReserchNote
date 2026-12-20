@@ -1,4 +1,4 @@
-/* Exercise the actual embedded bridge against a private in-memory filesystem. */
+/* Exercise the embedded notification bridge and HRV reader in memory. */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -32,9 +32,10 @@ static int mock_clock(uint32_t clk, void *ts) {
 }
 #define FW_NUTTX_CLOCK_GETTIME mock_clock
 #include "core_notify_bridge.inc.c"
+#include "core_hrv_reader.inc.c"
 
-enum { CMD, STATUS, TMP, SAVED };
-static char files[4][32768];
+enum { CMD, STATUS, TMP, SAVED, HISTORY, FILE_COUNT };
+static char files[FILE_COUNT][32768];
 static unsigned cursor;
 static int fail_write;
 
@@ -45,6 +46,7 @@ static int fs_open(context ctx, const char *path, uint32_t flags) {
     else if (!strcmp(path, "notify_schedules.tmp")) fd = TMP;
     else if (!strcmp(path, "/test/notify_cmd.json")) fd = CMD;
     else if (!strcmp(path, "/test/notify_status.json")) fd = STATUS;
+    else if (!strcmp(path, CORE_HRV_HISTORY_PATH)) fd = HISTORY;
     else return -1;
     if (flags & CANOPUS_FS_TRUNC) files[fd][0] = 0;
     cursor = 0;
@@ -54,7 +56,7 @@ static int fs_read(context ctx, int fd, void *data, uint32_t len) {
     (void)ctx;
     unsigned avail = strlen(files[fd]) - cursor;
     if (len > avail) len = avail;
-    if (fd == SAVED && len > 73) len = 73;
+    if ((fd == SAVED || fd == HISTORY) && len > 73) len = 73;
     memcpy(data, files[fd] + cursor, len);
     cursor += len;
     return (int)len;
@@ -79,6 +81,19 @@ static int fs_rename(context ctx, const char *from, const char *to) {
 int main(void) {
     const struct fake_fs fs = {fs_open, fs_read, fs_write, fs_close, fs_rename};
     const struct canopus_context_v1 ctx = {.fs = &fs};
+    /* hrv_daemon emits up to 384 bytes per line, with bpm rather than hr.
+     * A partial write must not displace the last complete measurement. */
+    snprintf(files[HISTORY], sizeof(files[HISTORY]),
+             "{\"rmssd\":35,\"hr\":61}\r\n{\"ts\":1,\"rmssd\":42.1,\"bpm\":57.4,\"pad\":\"%260s\"}\n"
+             "{\"ts\":2,\"rmssd\":78", "");
+    core_hrv_refresh(&ctx);
+    assert(g_core_hrv.has_record && g_core_hrv.record_count == 2);
+    assert(g_core_hrv.latest_rmssd == 42 && g_core_hrv.latest_hr == 57);
+    strcat(files[HISTORY], ",\"hr\":59}");
+    core_hrv_refresh(&ctx);
+    assert(g_core_hrv.record_count == 3 && g_core_hrv.latest_hr == 59);
+    assert(g_core_hrv.latest_rmssd == 78);
+
     nb_subsys_activate(&ctx);
     char title[6];
     assert(nb_json_get_str("{\"title\":\"提醒\"}", "title", title, sizeof(title)));

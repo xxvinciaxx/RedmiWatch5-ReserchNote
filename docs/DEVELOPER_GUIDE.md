@@ -62,7 +62,7 @@
   1. **Q12 实时液态玻璃子系统**（`core_frosted_glass.inc.c` + `o65m_frosted_glass.h`）：LVGL `S:` 白名单拦截 `gaussian_blur_1/2.bin` 与 `S:/frosted/{screen,card,light,heavy}.bin`（支持 `/data/no_frosted_sys` 开关）+ `/tmp/frosted_req.txt` → PNG 快应用桥接。详见 [O65M-FROSTED-GLASS-PIPELINE.md](../analysis/O65M-FROSTED-GLASS-PIPELINE.md)。
   2. **VelaMotion 60 FPS 硬件矢量与灵动胶囊子系统**（`core_motion_vg.inc.c` + `o65m_motion_vg.h`）：Vivante VG-Lite 矢量形变、可打断阻尼弹簧、`show_pill` / `show_pill_ex` / `update_pill_text` / `dismiss_pill`、`show_breath_viz` / `show_gauge_viz`；系统 uORB 充电/高心率监听默认关闭以保续航（可在面板开启）。
   3. **快应用托管通知桥子系统**（`core_notify_bridge.inc.c` + `notify_client.js`）：详见 [NOTIFY_BRIDGE_O65M_PROTOCOL.md](NOTIFY_BRIDGE_O65M_PROTOCOL.md)。File IPC 托管定时通知与实时倒计时胶囊，直接 C 内联调用 `mvg_api_show_pill_ex`，点击胶囊调用 `quickapp_launch_app`（`0x60A49E85`，`fp=NULL`）唤醒快应用路由直达。
-  4. **内置 HRV 只读状态摘要**（`core_hrv_reader.inc.c`）：后台零轮询，仅在打开 `o65m_core` 面板时按需读取固件内置 `hrv_daemon.wasm` 落盘的 `/data/quickapp/files/com.hrv.o65m/hrv_history.jsonl` 最新 RMSSD 记录。
+  4. **内置 HRV 只读状态摘要**（`core_hrv_reader.inc.c`）：后台零轮询，仅在打开 `o65m_core` 面板时按需读取固件内置 `hrv_daemon.wasm` 落盘的 `/data/quickapp/files/com.hrv.o65m/hrv_history.jsonl` 最近一条完整 RMSSD 记录。读取器按守护进程的 384 字节行缓冲区处理跨块记录，忽略未写完的末行，并兼容 `bpm` 和旧版 `hr` 字段。
 - **HyperOS 4 风格原生前端参考模块**（位于 `Canopus/modules/`）：
   - `sleep-h4-o65m`（`sleep_h4`，v1.2.2）：直接解析原厂 `/data/fitness/view/sleep/view_sleep_v1` 与 `<YYYYMMDD>_stage_for_ui` 二进制记录，已接入 `motion_vg v0.5.1` 60 FPS 液态睡眠动效卡与灵动药丸提示。
   - `pressure-h4-o65m`（`pressure_h4`，v1.2.2）：直接解析 `/data/fitness/view/stress/pr_today_{detail,distribute}_v1.algo`，已接入 `motion_vg v0.5.1` 60 FPS 液态压力动效卡与灵动药丸提示。
@@ -165,7 +165,7 @@ cargo run -p canopus-cli -- package --manifest modules/sleep-h4-o65m/Canopus.tom
 
 ## o65m 动效和健康前端验证
 
-- 从本仓库根目录运行 `python3 -m unittest scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site -v`。需要宿主机 C 编译器，血氧转码用例需要 Pillow。内置演示源见 [build_vmot_demos.py](../scripts/build_vmot_demos.py)。通过 `python3 -m scripts.build_vmot_demos` 再生成。
+- 从本仓库根目录运行 `python3 -m unittest scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site -v`。需要宿主机 C 编译器，血氧转码用例需要 Pillow。内置演示源见 [build_vmot_demos.py](../scripts/build_vmot_demos.py)。通过 `python3 -m scripts.build_vmot_demos` 再生成当前发布模块 `o65m-core-o65m/vmot_demos.h`。
 - 在 Canopus 仓库根目录运行 `sh scripts/test_o65m_health_pages.sh`。测试用合成数据调用实际 UI 树构建器，检查空记录、睡眠分期和 HRV、压力四档、呼吸阶段与结束页。保留共享头文件 `modules/h4_health_ui.h`。未修改数据解析器、呼吸计时引擎、健康上传协议或原厂入口。
 - [port_q65_assets.py](../scripts/port_q65_assets.py) 的 `--patch-egmi` 为 `oxygen.res` 显式映射测量与提醒资源。按循环相位从 50 帧中选择 26 帧，等比缩放至 240×240 黑色画布，保留原有文件键和压缩方式。两张提醒图按原尺寸转码。缺少所需资源或尺寸不符时整组跳过，检查返回的 `spo2_replaced` 是否为 28。动画节奏、读数及上传由原厂应用负责。
 - 设备验收需检查测量页文字是否遮挡波形、循环衔接、压力卡片裁切、呼吸阶段切换、胶囊快速反向与退出重开。绘制统计只包含 GPU 清屏、路径提交和等待完成的时间。屏幕呈现帧率、功耗和稳定性需在手表上另测。

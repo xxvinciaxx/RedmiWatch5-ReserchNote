@@ -3,7 +3,7 @@ from pathlib import Path
 
 from scripts.svg2vmot import encode_vmot, format_c_array, parse_svg_path_to_cubics
 
-OUTPUT = Path(__file__).resolve().parents[1] / "canopus/modules/motion-vg-o65m/vmot_demos.h"
+OUTPUT = Path(__file__).resolve().parents[1] / "canopus/modules/o65m-core-o65m/vmot_demos.h"
 DEMOS = {
     "play_stop": (0xFFFFFFFF, 0xFFFF7A38, [
         "M26 16 L86 50 L26 84 Z",

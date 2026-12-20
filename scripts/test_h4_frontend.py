@@ -10,11 +10,12 @@ from scripts import build_vmot_demos, port_q65_assets as q65
 from scripts.svg2vmot import encode_vmot, parse_svg_path_to_cubics
 
 ROOT = Path(__file__).resolve().parents[1]
-MOTION = ROOT / "canopus/modules/motion-vg-o65m"
+MOTION = ROOT / "canopus/modules/o65m-core-o65m"
 
 
 class TestMotion(unittest.TestCase):
     def test_generated_demos_and_sdk(self):
+        self.assertEqual(build_vmot_demos.OUTPUT, MOTION / "vmot_demos.h")
         self.assertEqual(build_vmot_demos.OUTPUT.read_text(), build_vmot_demos.render_header())
         for header in ("o65m_motion_vg.h", "o65m_frosted_glass.h", "o65m_vg_lite.h"):
             self.assertEqual((MOTION / header).read_bytes(),
