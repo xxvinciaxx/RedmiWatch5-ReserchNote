@@ -154,7 +154,7 @@ jobs:
           Q65_URL: ${{ inputs.q65_url }}
         run: |
           python3 -m pip install --quiet pillow
-          python3 -m unittest scripts.test_hrv_open_export scripts.test_build_canopus_store_manifest scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site scripts.test_generate_release_notes scripts.test_stage_pages_ota -v
+          python3 -m unittest scripts.test_hrv_open_export scripts.test_build_canopus_store_manifest scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site scripts.test_generate_release_notes scripts.test_stage_pages_ota scripts.test_build_incremental_ota -v
           EXTRA_ARGS=()
           if [ -n "$HYPEROS4_URL" ]; then
             EXTRA_ARGS+=(--grasslte-url "$HYPEROS4_URL")
@@ -190,12 +190,34 @@ jobs:
           rm -f out/3.110.078_o65m_os4-base.zip out/3.110.078_o65m_os4_private-base.zip out/3.110.078_o65m_os4_lab-base.zip
           ls -lh out/ external_res/
 
-      - name: Build code-only incremental OTA zips (*_code_slim.zip)
+      - name: Fetch previous release hybrid zips for resource DDELTA50 (best-effort)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p prev_release
+          CUR_TAG="${GITHUB_REF_NAME:-}"
+          PREV_TAG=$(gh release list --limit 10 --json tagName --jq "[.[].tagName | select(. != \"${CUR_TAG}\")][0] // empty" || true)
+          if [ -n "$PREV_TAG" ]; then
+            echo "Checking previous release $PREV_TAG for hybrid resource delta base..."
+            gh release download "$PREV_TAG" -p "3.110.078_o65m_os4.zip" -D prev_release || true
+            gh release download "$PREV_TAG" -p "3.110.078_o65m_os4_lab.zip" -D prev_release || true
+          fi
+          ls -lh prev_release/ || true
+
+      - name: Build incremental OTA zips (*_code_slim.zip, with <25 MiB vPrev->vCurr resource DDELTA50 when feasible)
         run: |
           for fw in out/3.110.078_o65m_os4.zip out/3.110.078_o65m_os4_private.zip out/3.110.078_o65m_os4_lab.zip; do
             [ -f "$fw" ] || continue
             base="${fw%.zip}"
-            # Code-only slim (~15-18 MiB, < 25 MiB Pages gate, skipping static HyperOS 4 asset partitions)
+            DELTA_ARGS=()
+            case "$fw" in
+              *_os4_lab.zip)
+                [ -f prev_release/3.110.078_o65m_os4_lab.zip ] && DELTA_ARGS=(--res-delta-base prev_release/3.110.078_o65m_os4_lab.zip --max-bytes 26214400)
+                ;;
+              *)
+                [ -f prev_release/3.110.078_o65m_os4.zip ] && DELTA_ARGS=(--res-delta-base prev_release/3.110.078_o65m_os4.zip --max-bytes 26214400)
+                ;;
+            esac
             python3 scripts/build_incremental_ota.py \
               --base 3.110.078.zip \
               --target "$fw" \
@@ -204,7 +226,8 @@ jobs:
               --exclude-partition vela_app.bin \
               --exclude-partition vela_font.bin \
               --exclude-partition vela_misc.bin \
-              --exclude-partition vela_system.bin
+              --exclude-partition vela_system.bin \
+              "${DELTA_ARGS[@]}"
           done
           ls -lh out/3.110.078_o65m_os4*.zip
 

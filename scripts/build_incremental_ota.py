@@ -315,10 +315,11 @@ def ddelta_apply_sim(
                 out_fp.close()
 
 
-def generate_ota_sh(mode: str, entries: List[Tuple[str, str, str]]) -> str:
+def generate_ota_sh(mode: str, entries: List[Tuple[str, str, str, str]]) -> str:
     """
     Generate minimal ota.sh compatible with stock vela_ota/init.d/rcS.
-    entries: list of (part_filename, dev_node, zip_member_name)
+    entries: list of (part_filename, dev_node, zip_member_name, part_mode)
+    where part_mode is "slim" or "ddelta".
     """
     lines = [
         "set +e",
@@ -328,7 +329,7 @@ def generate_ota_sh(mode: str, entries: List[Tuple[str, str, str]]) -> str:
         f'echo "=== o65m incremental OTA ({mode}, {len(entries)} partition(s)) ==="',
         "",
     ]
-    for _, dev_node, _ in entries:
+    for _, dev_node, _, _ in entries:
         lines.extend([
             f"if [ ! -e {dev_node} ]",
             "then",
@@ -342,14 +343,14 @@ def generate_ota_sh(mode: str, entries: List[Tuple[str, str, str]]) -> str:
     lines.append("")
 
     n = len(entries)
-    for idx, (part_name, dev_node, member_name) in enumerate(entries):
+    for idx, (part_name, dev_node, member_name, part_mode) in enumerate(entries):
         prog_cur = 30 + int((idx + 1) * 60 / n)
         prog_next = 30 + int(min(idx + 2, n) * 60 / n)
         if idx == n - 1:
             prog_cur = 90
             prog_next = 90
 
-        if mode == "slim":
+        if part_mode == "slim":
             lines.extend([
                 f'echo "install {part_name}"',
                 f'time " dd if=/ota/{member_name} of={dev_node} bs=32768"',
@@ -365,7 +366,7 @@ def generate_ota_sh(mode: str, entries: List[Tuple[str, str, str]]) -> str:
                 f'time "ddelta_apply {dev_node} /data/ota_tmp /ota/{member_name}"',
                 "if [ $? -ne 0 ]",
                 "then",
-                f'    echo "ddelta_apply {part_name} failed"',
+                f'    echo "ddelta_apply {part_name} failed (requires previous hybrid version; flash full zip instead)"',
                 "    exit",
                 "fi",
             ])
@@ -377,6 +378,58 @@ def generate_ota_sh(mode: str, entries: List[Tuple[str, str, str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _encode_and_verify_ddelta(
+    name: str,
+    b_old: bytes,
+    b_new: bytes,
+    block_size: int,
+    verify: bool,
+) -> Tuple[bytes, dict]:
+    patch_bytes, st = ddelta_encode(b_old, b_new, block_size=block_size)
+    if verify:
+        with tempfile.TemporaryDirectory(prefix="ddelta_verify_") as td:
+            td_path = Path(td)
+            sim_dev = td_path / "sim_dev.bin"
+            sim_tmp = td_path / "ota_tmp"
+            sim_dev.write_bytes(b_old)
+            ddelta_apply_sim(sim_dev, sim_tmp, patch_bytes)
+            got = sim_dev.read_bytes()
+            if got[: len(b_new)] != b_new:
+                raise RuntimeError(f"ddelta self-verify FAILED for {name}!")
+            if st["total_blocks"] >= 2:
+                sim_dev.write_bytes(b_old)
+                crash_blk = st["total_blocks"] // 2
+                ddelta_apply_sim(sim_dev, sim_tmp, patch_bytes, simulate_crash_at_block=crash_blk)
+                ddelta_apply_sim(sim_dev, sim_tmp, patch_bytes)
+                if sim_dev.read_bytes()[: len(b_new)] != b_new:
+                    raise RuntimeError(f"ddelta resume-verify FAILED for {name}!")
+    return patch_bytes, st
+
+
+def _write_ota_zip(
+    output_zip: Path,
+    ota_bin: bytes,
+    version_txt: bytes | None,
+    ota_sh: str,
+    payloads: Dict[str, bytes],
+) -> int:
+    output_zip.parent.mkdir(parents=True, exist_ok=True)
+    tmp_out = output_zip.with_suffix(output_zip.suffix + ".tmp")
+    try:
+        with zipfile.ZipFile(tmp_out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zout:
+            zout.writestr("vela_ota.bin", ota_bin)
+            if version_txt is not None:
+                zout.writestr("version.txt", version_txt)
+            zout.writestr("ota.sh", ota_sh.encode("utf-8"))
+            for member, data in payloads.items():
+                zout.writestr(member, data)
+        os.replace(tmp_out, output_zip)
+    finally:
+        if tmp_out.exists():
+            tmp_out.unlink()
+    return output_zip.stat().st_size
+
+
 def build_incremental_ota(
     base_zip: Path,
     target_zip: Path,
@@ -385,6 +438,8 @@ def build_incremental_ota(
     block_size: int = DEFAULT_BLOCK_SIZE,
     verify: bool = True,
     exclude_partitions: set[str] | None = None,
+    res_delta_base: Path | None = None,
+    max_bytes: int = 0,
 ) -> dict:
     excluded = set(exclude_partitions or ())
     with zipfile.ZipFile(base_zip, "r") as zbase, zipfile.ZipFile(target_zip, "r") as ztgt:
@@ -406,80 +461,102 @@ def build_incremental_ota(
                     raise RuntimeError(f"Refusing to include protected partition: {name}")
                 changed.append((name, b_old, b_new))
 
-    if not changed:
+        res_changed: List[Tuple[str, bytes, bytes]] = []
+        if res_delta_base is not None and excluded and mode == "slim":
+            with zipfile.ZipFile(res_delta_base, "r") as zprev:
+                for name in sorted(excluded):
+                    if name not in PARTITION_DEV_MAP:
+                        continue
+                    if name not in zprev.namelist() or name not in ztgt.namelist():
+                        continue
+                    b_prev = zprev.read(name)
+                    b_new = ztgt.read(name)
+                    if b_prev != b_new:
+                        if name in FORBIDDEN_PARTITIONS:
+                            raise RuntimeError(f"Refusing to include protected partition: {name}")
+                        res_changed.append((name, b_prev, b_new))
+
+    if not changed and not res_changed:
         raise RuntimeError("No changed partitions found between base_zip and target_zip")
 
-    entries: List[Tuple[str, str, str]] = []
-    payloads: Dict[str, bytes] = {}
-    part_stats: List[dict] = []
+    code_entries: List[Tuple[str, str, str, str]] = []
+    code_payloads: Dict[str, bytes] = {}
+    code_stats: List[dict] = []
 
     for name, b_old, b_new in changed:
         dev_node = PARTITION_DEV_MAP[name]
         if mode == "slim":
-            entries.append((name, dev_node, name))
-            payloads[name] = b_new
-            part_stats.append({
+            code_entries.append((name, dev_node, name, "slim"))
+            code_payloads[name] = b_new
+            code_stats.append({
                 "partition": name,
                 "dev": dev_node,
+                "part_mode": "slim",
                 "raw_bytes": len(b_new),
             })
         elif mode == "ddelta":
             patch_name = name[:-4] + ".patch" if name.endswith(".bin") else name + ".patch"
-            patch_bytes, st = ddelta_encode(b_old, b_new, block_size=block_size)
-            if verify:
-                with tempfile.TemporaryDirectory(prefix="ddelta_verify_") as td:
-                    td_path = Path(td)
-                    sim_dev = td_path / "sim_dev.bin"
-                    sim_tmp = td_path / "ota_tmp"
-                    sim_dev.write_bytes(b_old)
-                    # Test 1: Normal full apply
-                    ddelta_apply_sim(sim_dev, sim_tmp, patch_bytes)
-                    got = sim_dev.read_bytes()
-                    if got[:len(b_new)] != b_new:
-                        raise RuntimeError(f"ddelta self-verify FAILED for {name}!")
-                    # Test 2: Simulated power-loss mid-apply + resume
-                    if st["total_blocks"] >= 2:
-                        sim_dev.write_bytes(b_old)
-                        crash_blk = st["total_blocks"] // 2
-                        ddelta_apply_sim(sim_dev, sim_tmp, patch_bytes, simulate_crash_at_block=crash_blk)
-                        ddelta_apply_sim(sim_dev, sim_tmp, patch_bytes)
-                        if sim_dev.read_bytes()[:len(b_new)] != b_new:
-                            raise RuntimeError(f"ddelta resume-verify FAILED for {name}!")
-            entries.append((name, dev_node, patch_name))
-            payloads[patch_name] = patch_bytes
+            patch_bytes, st = _encode_and_verify_ddelta(name, b_old, b_new, block_size, verify)
+            code_entries.append((name, dev_node, patch_name, "ddelta"))
+            code_payloads[patch_name] = patch_bytes
             st["partition"] = name
             st["dev"] = dev_node
+            st["part_mode"] = "ddelta"
             st["patch_member"] = patch_name
-            part_stats.append(st)
+            code_stats.append(st)
         else:
             raise ValueError(f"Unknown mode: {mode}")
 
-    ota_sh = generate_ota_sh(mode, entries)
+    res_entries: List[Tuple[str, str, str, str]] = []
+    res_payloads: Dict[str, bytes] = {}
+    res_stats: List[dict] = []
+    for name, b_prev, b_new in res_changed:
+        dev_node = PARTITION_DEV_MAP[name]
+        patch_name = name[:-4] + ".patch" if name.endswith(".bin") else name + ".patch"
+        patch_bytes, st = _encode_and_verify_ddelta(name, b_prev, b_new, block_size, verify)
+        res_entries.append((name, dev_node, patch_name, "ddelta"))
+        res_payloads[patch_name] = patch_bytes
+        st["partition"] = name
+        st["dev"] = dev_node
+        st["part_mode"] = "ddelta"
+        st["patch_member"] = patch_name
+        res_stats.append(st)
 
-    output_zip.parent.mkdir(parents=True, exist_ok=True)
-    tmp_out = output_zip.with_suffix(output_zip.suffix + ".tmp")
-    try:
-        with zipfile.ZipFile(tmp_out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zout:
-            zout.writestr("vela_ota.bin", ota_bin)
-            if version_txt is not None:
-                zout.writestr("version.txt", version_txt)
-            zout.writestr("ota.sh", ota_sh.encode("utf-8"))
-            for member, data in payloads.items():
-                zout.writestr(member, data)
-        os.replace(tmp_out, output_zip)
-    finally:
-        if tmp_out.exists():
-            tmp_out.unlink()
+    # Put resource ddelta_apply steps BEFORE code dd steps so an old-version watch
+    # fails fast on CRC check without half-flashing code partitions.
+    entries = res_entries + code_entries
+    payloads = {**res_payloads, **code_payloads}
+    part_stats = res_stats + code_stats
+    effective_mode = "slim+res_ddelta" if res_entries else mode
+
+    ota_sh = generate_ota_sh(effective_mode, entries)
+    out_size = _write_ota_zip(output_zip, ota_bin, version_txt, ota_sh, payloads)
+
+    res_delta_dropped = False
+    if res_entries and max_bytes > 0 and out_size >= max_bytes and code_entries:
+        print(
+            f"[WARN] Combined slim+res_ddelta zip ({out_size / 1048576:.2f} MiB) exceeds "
+            f"--max-bytes ({max_bytes / 1048576:.2f} MiB); falling back to code-only slim "
+            f"(flash full .zip for this release's resource update)."
+        )
+        res_delta_dropped = True
+        entries = code_entries
+        payloads = code_payloads
+        part_stats = code_stats
+        effective_mode = mode
+        ota_sh = generate_ota_sh(effective_mode, entries)
+        out_size = _write_ota_zip(output_zip, ota_bin, version_txt, ota_sh, payloads)
 
     base_size = base_zip.stat().st_size
-    out_size = output_zip.stat().st_size
     return {
-        "mode": mode,
+        "mode": effective_mode,
         "output_zip": str(output_zip),
         "base_zip_bytes": base_size,
         "output_zip_bytes": out_size,
         "reduction_ratio": base_size / out_size if out_size else 0.0,
         "partitions": part_stats,
+        "res_delta_included": bool(res_entries) and not res_delta_dropped,
+        "res_delta_dropped_oversize": res_delta_dropped,
         "ota_sh": ota_sh,
         "sha256": hashlib.sha256(output_zip.read_bytes()).hexdigest(),
     }
@@ -501,6 +578,18 @@ def main() -> int:
         default=[],
         help="Skip named partition(s) (e.g. vela_app.bin) when building a code-only slim OTA",
     )
+    ap.add_argument(
+        "--res-delta-base",
+        type=Path,
+        default=None,
+        help="Optional previous hybrid OTA zip; any changed excluded resource partition is embedded as a DDELTA50 patch",
+    )
+    ap.add_argument(
+        "--max-bytes",
+        type=int,
+        default=0,
+        help="Optional max output zip size in bytes (e.g. 26214400); drops resource deltas and falls back to code-only slim if exceeded",
+    )
     args = ap.parse_args()
 
     res = build_incremental_ota(
@@ -511,6 +600,8 @@ def main() -> int:
         block_size=args.block_size,
         verify=not args.no_verify,
         exclude_partitions=set(args.exclude_partition),
+        res_delta_base=args.res_delta_base,
+        max_bytes=args.max_bytes,
     )
     print(f"[{res['mode'].upper()}] Built {res['output_zip']}")
     print(
@@ -519,7 +610,7 @@ def main() -> int:
     )
     print(f"  SHA-256: {res['sha256']}")
     for ps in res["partitions"]:
-        if res["mode"] == "ddelta":
+        if ps.get("part_mode", res["mode"]) == "ddelta":
             print(
                 f"  - {ps['partition']} -> {ps['dev']}: "
                 f"{ps['changed_bytes']} B changed across {ps['changed_blocks']}/{ps['total_blocks']} blocks "

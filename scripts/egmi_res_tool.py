@@ -144,6 +144,25 @@ def bkdr1313(s: str) -> int:
 
 LAUNCHER_BIN_HASH = bkdr1313("launcher.bin")  # 0xe52647b9
 
+# Actively iterated .res packs placed at the tail of vela_app.bin ROMFS so that
+# tweaking them never shifts the byte offsets of earlier finalized .res packs,
+# enabling tiny (< 4 MiB) in-place DDELTA50 resource updates inside *_code_slim.zip.
+MUTABLE_TAIL_RES_FILES: Tuple[str, ...] = (
+    "breath.res",
+    "sleep.res",
+    "heartrate.res",
+    "oxygen.res",
+    "pressure.res",
+)
+
+
+def reorder_romfs_for_delta(root: RomfsDir) -> None:
+    """Keep finalized files at the front and place MUTABLE_TAIL_RES_FILES at the tail."""
+    tail_rank = {name: idx for idx, name in enumerate(MUTABLE_TAIL_RES_FILES)}
+    front = [e for e in root.entries if e.name not in tail_rank]
+    tail = sorted((e for e in root.entries if e.name in tail_rank), key=lambda e: tail_rank[e.name])
+    root.entries = front + tail
+
 
 # ---------------------------------------------------------------------------
 # EGMI .res container codec
@@ -569,6 +588,7 @@ def cmd_patch_icons(args: argparse.Namespace) -> int:
     elif args.uncompress_hot_ui:
         uncomp_cnt, uncomp_delta = uncompress_hot_ui_res(o_root)
 
+    reorder_romfs_for_delta(o_root)
     rebuilt = build_romfs(vol_name, o_root, data_align=DATA_ALIGN, pad_align=IMAGE_PAD_ALIGN)
     if len(rebuilt) > O65M_STOCK_APP_MAX_SIZE:
         raise ValueError(

@@ -570,20 +570,49 @@ def spo2_frame_index(slot: int) -> int:
     return phase_frame_index(slot, 26, 50, src_base=0)
 
 
+def transcode_q65_native_lossless(q_pay: bytes, compress_rle: bool) -> Optional[bytes]:
+    """Losslessly transcode a q65 LVGL v9 I8 image (LZ4 -> RLE/raw) at its native dimensions.
+
+    Strips any trailing row stride padding (e.g. q65 280x280 stride=288 -> stride=280)
+    without scaling or re-quantizing, eliminating resize moire and FASTOCTREE color banding.
+    """
+    q_dec = decode_lvgl_v9_i8_body(q_pay)
+    if q_dec is None:
+        return None
+    qw, qh, qst, _, qbody = q_dec
+    if qst == qw:
+        compact_body = qbody
+    else:
+        pal = qbody[:1024]
+        rows = b"".join(qbody[1024 + y * qst : 1024 + y * qst + qw] for y in range(qh))
+        compact_body = pal + rows
+    new_pay = encode_lvgl_v9_i8_body_native(qw, qh, qw, compact_body, compress_rle=compress_rle)
+    rw, rh, _, rflags = decode_lvgl_v9_i8_any(new_pay)
+    expected_flags = LV_IMAGE_FLAGS_COMPRESSED if compress_rle else 0
+    if (rw, rh) != (qw, qh) or rflags != expected_flags:
+        raise ValueError(
+            f"Native lossless round-trip failed: expected {(qw, qh, expected_flags)}, got {(rw, rh, rflags)}"
+        )
+    return new_pay
+
+
 def port_spo2_assets(q_files: Dict[str, bytes], entries: Dict[int, bytes]) -> Dict[int, bytes]:
-    """Stage the whole visual set or leave the stock oxygen page untouched."""
+    """Stage the whole visual set or leave the stock oxygen page untouched.
+
+    Verified from stock o65m vela_ap.bin (0x609cdb00..0x609cdb70): the SpO2 measuring
+    animation uses `miwear_frame_anim` aligned with `LV_ALIGN_TOP_MID (0, 56)` and no
+    hardcoded `lv_obj_set_size(240, 240)`; the status label aligns dynamically below it.
+    Keeping q65's native 432x200 wave losslessly (LZ4 -> RLE) fills the full 432px screen
+    width at full height without downscaling or re-quantization artifacts.
+    """
     from PIL import Image
 
-    mapping = [
+    staged: Dict[int, bytes] = {}
+    icon_mapping = [
         ("oxygen_remind_icon.bin", (80, 80), "icon/spo2_icon_80.bin", (72, 72)),
         ("oxygen_remind_bigicon.bin", (160, 160), "icon/spo2_icon_192.bin", (200, 200)),
     ]
-    for slot in range(1, 27):
-        source = f"measure/oxygan_measure{spo2_frame_index(slot)}.bin"
-        mapping.append((f"measure{slot}.bin", (240, 240), source, (432, 200)))
-
-    staged = {}
-    for name, size, path, expected in mapping:
+    for name, size, path, expected in icon_mapping:
         key = bkdr1313(name)
         src = q_files.get("health/spo2/" + path)
         if src is None or key not in entries:
@@ -592,25 +621,37 @@ def port_spo2_assets(q_files: Dict[str, bytes], entries: Dict[int, bytes]) -> Di
         image = decode_lvgl_v9_i8_to_pil(src)
         if not target or target[:2] != size or image is None or image.size != expected:
             return {}
-        if expected == (432, 200):
-            # Preserve the wave's aspect ratio and the original widget bounds.
-            image.thumbnail(size, Image.Resampling.LANCZOS)
-            canvas = Image.new("RGBA", size, (0, 0, 0, 255))
-            canvas.alpha_composite(image, ((size[0] - image.width) // 2, (size[1] - image.height) // 2))
-            image = canvas
-        else:
-            image = image.resize(size, Image.Resampling.LANCZOS)
+        image = image.resize(size, Image.Resampling.LANCZOS)
         flags = target[3]
         payload = encode_lvgl_v9_i8(image, compress=flags == LV_IMAGE_FLAGS_COMPRESSED)
         w, h, _, new_flags = decode_lvgl_v9_i8_any(payload)
         if (w, h) != size or new_flags != flags:
-            raise ValueError(f"Invalid o65m oxygen asset after conversion: {name}")
+            raise ValueError(f"Invalid o65m oxygen icon after conversion: {name}")
+        staged[key] = payload
+
+    for slot in range(1, 27):
+        name = f"measure{slot}.bin"
+        key = bkdr1313(name)
+        src = q_files.get(f"health/spo2/measure/oxygan_measure{spo2_frame_index(slot)}.bin")
+        if src is None or key not in entries:
+            return {}
+        target = decode_lvgl_v9_i8_body(entries[key])
+        src_dec = decode_lvgl_v9_i8_body(src)
+        if not target or target[:2] != (240, 240) or not src_dec or src_dec[:2] != (432, 200):
+            return {}
+        payload = transcode_q65_native_lossless(src, compress_rle=(target[3] == LV_IMAGE_FLAGS_COMPRESSED))
+        if payload is None:
+            return {}
         staged[key] = payload
     return staged
 
 
 def port_heartrate_anim(q_files: Dict[str, bytes], entries: Dict[int, bytes]) -> Dict[int, bytes]:
-    """Port 15-frame q65 HyperOS 4 heart-rate animation into o65m's 22-slot `hr_L_anim_1..22.bin`."""
+    """Port 15-frame q65 HyperOS 4 heart-rate animation (native 368x240 lossless) into o65m's 22 slots.
+
+    Verified from stock o65m vela_ap.bin (0x609a63ee..0x609a6424): aligned `LV_ALIGN_TOP_MID (0, 50)`
+    with auto-sizing, same 240px height as stock, zero vertical overlap and zero re-quantization.
+    """
     staged: Dict[int, bytes] = {}
     for slot in range(1, 23):
         key = bkdr1313(f"hr_L_anim_{slot}.bin")
@@ -618,7 +659,10 @@ def port_heartrate_anim(q_files: Dict[str, bytes], entries: Dict[int, bytes]) ->
         src = q_files.get(f"health/heartrate/icon/hr_L_anim_{src_idx}.bin")
         if src is None or key not in entries:
             return {}
-        payload = transcode_q65_to_o65m_entry(src, entries[key], bg_rgba=(0, 0, 0, 255))
+        target = decode_lvgl_v9_i8_body(entries[key])
+        if target is None:
+            return {}
+        payload = transcode_q65_native_lossless(src, compress_rle=(target[3] == LV_IMAGE_FLAGS_COMPRESSED))
         if payload is None:
             return {}
         staged[key] = payload
@@ -626,7 +670,12 @@ def port_heartrate_anim(q_files: Dict[str, bytes], entries: Dict[int, bytes]) ->
 
 
 def port_pressure_anim(q_files: Dict[str, bytes], entries: Dict[int, bytes]) -> Dict[int, bytes]:
-    """Port 25-frame q65 HyperOS 4 stress star animation into o65m's 30-slot `measure1..30.bin`."""
+    """Port 25-frame q65 HyperOS 4 stress orb animation (native 280x280 lossless) into o65m's 30 slots.
+
+    Verified from stock o65m vela_ap.bin (0x609d2d80..0x609d2e16): aligned `LV_ALIGN_TOP_MID (0, 56)`
+    with auto-sizing and dynamic `LV_ALIGN_OUT_BOTTOM_MID` text below. Native 280x280 lossless
+    LZ4 -> RLE (stride 288 -> 280) eliminates 6/7 downscale moire and FASTOCTREE gradient banding.
+    """
     staged: Dict[int, bytes] = {}
     for slot in range(1, 31):
         key = bkdr1313(f"measure{slot}.bin")
@@ -634,7 +683,10 @@ def port_pressure_anim(q_files: Dict[str, bytes], entries: Dict[int, bytes]) -> 
         src = q_files.get(f"health/stress/nodata/measure_star{src_idx}.bin")
         if src is None or key not in entries:
             return {}
-        payload = transcode_q65_to_o65m_entry(src, entries[key], bg_rgba=(0, 0, 0, 255))
+        target = decode_lvgl_v9_i8_body(entries[key])
+        if target is None:
+            return {}
+        payload = transcode_q65_native_lossless(src, compress_rle=(target[3] == LV_IMAGE_FLAGS_COMPRESSED))
         if payload is None:
             return {}
         staged[key] = payload

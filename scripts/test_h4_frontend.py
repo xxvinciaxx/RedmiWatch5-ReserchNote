@@ -83,7 +83,12 @@ class TestOxygen(unittest.TestCase):
         self.assertEqual(staged.keys(), old.keys())
         self.assertEqual(len(staged), 28)
         for key, data in staged.items():
-            self.assertEqual(data[:12], old[key][:12])
+            w, h, _, flags = q65.decode_lvgl_v9_i8_any(data)
+            self.assertEqual(flags, q65.LV_IMAGE_FLAGS_COMPRESSED)
+            if key in (q65.bkdr1313("oxygen_remind_icon.bin"), q65.bkdr1313("oxygen_remind_bigicon.bin")):
+                self.assertEqual(data[:12], old[key][:12])
+            else:
+                self.assertEqual((w, h), (432, 200))
         del src["health/spo2/measure/oxygan_measure0.bin"]
         self.assertEqual(q65.port_spo2_assets(src, old), {})
         self.assertIs(old[q65.bkdr1313("measure1.bin")], ring)
@@ -121,11 +126,13 @@ class TestFullQ65Porting(unittest.TestCase):
         hr_staged = q65.port_heartrate_anim(hr_src, hr_old)
         self.assertEqual(len(hr_staged), 22)
         for k, v in hr_staged.items():
-            self.assertEqual(v[:12], hr_old[k][:12])
+            w, h, _, flags = q65.decode_lvgl_v9_i8_any(v)
+            self.assertEqual((w, h, flags), (368, 240, q65.LV_IMAGE_FLAGS_COMPRESSED))
 
         pr_old = {q65.bkdr1313(f"measure{i}.bin"): self._asset((240, 240)) for i in range(1, 31)}
         pr_src = {f"health/stress/nodata/measure_star{i}.bin": self._asset((280, 280)) for i in range(1, 26)}
         pr_staged = q65.port_pressure_anim(pr_src, pr_old)
         self.assertEqual(len(pr_staged), 30)
         for k, v in pr_staged.items():
-            self.assertEqual(v[:12], pr_old[k][:12])
+            w, h, _, flags = q65.decode_lvgl_v9_i8_any(v)
+            self.assertEqual((w, h, flags), (280, 280, q65.LV_IMAGE_FLAGS_COMPRESSED))
