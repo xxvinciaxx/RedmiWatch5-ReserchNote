@@ -103,16 +103,56 @@
 #ifndef FW_SCREEN_TURN_ON
 #define FW_SCREEN_TURN_ON              0x60f0bb01u /* Wake watch display for incoming island notification */
 #endif
+#ifndef FW_LV_ANIM_TIMER_PTR
+#define FW_LV_ANIM_TIMER_PTR           0x61b8da6cu /* lv_global.anim_state.timer (lv_timer_t **) */
+#endif
+#ifndef FW_LV_ANIM_LL
+#define FW_LV_ANIM_LL                  0x61b8da70u /* lv_global.anim_state.anim_ll (lv_ll_t *) */
+#endif
+#ifndef FW_LV_ANIM_TIMER_ORIG_CB
+#define FW_LV_ANIM_TIMER_ORIG_CB       0x60a5c05du /* Stock LVGL anim_timer callback */
+#endif
+#ifndef FW_LV_ANIM_PATH_LINEAR
+#define FW_LV_ANIM_PATH_LINEAR         0x60a5be51u /* lv_anim_path_linear */
+#endif
+#ifndef FW_LV_ANIM_PATH_EASE_OUT
+#define FW_LV_ANIM_PATH_EASE_OUT       0x60a5c739u /* lv_anim_path_ease_out */
+#endif
+#ifndef FW_LV_ANIM_PATH_EASE_IN_OUT
+#define FW_LV_ANIM_PATH_EASE_IN_OUT    0x60a5c775u /* lv_anim_path_ease_in_out */
+#endif
+#ifndef FW_LV_LL_GET_NEXT
+#define FW_LV_LL_GET_NEXT              0x60a5e111u /* lv_ll_get_next(const lv_ll_t *, const void *) */
+#endif
+#ifndef FW_GET_ACTIVE_MUSIC_INFO
+#define FW_GET_ACTIVE_MUSIC_INFO       0x609f9a6du /* Active phone/local music info struct (+0 state, +1 title, +0x41 artist) */
+#endif
+#ifndef FW_MEDIA_PLAYER_CONTROL
+#define FW_MEDIA_PLAYER_CONTROL        0x609fc239u /* media_player_control(cmd, param): 1=play,2=pause,5=prev,6=next */
+#endif
 #define MVG_NO_ISLAND_NOTIFY_PATH      "/data/no_island_notify"
+#define MVG_NO_SPRING_ANIM_PATH        "/data/no_spring_anim"
+#define MVG_NO_MEDIA_ISLAND_PATH       "/data/no_media_island"
 #define MVG_STYLE_WIDTH                1u
 #define MVG_LABEL_LONG_WRAP            0u
+#define MVG_MEDIA_CMD_PLAY             1u
+#define MVG_MEDIA_CMD_PAUSE            2u
+#define MVG_MEDIA_CMD_PREV             5u
+#define MVG_MEDIA_CMD_NEXT             6u
+#define MVG_MEDIA_STATE_PLAYING        2u
+#define MVG_MEDIA_STATE_PAUSED         3u
 typedef int32_t (*fn_get_battery_level_t)(void);
 typedef void    (*fn_lv_label_set_long_mode_t)(void *, uint32_t);
 typedef void    (*fn_lvx_event_cb_t)(void *);
 typedef void   *(*fn_lv_ll_get_head_t)(const void *);
+typedef void   *(*fn_lv_ll_get_next_t)(const void *, const void *);
 typedef void    (*fn_lv_ll_clear_t)(void *, void *);
 typedef void    (*fn_lv_free_t)(void *);
 typedef int     (*fn_mvg_screen_turn_on_t)(const char *, uint32_t);
+typedef void    (*fn_lv_timer_cb_t)(void *);
+typedef int32_t (*fn_lv_anim_path_cb_t)(const void *);
+typedef const uint8_t *(*fn_get_active_music_info_t)(void);
+typedef void    (*fn_media_player_control_t)(uint32_t, uint32_t);
 
 #define MVG_FRAME_MS                   16u   /* 60 FPS target */
 #define MVG_IPC_POLL_MS                500u
@@ -235,8 +275,14 @@ typedef struct {
     void                            *pill_prog_fill;
     void                            *pill_btn_pri;
     void                            *pill_btn_pri_lbl;
+    void                            *pill_btn_mid;
+    void                            *pill_btn_mid_lbl;
     void                            *pill_btn_cls;
     void                            *pill_btn_cls_lbl;
+    void                            *pill_btn_x;
+    void                            *pill_btn_x_lbl;
+    uint8_t                          pill_is_media_mode;
+    uint8_t                          pill_media_playing;
     void                            *pill_timer;
     o65m_spring_t                    pill_sp_w;
     o65m_spring_t                    pill_sp_h;
@@ -265,6 +311,23 @@ typedef struct {
     uint32_t                         sys_notify_intercepted;
     void                           **notify_cb_slot;
     fn_lvx_event_cb_t                notify_orig_cb;
+
+    /* Global LVGL Spring Curve RAM Hook (anim_state.timer @ 0x61b8da6c) */
+    uint8_t                          spring_anim_enabled;
+    uint8_t                          spring_hook_installed;
+    uint8_t                          spring_in_cb;
+    uint8_t                          spring_retry_ticks;
+    uint32_t                         spring_upgraded_count;
+    void                           **spring_timer_cb_slot;
+    fn_lv_timer_cb_t                 spring_orig_timer_cb;
+
+    /* HyperIsland 2.0 Live Media Activity Hub */
+    uint8_t                          media_island_enabled;
+    uint8_t                          media_dismissed;
+    uint8_t                          media_idle_ticks;
+    uint8_t                          media_last_state;
+    char                             media_last_title[64];
+    char                             media_last_artist[64];
 
     /* VG-Lite hardware buffers & per-draw static path/matrix slots */
     vg_lite_buffer_t                 gpu_buf;
@@ -750,14 +813,19 @@ static void mvg_close_pill(void)
         g_mvg.pill_prog_fill   = (void *)0;
         g_mvg.pill_btn_pri     = (void *)0;
         g_mvg.pill_btn_pri_lbl = (void *)0;
+        g_mvg.pill_btn_mid     = (void *)0;
+        g_mvg.pill_btn_mid_lbl = (void *)0;
         g_mvg.pill_btn_cls     = (void *)0;
         g_mvg.pill_btn_cls_lbl = (void *)0;
+        g_mvg.pill_btn_x       = (void *)0;
+        g_mvg.pill_btn_x_lbl   = (void *)0;
     }
-    g_mvg.pill_state        = MVG_ISLAND_HIDDEN;
-    g_mvg.pill_closing      = 0u;
-    g_mvg.pill_persistent   = 0u;
-    g_mvg.pill_is_long_text = 0u;
-    g_mvg.pill_progress     = -1;
+    g_mvg.pill_state         = MVG_ISLAND_HIDDEN;
+    g_mvg.pill_closing       = 0u;
+    g_mvg.pill_persistent    = 0u;
+    g_mvg.pill_is_long_text  = 0u;
+    g_mvg.pill_is_media_mode = 0u;
+    g_mvg.pill_progress      = -1;
 }
 
 static void mvg_pill_tick(void *timer);
@@ -827,7 +895,9 @@ static void mvg_island_apply_layout(int32_t w, int32_t h, int32_t y)
             CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(g_mvg.pill_prog_fill, fw, 5);
         }
         mvg_obj_set_visible(g_mvg.pill_btn_pri, 1);
+        mvg_obj_set_visible(g_mvg.pill_btn_mid, g_mvg.pill_is_media_mode ? 1 : 0);
         mvg_obj_set_visible(g_mvg.pill_btn_cls, 1);
+        mvg_obj_set_visible(g_mvg.pill_btn_x, g_mvg.pill_is_media_mode ? 1 : 0);
     } else {
         int32_t y_off = show_prog ? -4 : 0;
         if (g_mvg.pill_badge) {
@@ -838,7 +908,9 @@ static void mvg_island_apply_layout(int32_t w, int32_t h, int32_t y)
         }
         mvg_obj_set_visible(g_mvg.pill_body_scroll, 0);
         mvg_obj_set_visible(g_mvg.pill_btn_pri, 0);
+        mvg_obj_set_visible(g_mvg.pill_btn_mid, 0);
         mvg_obj_set_visible(g_mvg.pill_btn_cls, 0);
+        mvg_obj_set_visible(g_mvg.pill_btn_x, 0);
         mvg_obj_set_visible(g_mvg.pill_prog_bg, show_prog);
         if (show_prog && g_mvg.pill_prog_bg && g_mvg.pill_prog_fill) {
             int32_t pw = iw - 56;
@@ -869,7 +941,7 @@ static void mvg_island_set_state(uint32_t next_state)
         }
     } else if (next_state == MVG_ISLAND_EXPANDED) {
         tw = 380.0f;
-        th = g_mvg.pill_is_long_text ? 268.0f : 172.0f;
+        th = g_mvg.pill_is_long_text ? 268.0f : (g_mvg.pill_is_media_mode ? 186.0f : 172.0f);
         ty = 16.0f;
         g_mvg.pill_closing = 0u;
         if (g_mvg.pill_label && g_mvg.pill_header_buf[0]) {
@@ -950,6 +1022,7 @@ static void mvg_island_on_body_click(void *lv_event)
 
 static void mvg_island_on_primary_click(void *lv_event)
 {
+    if (g_mvg.pill_is_media_mode) return;
     o65m_mvg_pill_cb_t cb = g_mvg.pill_cb;
     void *ud = g_mvg.pill_cb_ud;
     uint32_t pid = g_mvg.pill_active_id;
@@ -970,8 +1043,44 @@ static void mvg_island_on_primary_click(void *lv_event)
 static void mvg_island_on_close_click(void *lv_event)
 {
     (void)lv_event;
+    if (g_mvg.pill_is_media_mode) {
+        /* Next Track in media mode */
+        CALL_FW(fn_media_player_control_t, FW_MEDIA_PLAYER_CONTROL)(MVG_MEDIA_CMD_NEXT, 0u);
+        return;
+    }
     g_mvg.pill_cb = 0;
     g_mvg.pill_cb_ud = 0;
+    mvg_island_set_state(MVG_ISLAND_HIDDEN);
+}
+
+static void mvg_island_on_media_prev(void *lv_event)
+{
+    (void)lv_event;
+    CALL_FW(fn_media_player_control_t, FW_MEDIA_PLAYER_CONTROL)(MVG_MEDIA_CMD_PREV, 0u);
+}
+
+static void mvg_island_on_media_playpause(void *lv_event)
+{
+    (void)lv_event;
+    if (g_mvg.pill_media_playing) {
+        g_mvg.pill_media_playing = 0u;
+        CALL_FW(fn_media_player_control_t, FW_MEDIA_PLAYER_CONTROL)(MVG_MEDIA_CMD_PAUSE, 0u);
+        if (g_mvg.pill_btn_mid_lbl) {
+            CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_btn_mid_lbl, "播放");
+        }
+    } else {
+        g_mvg.pill_media_playing = 1u;
+        CALL_FW(fn_media_player_control_t, FW_MEDIA_PLAYER_CONTROL)(MVG_MEDIA_CMD_PLAY, 0u);
+        if (g_mvg.pill_btn_mid_lbl) {
+            CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_btn_mid_lbl, "暂停");
+        }
+    }
+}
+
+static void mvg_island_on_media_dismiss(void *lv_event)
+{
+    (void)lv_event;
+    g_mvg.media_dismissed = 1u;
     mvg_island_set_state(MVG_ISLAND_HIDDEN);
 }
 
@@ -1421,6 +1530,317 @@ static void mvg_notify_hook_remove(void)
     g_mvg.notify_hook_installed = 0u;
     g_mvg.notify_cb_slot        = (void **)0;
 }
+
+/* --------------------------------------------------------------------------
+ * HyperIsland 2.0: Live Media Activity Island (Phone BT + Local Watch Music)
+ *   - Compact persistent island (216x46) while music plays -> Tap to expand
+ *     3-button Media Control Card (Prev / Play-Pause / Next) via verified
+ *     media_player_control (0x609fc239).
+ *   - Zero new timers; polls get_active_music_info (0x609f9a6d) inside the
+ *     existing 500ms foreground tick only when screen_on != 0.
+ * -------------------------------------------------------------------------- */
+static int32_t mvg_show_media_island(const char *song_title, const char *artist,
+                                     uint8_t is_playing, uint8_t start_expanded)
+{
+    static char m_banner[64];
+    static char m_hdr[64];
+    static char m_sub[96];
+    uint32_t pos;
+    int32_t rc;
+    void *bmid, *bmid_lbl;
+
+    if (!song_title || !song_title[0]) song_title = "正在播放音乐";
+
+    pos = mvg_append_str(m_banner, 0u, sizeof(m_banner), is_playing ? "♪ " : "‖ ");
+    (void)mvg_utf8_truncate_1line(m_banner + pos, sizeof(m_banner) - pos, song_title, 9u);
+
+    pos = mvg_append_str(m_hdr, 0u, sizeof(m_hdr), "♪ ");
+    (void)mvg_utf8_truncate_1line(m_hdr + pos, sizeof(m_hdr) - pos, song_title, 12u);
+
+    if (artist && artist[0]) {
+        pos = mvg_utf8_truncate_1line(m_sub, sizeof(m_sub), artist, 12u);
+        (void)mvg_append_str(m_sub, pos, sizeof(m_sub), is_playing ? " · 正在播放" : " · 已暂停");
+    } else {
+        mvg_str_copy(m_sub, sizeof(m_sub), is_playing ? "媒体活态岛 · 点击顶部收起" : "媒体已暂停 · 点击播放");
+    }
+
+    rc = mvg_show_island_ex(m_banner, m_hdr, m_sub, 2600u, 0xA78BFAu, -1, 1u,
+                            (o65m_mvg_pill_cb_t)0, (void *)0);
+    if (rc <= 0 || !g_mvg.pill_inner) return rc;
+
+    g_mvg.pill_is_media_mode = 1u;
+    g_mvg.pill_media_playing = is_playing ? 1u : 0u;
+
+    /* Reconfigure bottom row to 3 tactile media buttons: [上一首] [暂停/播放] [下一首] */
+    if (g_mvg.pill_btn_pri) {
+        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(g_mvg.pill_btn_pri, 102, 44);
+        CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_btn_pri, MVG_ALIGN_BOTTOM_LEFT, 16, -14);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
+            g_mvg.pill_btn_pri, MVG_STYLE_BG_COLOR, 0x1E2634u, 0u);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
+            g_mvg.pill_btn_pri, MVG_STYLE_BG_OPA, 220u, 0u);
+        CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
+            g_mvg.pill_btn_pri, mvg_island_on_media_prev, MVG_PILL_LV_EVENT_CLICKED, (void *)0);
+        if (g_mvg.pill_btn_pri_lbl) {
+            CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_btn_pri_lbl, "上一首");
+        }
+    }
+
+    bmid = CALL_FW(fn_lv_obj_create_t, FW_LV_OBJ_CREATE)(g_mvg.pill_inner, (const void *)0);
+    if (bmid) {
+        g_mvg.pill_btn_mid = bmid;
+        CALL_FW(fn_lv_obj_remove_style_all_t, FW_LV_OBJ_REMOVE_STYLE_ALL)(bmid);
+        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(bmid, 114, 44);
+        CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bmid, MVG_ALIGN_BOTTOM_MID, 0, -14);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bmid, MVG_STYLE_RADIUS, 22u, 0u);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bmid, MVG_STYLE_BG_COLOR, 0xA78BFAu, 0u);
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bmid, MVG_STYLE_BG_OPA, 96u, 0u);
+        CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_ADD_FLAG)(bmid, MVG_FLAG_CLICKABLE);
+        CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
+            bmid, mvg_island_on_media_playpause, MVG_PILL_LV_EVENT_CLICKED, (void *)0);
+        mvg_obj_set_visible(bmid, 0);
+        bmid_lbl = CALL_FW(fn_lv_label_create_t, FW_LV_LABEL_CREATE)(bmid, (const void *)0);
+        if (bmid_lbl) {
+            g_mvg.pill_btn_mid_lbl = bmid_lbl;
+            CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(bmid_lbl, (const void *)(uintptr_t)CORE_STYLE_CJK_24, 255u, 0u);
+            CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bmid_lbl, MVG_STYLE_TEXT_COLOR, 0xFFFFFFu, 0u);
+            CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(bmid_lbl, is_playing ? "暂停" : "播放");
+            CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bmid_lbl, MVG_ALIGN_CENTER, 0, 0);
+        }
+    }
+
+    if (g_mvg.pill_btn_cls) {
+        CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(g_mvg.pill_btn_cls, 102, 44);
+        CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_btn_cls, MVG_ALIGN_BOTTOM_RIGHT, -16, -14);
+        if (g_mvg.pill_btn_cls_lbl) {
+            CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_btn_cls_lbl, "下一首");
+        }
+    }
+
+    {
+        void *bx = CALL_FW(fn_lv_obj_create_t, FW_LV_OBJ_CREATE)(g_mvg.pill_inner, (const void *)0);
+        if (bx) {
+            void *bxl;
+            g_mvg.pill_btn_x = bx;
+            CALL_FW(fn_lv_obj_remove_style_all_t, FW_LV_OBJ_REMOVE_STYLE_ALL)(bx);
+            CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(bx, 34, 34);
+            CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bx, MVG_ALIGN_TOP_RIGHT, -14, 12);
+            CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bx, MVG_STYLE_RADIUS, 17u, 0u);
+            CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bx, MVG_STYLE_BG_COLOR, 0x1E2634u, 0u);
+            CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bx, MVG_STYLE_BG_OPA, 210u, 0u);
+            CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_ADD_FLAG)(bx, MVG_FLAG_CLICKABLE);
+            CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
+                bx, mvg_island_on_media_dismiss, MVG_PILL_LV_EVENT_CLICKED, (void *)0);
+            mvg_obj_set_visible(bx, 0);
+            bxl = CALL_FW(fn_lv_label_create_t, FW_LV_LABEL_CREATE)(bx, (const void *)0);
+            if (bxl) {
+                g_mvg.pill_btn_x_lbl = bxl;
+                CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(bxl, (const void *)(uintptr_t)CORE_STYLE_CJK_24, 255u, 0u);
+                CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(bxl, MVG_STYLE_TEXT_COLOR, 0xD0DCE8u, 0u);
+                CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(bxl, "×");
+                CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bxl, MVG_ALIGN_CENTER, 0, 0);
+            }
+        }
+    }
+
+    if (start_expanded) {
+        mvg_island_set_state(MVG_ISLAND_EXPANDED);
+    } else {
+        mvg_island_set_state(MVG_ISLAND_COMPACT);
+    }
+    return rc;
+}
+
+static void mvg_poll_media_live_island(void)
+{
+    const uint8_t *info;
+    uint8_t state;
+    const char *title;
+    const char *artist;
+
+    if (!g_mvg.media_island_enabled || !g_mvg.screen_on || g_mvg.overlay_root) return;
+    info = CALL_FW(fn_get_active_music_info_t, FW_GET_ACTIVE_MUSIC_INFO)();
+    if (!mvg_ptr_valid(info)) return;
+
+    state  = info[0];
+    title  = (const char *)(info + 1u);
+    artist = (const char *)(info + 0x41u);
+
+    if (state == MVG_MEDIA_STATE_PLAYING && title[0] != '\0') {
+        int track_changed = !mvg_str_eq(g_mvg.media_last_title, title);
+        g_mvg.media_idle_ticks = 0u;
+        if (track_changed) {
+            g_mvg.media_dismissed = 0u;
+            mvg_str_copy(g_mvg.media_last_title, sizeof(g_mvg.media_last_title), title);
+            mvg_str_copy(g_mvg.media_last_artist, sizeof(g_mvg.media_last_artist), artist);
+        }
+        g_mvg.media_last_state = state;
+
+        if (!g_mvg.media_dismissed) {
+            if (g_mvg.pill_state == MVG_ISLAND_HIDDEN) {
+                /* Auto-show (or auto-restore after a transient notification finishes!) */
+                (void)mvg_show_media_island(title, artist, 1u, 0u);
+            } else if (g_mvg.pill_is_media_mode && (track_changed || !g_mvg.pill_media_playing)) {
+                static char m_b[64];
+                static char m_h[64];
+                uint32_t pos = mvg_append_str(m_b, 0u, sizeof(m_b), "♪ ");
+                (void)mvg_utf8_truncate_1line(m_b + pos, sizeof(m_b) - pos, title, 9u);
+                pos = mvg_append_str(m_h, 0u, sizeof(m_h), "♪ ");
+                (void)mvg_utf8_truncate_1line(m_h + pos, sizeof(m_h) - pos, title, 12u);
+                mvg_str_copy(g_mvg.pill_title_buf, sizeof(g_mvg.pill_title_buf), m_b);
+                mvg_str_copy(g_mvg.pill_header_buf, sizeof(g_mvg.pill_header_buf), m_h);
+                g_mvg.pill_media_playing = 1u;
+                if (g_mvg.pill_label) {
+                    CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(
+                        g_mvg.pill_label,
+                        (g_mvg.pill_state == MVG_ISLAND_EXPANDED) ? g_mvg.pill_header_buf : g_mvg.pill_title_buf);
+                }
+                if (g_mvg.pill_btn_mid_lbl) {
+                    CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_btn_mid_lbl, "暂停");
+                }
+            }
+        }
+    } else if (state == MVG_MEDIA_STATE_PAUSED) {
+        g_mvg.media_last_state = state;
+        g_mvg.media_idle_ticks = 0u;
+        if (g_mvg.pill_is_media_mode && g_mvg.pill_media_playing) {
+            g_mvg.pill_media_playing = 0u;
+            if (g_mvg.pill_btn_mid_lbl) {
+                CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_btn_mid_lbl, "播放");
+            }
+        }
+    } else {
+        /* Stopped / disconnected: auto-dismiss Media Live Island after 3s (6 ticks) */
+        g_mvg.media_last_state = state;
+        if (g_mvg.pill_is_media_mode && g_mvg.pill_state != MVG_ISLAND_HIDDEN) {
+            g_mvg.media_idle_ticks++;
+            if (g_mvg.media_idle_ticks >= 6u) {
+                g_mvg.media_idle_ticks = 0u;
+                mvg_island_set_state(MVG_ISLAND_HIDDEN);
+            }
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * Global System LVGL Spring Curve RAM Hook (anim_state.timer @ 0x61b8da6c)
+ *   - Upgrades stock single-shot UI transitions (linear / ease_out / ease_in_out,
+ *     120..900 ms, repeat_cnt <= 1) to a silky critically-damped HyperOS 4
+ *     exponential spring curve: f(u) = 1 - (1 - u)^4.
+ *   - Strictly monotonic in [0, 1] -> 100% safe for opacity (0..255), size,
+ *     scroll, and translation without wrap/clip glitches.
+ *   - Never touches lv_anim_path_step (sprite frames) or infinite spinners.
+ *   - Zero extra timers, zero idle CPU; restores timer_cb & active path_cbs
+ *     cleanly on toggle OFF or module deactivate/unload.
+ * -------------------------------------------------------------------------- */
+static int32_t mvg_hyperos4_spring_path_cb(const void *a_ptr)
+{
+    const uint8_t *a = (const uint8_t *)a_ptr;
+    int32_t start_v, end_v, duration, act_time;
+    float u, v, v2, p;
+
+    if (!mvg_ptr_valid(a)) return 0;
+    start_v  = *(const int32_t *)(a + 0x24u);
+    end_v    = *(const int32_t *)(a + 0x2Cu);
+    duration = *(const int32_t *)(a + 0x30u);
+    act_time = *(const int32_t *)(a + 0x34u);
+
+    if (duration <= 0 || act_time >= duration) return end_v;
+    if (act_time <= 0) return start_v;
+
+    u  = (float)act_time / (float)duration;
+    v  = 1.0f - u;
+    v2 = v * v;
+    /* HyperOS 4 snappy critically-damped spring feel: 1 - (1-u)^4 */
+    p  = 1.0f - (v2 * v2);
+    if (p < 0.0f) p = 0.0f;
+    if (p > 1.0f) p = 1.0f;
+
+    return start_v + (int32_t)((float)(end_v - start_v) * p + ((end_v >= start_v) ? 0.5f : -0.5f));
+}
+
+static void mvg_on_lv_anim_timer(void *timer)
+{
+    fn_lv_timer_cb_t orig = g_mvg.spring_orig_timer_cb
+        ? g_mvg.spring_orig_timer_cb
+        : (fn_lv_timer_cb_t)(uintptr_t)FW_LV_ANIM_TIMER_ORIG_CB;
+
+    if (!g_mvg.spring_in_cb && g_mvg.spring_anim_enabled) {
+        void *ll = (void *)(uintptr_t)FW_LV_ANIM_LL;
+        uint8_t *a = (uint8_t *)CALL_FW(fn_lv_ll_get_head_t, FW_LV_LL_GET_HEAD)(ll);
+        uint32_t iter = 0u;
+
+        g_mvg.spring_in_cb = 1u;
+        while (mvg_ptr_valid(a) && iter < 64u) {
+            uint32_t pcb = *(uint32_t *)(a + 0x20u);
+            if (pcb == FW_LV_ANIM_PATH_LINEAR ||
+                pcb == FW_LV_ANIM_PATH_EASE_OUT ||
+                pcb == FW_LV_ANIM_PATH_EASE_IN_OUT) {
+                int32_t dur    = *(int32_t *)(a + 0x30u);
+                int32_t startv = *(int32_t *)(a + 0x24u);
+                int32_t endv   = *(int32_t *)(a + 0x2Cu);
+                uint16_t rep   = *(uint16_t *)(a + 0x44u);
+                if (dur >= 120 && dur <= 900 && rep <= 1u && startv != endv) {
+                    *(fn_lv_anim_path_cb_t *)(a + 0x20u) = mvg_hyperos4_spring_path_cb;
+                    g_mvg.spring_upgraded_count++;
+                }
+            }
+            a = (uint8_t *)CALL_FW(fn_lv_ll_get_next_t, FW_LV_LL_GET_NEXT)(ll, a);
+            iter++;
+        }
+        g_mvg.spring_in_cb = 0u;
+    }
+
+    orig(timer);
+}
+
+static int32_t mvg_spring_hook_install(void)
+{
+    uint8_t *timer;
+    uint32_t cur_cb;
+
+    if (g_mvg.spring_hook_installed) return 0;
+    timer = *(uint8_t **)(uintptr_t)FW_LV_ANIM_TIMER_PTR;
+    if (!mvg_ptr_valid(timer)) return -1;
+
+    cur_cb = *(uint32_t *)(timer + 0x08u);
+    if (cur_cb != FW_LV_ANIM_TIMER_ORIG_CB) return -2;
+
+    g_mvg.spring_timer_cb_slot = (void **)(timer + 0x08u);
+    g_mvg.spring_orig_timer_cb = (fn_lv_timer_cb_t)(uintptr_t)FW_LV_ANIM_TIMER_ORIG_CB;
+    *g_mvg.spring_timer_cb_slot = (void *)mvg_on_lv_anim_timer;
+    __asm__ volatile("" ::: "memory");
+    g_mvg.spring_hook_installed = 1u;
+    return 0;
+}
+
+static void mvg_spring_hook_remove(void)
+{
+    void *ll = (void *)(uintptr_t)FW_LV_ANIM_LL;
+    uint8_t *a;
+    uint32_t iter = 0u;
+
+    /* 1. Restore anim_timer->timer_cb first */
+    if (g_mvg.spring_hook_installed && g_mvg.spring_timer_cb_slot && g_mvg.spring_orig_timer_cb) {
+        if (*g_mvg.spring_timer_cb_slot == (void *)mvg_on_lv_anim_timer) {
+            *g_mvg.spring_timer_cb_slot = (void *)g_mvg.spring_orig_timer_cb;
+            __asm__ volatile("" ::: "memory");
+        }
+    }
+    /* 2. Restore any in-flight lv_anim_t still referencing our path_cb (zero dangling ptr on unload!) */
+    a = (uint8_t *)CALL_FW(fn_lv_ll_get_head_t, FW_LV_LL_GET_HEAD)(ll);
+    while (mvg_ptr_valid(a) && iter < 64u) {
+        if (*(void **)(a + 0x20u) == (void *)mvg_hyperos4_spring_path_cb) {
+            *(uint32_t *)(a + 0x20u) = FW_LV_ANIM_PATH_EASE_OUT;
+        }
+        a = (uint8_t *)CALL_FW(fn_lv_ll_get_next_t, FW_LV_LL_GET_NEXT)(ll, a);
+        iter++;
+    }
+    __asm__ volatile("" ::: "memory");
+    g_mvg.spring_hook_installed = 0u;
+    g_mvg.spring_timer_cb_slot  = (void **)0;
+}
+
 
 static int32_t mvg_api_show_pill(const char *text, uint32_t duration_ms)
 {
@@ -2423,6 +2843,10 @@ static void mvg_subsys_ensure_init(const struct canopus_context_v1 *ctx)
         g_mvg.sys_events_enabled        = 0u;
         /* Pure-RAM System Notification -> HyperIsland interception: default ON (zero polling) */
         g_mvg.sys_notify_island_enabled = 1u;
+        /* Pure-RAM Global LVGL Spring Curve Hook: default ON (zero extra timer) */
+        g_mvg.spring_anim_enabled       = 1u;
+        /* HyperIsland 2.0 Live Media Activity Hub: default ON (piggybacks 500ms fg tick) */
+        g_mvg.media_island_enabled      = 1u;
         if (ctx && ctx->fs && ctx->fs->open && ctx->fs->close) {
             int32_t kfd = ctx->fs->open(ctx, MVG_NO_EVENTS_PATH, CANOPUS_FS_READ);
             if (kfd >= 0) {
@@ -2433,6 +2857,16 @@ static void mvg_subsys_ensure_init(const struct canopus_context_v1 *ctx)
             if (kfd >= 0) {
                 (void)ctx->fs->close(ctx, kfd);
                 g_mvg.sys_notify_island_enabled = 0u;
+            }
+            kfd = ctx->fs->open(ctx, MVG_NO_SPRING_ANIM_PATH, CANOPUS_FS_READ);
+            if (kfd >= 0) {
+                (void)ctx->fs->close(ctx, kfd);
+                g_mvg.spring_anim_enabled = 0u;
+            }
+            kfd = ctx->fs->open(ctx, MVG_NO_MEDIA_ISLAND_PATH, CANOPUS_FS_READ);
+            if (kfd >= 0) {
+                (void)ctx->fs->close(ctx, kfd);
+                g_mvg.media_island_enabled = 0u;
             }
         }
         g_mvg.initialized        = 1u;
@@ -2451,11 +2885,16 @@ static void mvg_subsys_activate(const struct canopus_context_v1 *ctx)
         g_mvg.notify_retry_ticks = 0u;
         (void)mvg_notify_hook_install();
     }
+    if (g_mvg.spring_anim_enabled) {
+        g_mvg.spring_retry_ticks = 0u;
+        (void)mvg_spring_hook_install();
+    }
 }
 
 static void mvg_subsys_deactivate(const struct canopus_context_v1 *ctx)
 {
     (void)ctx;
+    mvg_spring_hook_remove();
     mvg_notify_hook_remove();
     mvg_close_demo();
     mvg_close_pill();
@@ -2472,5 +2911,13 @@ static void mvg_subsys_tick(const struct canopus_context_v1 *ctx)
             (void)mvg_notify_hook_install();
         }
     }
+    if (g_mvg.spring_anim_enabled && !g_mvg.spring_hook_installed &&
+        g_mvg.spring_retry_ticks < 60u) {
+        g_mvg.spring_retry_ticks++;
+        if ((g_mvg.spring_retry_ticks & 3u) == 0u) {
+            (void)mvg_spring_hook_install();
+        }
+    }
+    mvg_poll_media_live_island();
     mvg_poll_ipc(ctx, 0, (void *)0);
 }

@@ -614,7 +614,8 @@ static uint8_t fg_match_virtual_path(const char *path)
     if (fg_ends_with(path, "/frosted/heavy.bin"))  return FG_VAR_HEAVY;
     if (g_fg.sys_hook_enabled) {
         if (fg_ends_with(path, "/common/bg/gaussian_blur_1.bin") ||
-            fg_ends_with(path, "/common/bg/gaussian_blur_2.bin")) {
+            fg_ends_with(path, "/common/bg/gaussian_blur_2.bin") ||
+            fg_ends_with(path, "/common/bg/list_bg.bin")) {
             return FG_VAR_SYS;
         }
     }

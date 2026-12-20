@@ -45,7 +45,7 @@
 #include "motion_backdrop.h"
 
 #define O65M_CORE_MODULE_ID       "o65m_core"
-#define O65M_CORE_MODULE_VERSION  "1.2.0"
+#define O65M_CORE_MODULE_VERSION  "1.3.0"
 #define O65M_CORE_TICK_MS         500u
 
 #ifndef CANOPUS_TARGET_ID
@@ -108,6 +108,9 @@ enum {
     CORE_EV_CLEAR_NOTIFY     = 107u,
     CORE_EV_REFRESH_HRV      = 108u,
     CORE_EV_TOGGLE_SYS_NOTIFY = 109u,
+    CORE_EV_TOGGLE_SPRING_ANIM = 110u,
+    CORE_EV_TOGGLE_MEDIA_ISLAND = 111u,
+    CORE_EV_TEST_MEDIA_ISLAND  = 112u,
 };
 
 static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
@@ -132,7 +135,9 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
         pos = fg_append_str(glass_buf, 0u, sizeof(glass_buf),
                             g_fg.hook_installed ? "运行中 · " : "未挂载 · ");
         pos = fg_append_str(glass_buf, pos, sizeof(glass_buf),
-                            g_fg.sys_hook_enabled ? "系统拦截:开 · r=" : "系统拦截:关 · r=");
+                            g_fg.sys_hook_enabled ? "系统拦截:开(" : "系统拦截:关(");
+        pos = fg_append_u32(glass_buf, pos, sizeof(glass_buf), g_fg.sys_intercept_count);
+        pos = fg_append_str(glass_buf, pos, sizeof(glass_buf), "次) · r=");
         pos = fg_append_u32(glass_buf, pos, sizeof(glass_buf), g_fg.radius);
         pos = fg_append_str(glass_buf, pos, sizeof(glass_buf), " · ");
         pos = fg_append_u32(glass_buf, pos, sizeof(glass_buf), g_fg.last_cost_ms);
@@ -152,9 +157,18 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
         } else {
             pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), "关");
         }
-        pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), " · uORB:");
+        pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), " · 弹簧:");
+        if (g_mvg.spring_anim_enabled) {
+            pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf),
+                                 g_mvg.spring_hook_installed ? "开(" : "待挂(");
+            pos = mvg_append_u32(motion_buf, pos, sizeof(motion_buf), g_mvg.spring_upgraded_count);
+            pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), ")");
+        } else {
+            pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), "关");
+        }
+        pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), " · 媒体岛:");
         (void)mvg_append_str(motion_buf, pos, sizeof(motion_buf),
-                             g_mvg.sys_events_enabled ? "开" : "关");
+                             g_mvg.media_island_enabled ? "开" : "关");
     }
 
     /* 3) NotifyBridge status */
@@ -187,7 +201,7 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_section_props_v1 sec = {
-            sizeof(sec), "四合一核心状态 v1.2", fg_strlen("四合一核心状态 v1.2")
+            sizeof(sec), "四合一核心状态 v1.3", fg_strlen("四合一核心状态 v1.3")
         };
         rc = ctx->ui->section(tree, 10u, &sec);
     }
@@ -200,7 +214,7 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_status_row_props_v1 st2 = {
-            sizeof(st2), "动态超级岛", fg_strlen("动态超级岛"),
+            sizeof(st2), "超级岛 2.0 / 弹簧", fg_strlen("超级岛 2.0 / 弹簧"),
             motion_buf, fg_strlen(motion_buf)
         };
         rc = ctx->ui->status_row(tree, 12u, &st2);
@@ -220,6 +234,26 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
         rc = ctx->ui->status_row(tree, 14u, &st4);
     }
     if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 a_sp = {
+            sizeof(a_sp),
+            "切换全局弹簧动效曲线", fg_strlen("切换全局弹簧动效曲线"),
+            "纯内存接管 LVGL 系统过渡曲线，升级 HyperOS 4 阻尼手感（默认开启）",
+            fg_strlen("纯内存接管 LVGL 系统过渡曲线，升级 HyperOS 4 阻尼手感（默认开启）"),
+            CORE_EV_TOGGLE_SPRING_ANIM, 1u
+        };
+        rc = ctx->ui->action_row(tree, 18u, &a_sp);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 a_md = {
+            sizeof(a_md),
+            "切换媒体活态常驻岛", fg_strlen("切换媒体活态常驻岛"),
+            "播放手机/本地音乐时顶部迷你药丸常驻，点开直接切歌暂停（默认开启）",
+            fg_strlen("播放手机/本地音乐时顶部迷你药丸常驻，点开直接切歌暂停（默认开启）"),
+            CORE_EV_TOGGLE_MEDIA_ISLAND, 1u
+        };
+        rc = ctx->ui->action_row(tree, 19u, &a_md);
+    }
+    if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_action_row_props_v1 a0 = {
             sizeof(a0),
             "切换系统通知转超级岛", fg_strlen("切换系统通知转超级岛"),
@@ -228,6 +262,16 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
             CORE_EV_TOGGLE_SYS_NOTIFY, 1u
         };
         rc = ctx->ui->action_row(tree, 20u, &a0);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 a_tm = {
+            sizeof(a_tm),
+            "测试超级岛 2.0 媒体播控", fg_strlen("测试超级岛 2.0 媒体播控"),
+            "弹出带上一首/暂停/下一首实机控制按钮的媒体超级岛大卡片",
+            fg_strlen("弹出带上一首/暂停/下一首实机控制按钮的媒体超级岛大卡片"),
+            CORE_EV_TEST_MEDIA_ISLAND, 1u
+        };
+        rc = ctx->ui->action_row(tree, 29u, &a_tm);
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_action_row_props_v1 a1 = {
@@ -253,8 +297,8 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
         struct canopus_ui_action_row_props_v1 a3 = {
             sizeof(a3),
             "切换系统浮层液态玻璃", fg_strlen("切换系统浮层液态玻璃"),
-            "仅拦截 gaussian_blur_1/2.bin（默认开启）",
-            fg_strlen("仅拦截 gaussian_blur_1/2.bin（默认开启）"),
+            "拦截 gaussian_blur_1/2 与 list_bg 系统浮层（默认开启）",
+            fg_strlen("拦截 gaussian_blur_1/2 与 list_bg 系统浮层（默认开启）"),
             CORE_EV_TOGGLE_SYS_HOOK, 1u
         };
         rc = ctx->ui->action_row(tree, 23u, &a3);
@@ -344,7 +388,31 @@ static int32_t core_ui_on_event(const struct canopus_context_v1 *ctx,
     }
 
     g_core.ui_ctx = ui;
-    if (event->event_id == CORE_EV_TOGGLE_SYS_NOTIFY) {
+    if (event->event_id == CORE_EV_TOGGLE_SPRING_ANIM) {
+        if (g_mvg.spring_anim_enabled) {
+            g_mvg.spring_anim_enabled = 0u;
+            mvg_spring_hook_remove();
+        } else {
+            g_mvg.spring_anim_enabled = 1u;
+            g_mvg.spring_retry_ticks = 0u;
+            (void)mvg_spring_hook_install();
+        }
+    } else if (event->event_id == CORE_EV_TOGGLE_MEDIA_ISLAND) {
+        if (g_mvg.media_island_enabled) {
+            g_mvg.media_island_enabled = 0u;
+            if (g_mvg.pill_is_media_mode) mvg_island_set_state(MVG_ISLAND_HIDDEN);
+        } else {
+            g_mvg.media_island_enabled = 1u;
+            g_mvg.media_dismissed = 0u;
+        }
+    } else if (event->event_id == CORE_EV_TEST_MEDIA_ISLAND) {
+        const uint8_t *info = CALL_FW(fn_get_active_music_info_t, FW_GET_ACTIVE_MUSIC_INFO)();
+        int has_real = (mvg_ptr_valid(info) && info[1] != '\0');
+        const char *st = has_real ? (const char *)(info + 1u) : "晴天 - 周杰伦";
+        const char *sa = (has_real && info[0x41u] != '\0') ? (const char *)(info + 0x41u) : "HyperIsland 2.0 媒体播控";
+        uint8_t playing = has_real ? ((info[0] == MVG_MEDIA_STATE_PLAYING) ? 1u : 0u) : 1u;
+        (void)mvg_show_media_island(st, sa, playing, 1u);
+    } else if (event->event_id == CORE_EV_TOGGLE_SYS_NOTIFY) {
         if (g_mvg.sys_notify_island_enabled) {
             g_mvg.sys_notify_island_enabled = 0u;
             mvg_notify_hook_remove();
