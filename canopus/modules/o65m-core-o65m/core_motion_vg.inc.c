@@ -419,14 +419,6 @@ static void mvg_zero(void *dst, uint32_t n)
     for (i = 0u; i < n; i++) p[i] = 0u;
 }
 
-static uint32_t mvg_strlen(const char *s)
-{
-    uint32_t n = 0u;
-    if (!s) return 0u;
-    while (s[n] != '\0') n++;
-    return n;
-}
-
 static uint32_t mvg_append_str(char *dst, uint32_t pos, uint32_t cap, const char *src)
 {
     uint32_t i = 0u;

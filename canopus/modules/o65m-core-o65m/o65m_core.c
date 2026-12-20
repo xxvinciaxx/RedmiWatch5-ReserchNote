@@ -20,7 +20,7 @@
  *      - System uORB charging/HR events default OFF for deep-sleep hygiene
  *
  *   3. Delegated QuickApp Notification & Dynamic Pill Bridge (`notify_bridge` v0.1.1):
- *      - Watches `/data/quickapp/files/<pkg>/notify_cmd.json` & `/data/canopus/notify_cmd.json`
+ *      - Watches `/data/quickapp/files/<pkg>/notify_cmd.json` & `/data/canopus/m.o65m_core/notify_cmd.json`
  *      - `CLOCK_REALTIME` persistent scheduled reminders & live countdown pills
  *      - Tap-to-launch QuickApp route handoff (`quickapp_launch_app` @ 0x60A49E85)
  *      - Calls `mvg_api_show_pill_ex` directly in C (zero cross-module ABI file hops)
@@ -45,7 +45,7 @@
 #include "motion_backdrop.h"
 
 #define O65M_CORE_MODULE_ID       "o65m_core"
-#define O65M_CORE_MODULE_VERSION  "1.3.0"
+#define O65M_CORE_MODULE_VERSION  "1.3.1"
 #define O65M_CORE_TICK_MS         500u
 
 #ifndef CANOPUS_TARGET_ID

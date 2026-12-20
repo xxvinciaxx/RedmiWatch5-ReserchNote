@@ -1,5 +1,5 @@
 /**
- * notify_client.js — QuickApp JS SDK for Canopus notify-bridge-o65m (v0.1.0)
+ * notify_client.js — QuickApp JS SDK for Canopus o65m_core
  *
  * Capabilities:
  *   - sendNow():            Immediate Dynamic Pill notification
@@ -17,7 +17,13 @@ const CMD_URI = 'internal://files/notify_cmd.json'
 const STATUS_URI = 'internal://files/notify_status.json'
 const ACTION_URI = 'internal://files/notify_action.json'
 const ACK_POLL_MS = 180
-const ACK_TIMEOUT_MS = 2200
+// The foreground bridge scans QuickApp directories every 8 x 500 ms.
+// Allow two scans plus scheduling jitter without increasing watch wakeups.
+const ACK_TIMEOUT_MS = 9000
+
+// All clients in this QuickApp share one command file and one status file.
+let queue = Promise.resolve()
+let lastSeq = 0
 
 function writeTextFile(uri, text) {
   return new Promise((resolve, reject) => {
@@ -59,17 +65,25 @@ function safeJsonParse(raw) {
 }
 
 export default class NotifyClient {
-  constructor() {
-    this._seq = Math.max(1, Math.floor(Date.now() / 100) % 100000000)
+  _sendCmd(payload) {
+    const result = queue.then(() => this._writeAndWait(payload))
+    queue = result.then(() => {}, () => {})
+    return result
   }
 
-  _nextSeq() {
-    this._seq += 1
-    return this._seq
-  }
-
-  async _sendCmd(payload, waitAck = true) {
-    const seq = this._nextSeq()
+  async _writeAndWait(payload) {
+    if (!lastSeq) {
+      // A new QuickApp instance may start before the old command is consumed,
+      // or after the watch clock was adjusted. Keep the on-disk high water mark.
+      lastSeq = Math.max(1, Math.floor(Date.now() / 1000))
+      for (const uri of [STATUS_URI, CMD_URI]) {
+        const prev = safeJsonParse(await readTextFile(uri).catch(() => ''))
+        const seq = prev && Number(prev.seq)
+        if (seq > lastSeq && seq <= 0xffffffff && seq === Math.floor(seq)) lastSeq = seq
+      }
+    }
+    if (lastSeq >= 0xffffffff) throw new Error('notify sequence exhausted')
+    const seq = ++lastSeq
     const body = Object.assign({ seq }, payload)
     if (body.action && typeof body.action === 'object') {
       if (body.action.uri) body.uri = String(body.action.uri)
@@ -79,7 +93,6 @@ export default class NotifyClient {
       delete body.action
     }
     await writeTextFile(CMD_URI, JSON.stringify(body))
-    if (!waitAck) return { ok: true, seq }
     return this._waitForAck(seq)
   }
 
@@ -90,7 +103,7 @@ export default class NotifyClient {
         readTextFile(STATUS_URI)
           .then((raw) => {
             const st = safeJsonParse(raw)
-            if (st && Number(st.seq) >= targetSeq) {
+            if (st && Number(st.seq) === targetSeq) {
               resolve(st)
               return
             }
@@ -113,7 +126,7 @@ export default class NotifyClient {
   }
 
   probe() {
-    return this._sendCmd({ op: 'probe' }, true)
+    return this._sendCmd({ op: 'probe' })
   }
 
   sendNow({ id = 'msg', title, body = '', wake = true, vibrate = true, durationMs = 5000, accentRgb = 0, action = null }) {

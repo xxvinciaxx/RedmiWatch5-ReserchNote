@@ -41,13 +41,14 @@ typedef struct {
 /* --------------------------------------------------------------------------
  * Constants & Quotas
  * -------------------------------------------------------------------------- */
-#define NB_VERSION_STR          "0.1.1"
+#define NB_VERSION_STR          "0.1.2"
 #define NB_QA_FILES_ROOT        "/data/quickapp/files"
-#define NB_GLOBAL_IPC_DIR       "/data/canopus"
+#define NB_GLOBAL_IPC_DIR       "/data/canopus/m.o65m_core"
 #define NB_CMD_FILENAME         "notify_cmd.json"
 #define NB_STATUS_FILENAME      "notify_status.json"
 #define NB_ACTION_FILENAME      "notify_action.json"
-#define NB_PERSIST_PATH         "/data/canopus/notify_schedules.json"
+#define NB_PERSIST_PATH         "notify_schedules.json"
+#define NB_PERSIST_TMP          "notify_schedules.tmp"
 #define NB_MVG_ABI_PATH         "/tmp/motion_vg.abi"
 
 #define NB_POLL_MS              500u
@@ -73,7 +74,8 @@ enum {
     NB_ERR_PARSE    = 1,
     NB_ERR_COOLDOWN = 2,
     NB_ERR_FULL     = 3,
-    NB_ERR_NOTFOUND = 4
+    NB_ERR_NOTFOUND = 4,
+    NB_ERR_STORAGE  = 5
 };
 
 enum {
@@ -142,7 +144,10 @@ static nb_state_t g_nb;
 static char s_ipc_buf[NB_IPC_BUF_SIZE];
 static char s_path_buf[256];
 static char s_out_buf[1024];
-static char s_persist_buf[8192];
+/* One escaped record including raw action params is < 1536 bytes. */
+static char s_persist_buf[2048];
+/* Only used while dispatching a send command on the shared UI timer. */
+static char s_title[NB_TITLE_MAX], s_body[NB_BODY_MAX], s_uri[NB_URI_MAX], s_params[NB_PARAMS_MAX];
 
 /* --------------------------------------------------------------------------
  * Freestanding string & number helpers (no libc dependency)
@@ -306,15 +311,19 @@ static uint32_t nb_mono_ms(void)
  * -------------------------------------------------------------------------- */
 static const char *nb_json_find_val(const char *json, const char *key)
 {
-    uint32_t klen = nb_strlen(key);
+    uint32_t klen = nb_strlen(key), depth = 0u;
     const char *p = json;
     if (!json || !key || klen == 0u) return 0;
     while (*p != '\0') {
-        if (*p == '"') {
+        if (*p == '{' || *p == '[') depth++;
+        else if (*p == '}' || *p == ']') {
+            if (!depth) return 0;
+            depth--;
+        } else if (*p == '"') {
             const char *ks = p + 1;
             uint32_t i = 0u;
             while (i < klen && ks[i] == key[i]) i++;
-            if (i == klen && ks[i] == '"') {
+            if (depth == 1u && i == klen && ks[i] == '"') {
                 const char *q = ks + i + 1;
                 while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++;
                 if (*q == ':') {
@@ -353,6 +362,11 @@ static int nb_json_get_str(const char *json, const char *key, char *out, uint32_
             out[i++] = *v++;
         }
     }
+    /* A fixed-size title/body may end in the middle of a CJK code point. */
+    if (i + 1u == cap && ((uint8_t)*v & 0xc0u) == 0x80u) {
+        while (i && ((uint8_t)out[i - 1u] & 0xc0u) == 0x80u) i--;
+        if (i) i--;
+    }
     out[i] = '\0';
     return 1;
 }
@@ -387,14 +401,18 @@ static int nb_json_get_raw_obj(const char *json, const char *key, char *out, uin
     const char *v = nb_json_find_val(json, key);
     uint32_t i = 0u;
     int depth = 0;
-    uint8_t in_str = 0u;
+    uint8_t in_str = 0u, escaped = 0u;
     if (!out || cap == 0u) return 0;
     out[0] = '\0';
     if (!v || *v != '{') return 0;
     while (*v != '\0' && i + 1u < cap) {
         char c = *v++;
         out[i++] = c;
-        if (c == '"' && (i < 2u || out[i - 2u] != '\\')) {
+        if (escaped) {
+            escaped = 0u;
+        } else if (in_str && c == '\\') {
+            escaped = 1u;
+        } else if (c == '"') {
             in_str = (uint8_t)(!in_str);
         } else if (!in_str) {
             if (c == '{') depth++;
@@ -405,7 +423,9 @@ static int nb_json_get_raw_obj(const char *json, const char *key, char *out, uin
         }
     }
     out[i] = '\0';
-    return (depth == 0 && i >= 2u);
+    if (depth == 0 && i >= 2u) return 1;
+    out[0] = '\0';
+    return 0;
 }
 
 /* --------------------------------------------------------------------------
@@ -508,7 +528,7 @@ static void nb_present_pill(const char *pkg, const char *id,
         (void)CALL_FW(fn_screen_turn_on_t, FW_SCREEN_TURN_ON)("notify_bridge", 26u);
     }
 
-    if (mvg && (mvg && mvg->show_pill_ex)) {
+    if (o65m_mvg_has_pill_ex(mvg)) {
         o65m_mvg_pill_opts_t opts;
         opts.title       = title;
         opts.subtitle    = (subtitle && subtitle[0] != '\0') ? subtitle : 0;
@@ -572,11 +592,17 @@ static int32_t nb_find_or_alloc_task(const char *pkg, const char *id)
     return free_idx;
 }
 
-static void nb_persist_save(void)
+static int nb_persist_save(void)
 {
-    uint32_t i, pos = 0u;
+    const struct canopus_context_v1 *ctx = g_nb.ctx;
+    uint32_t i;
+    int32_t fd;
+    if (!ctx || !ctx->fs || !ctx->fs->rename) return NB_ERR_STORAGE;
+    fd = ctx->fs->open(ctx, NB_PERSIST_TMP, CANOPUS_FS_WRITE | CANOPUS_FS_CREATE | CANOPUS_FS_TRUNC);
+    if (fd < 0) return NB_ERR_STORAGE;
     for (i = 0u; i < NB_MAX_TASKS; i++) {
         const nb_task_t *t = &g_nb.tasks[i];
+        uint32_t pos = 0u;
         if (!t->in_use) continue;
         pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), "{\"pkg\":\"");
         pos = nb_append_json_escaped(s_persist_buf, pos, sizeof(s_persist_buf), t->pkg);
@@ -598,52 +624,88 @@ static void nb_persist_save(void)
         pos = nb_append_json_escaped(s_persist_buf, pos, sizeof(s_persist_buf), t->body);
         pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), "\",\"uri\":\"");
         pos = nb_append_json_escaped(s_persist_buf, pos, sizeof(s_persist_buf), t->action_uri);
-        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), "\"}\n");
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), "\",\"finishTitle\":\"");
+        pos = nb_append_json_escaped(s_persist_buf, pos, sizeof(s_persist_buf), t->finish_title);
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), "\",\"finishBody\":\"");
+        pos = nb_append_json_escaped(s_persist_buf, pos, sizeof(s_persist_buf), t->finish_body);
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), "\",\"vibrate\":");
+        pos = nb_append_i64(s_persist_buf, pos, sizeof(s_persist_buf), t->vibrate);
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), ",\"accentRgb\":");
+        pos = nb_append_i64(s_persist_buf, pos, sizeof(s_persist_buf), t->accent_rgb);
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), ",\"params\":");
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), t->action_params[0] ? t->action_params : "{}");
+        pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), "}\n");
+        if (pos >= sizeof(s_persist_buf) - 1u ||
+            ctx->fs->write(ctx, fd, s_persist_buf, pos) != (int32_t)pos) {
+            (void)ctx->fs->close(ctx, fd);
+            return NB_ERR_STORAGE; /* Preserve the previous complete snapshot. */
+        }
     }
-    (void)nb_write_file(NB_PERSIST_PATH, s_persist_buf, pos);
+    if (ctx->fs->close(ctx, fd) != 0 ||
+        ctx->fs->rename(ctx, NB_PERSIST_TMP, NB_PERSIST_PATH) != 0) return NB_ERR_STORAGE;
+    return NB_ERR_OK;
 }
 
+static void nb_restore_task(const char *line)
+{
+    char pkg[NB_PKG_MAX], id[NB_ID_MAX];
+    int64_t kind = 0, start_at = 0, fire_at = 0, dur = 6000, accent = 0;
+    if (nb_json_get_str(line, "pkg", pkg, sizeof(pkg)) &&
+        nb_json_get_str(line, "id", id, sizeof(id)) &&
+        nb_json_get_i64(line, "kind", &kind)) {
+        int32_t idx = nb_find_or_alloc_task(pkg, id);
+        if (idx >= 0) {
+            nb_task_t *t = &g_nb.tasks[idx];
+            t->in_use = 1u;
+            t->kind = (uint8_t)kind;
+            t->fired = 0u;
+            (void)nb_json_get_i64(line, "startAt", &start_at);
+            (void)nb_json_get_i64(line, "fireAt", &fire_at);
+            (void)nb_json_get_i64(line, "durationMs", &dur);
+            t->start_at = start_at;
+            t->fire_at = fire_at;
+            t->duration_ms = (uint32_t)dur;
+            t->wake = (uint8_t)nb_json_get_bool(line, "wake", 1u);
+            t->vibrate = (uint8_t)nb_json_get_bool(line, "vibrate", 1u);
+            t->accent_rgb = nb_json_get_i64(line, "accentRgb", &accent) ? (uint32_t)accent : 0u;
+            nb_strcopy(t->pkg, sizeof(t->pkg), pkg);
+            nb_strcopy(t->id, sizeof(t->id), id);
+            (void)nb_json_get_str(line, "title", t->title, sizeof(t->title));
+            (void)nb_json_get_str(line, "body", t->body, sizeof(t->body));
+            (void)nb_json_get_str(line, "uri", t->action_uri, sizeof(t->action_uri));
+            (void)nb_json_get_str(line, "finishTitle", t->finish_title, sizeof(t->finish_title));
+            (void)nb_json_get_str(line, "finishBody", t->finish_body, sizeof(t->finish_body));
+            (void)nb_json_get_raw_obj(line, "params", t->action_params, sizeof(t->action_params));
+        }
+    }
+}
+
+/* Called only on activation, before command polling uses s_ipc_buf. */
 static void nb_persist_load(void)
 {
-    int32_t n = nb_read_file(NB_PERSIST_PATH, s_persist_buf, sizeof(s_persist_buf));
-    char *line = s_persist_buf;
-    if (n <= 0) return;
-
-    while (*line != '\0') {
-        char *nl = line;
-        while (*nl != '\0' && *nl != '\n') nl++;
-        if (*nl == '\n') *nl++ = '\0';
-        if (line[0] == '{') {
-            char pkg[NB_PKG_MAX], id[NB_ID_MAX];
-            int64_t kind = 0, start_at = 0, fire_at = 0, dur = 6000;
-            if (nb_json_get_str(line, "pkg", pkg, sizeof(pkg)) &&
-                nb_json_get_str(line, "id", id, sizeof(id)) &&
-                nb_json_get_i64(line, "kind", &kind)) {
-                int32_t idx = nb_find_or_alloc_task(pkg, id);
-                if (idx >= 0) {
-                    nb_task_t *t = &g_nb.tasks[idx];
-                    t->in_use = 1u;
-                    t->kind = (uint8_t)kind;
-                    t->fired = 0u;
-                    (void)nb_json_get_i64(line, "startAt", &start_at);
-                    (void)nb_json_get_i64(line, "fireAt", &fire_at);
-                    (void)nb_json_get_i64(line, "durationMs", &dur);
-                    t->start_at = start_at;
-                    t->fire_at = fire_at;
-                    t->duration_ms = (uint32_t)dur;
-                    t->wake = (uint8_t)nb_json_get_bool(line, "wake", 1u);
-                    t->vibrate = 1u;
-                    nb_strcopy(t->pkg, sizeof(t->pkg), pkg);
-                    nb_strcopy(t->id, sizeof(t->id), id);
-                    (void)nb_json_get_str(line, "title", t->title, sizeof(t->title));
-                    (void)nb_json_get_str(line, "body", t->body, sizeof(t->body));
-                    (void)nb_json_get_str(line, "uri", t->action_uri, sizeof(t->action_uri));
-                    t->action_params[0] = '\0';
-                }
+    const struct canopus_context_v1 *ctx = g_nb.ctx;
+    int32_t fd, n;
+    uint32_t pos = 0u, lines = 0u;
+    if (!ctx || !ctx->fs) return;
+    fd = ctx->fs->open(ctx, NB_PERSIST_PATH, CANOPUS_FS_READ);
+    if (fd < 0) return;
+    while (lines < NB_MAX_TASKS && (n = ctx->fs->read(ctx, fd, s_ipc_buf, sizeof(s_ipc_buf))) > 0) {
+        int32_t i;
+        for (i = 0; i < n && lines < NB_MAX_TASKS; i++) {
+            if (s_ipc_buf[i] == '\n') {
+                s_persist_buf[pos] = '\0';
+                if (pos && s_persist_buf[0] == '{' && s_persist_buf[pos - 1u] == '}')
+                    nb_restore_task(s_persist_buf);
+                pos = 0u;
+                lines++;
+            } else if (pos + 1u < sizeof(s_persist_buf)) {
+                s_persist_buf[pos++] = s_ipc_buf[i];
+            } else {
+                lines = NB_MAX_TASKS; /* Corrupt or incompatible snapshot. */
             }
         }
-        line = nl;
     }
+    (void)ctx->fs->close(ctx, fd);
 }
 
 /* --------------------------------------------------------------------------
@@ -688,7 +750,7 @@ static void nb_write_status(const char *dir, uint32_t seq, int code, const char 
     pos = nb_append_i64(s_out_buf, pos, sizeof(s_out_buf), (int64_t)nb_count_active_tasks(0));
     pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), ",\"pillEx\":");
     pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf),
-                        (mvg && (mvg && mvg->show_pill_ex)) ? "true" : "false");
+                        o65m_mvg_has_pill_ex(mvg) ? "true" : "false");
     pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), ",\"version\":\"" NB_VERSION_STR "\"}\n");
     (void)nb_write_file(s_path_buf, s_out_buf, pos);
 }
@@ -709,11 +771,23 @@ static int nb_consume_dir(const char *dir, const char *pkg)
     (void)nb_append_str(s_path_buf, pos, sizeof(s_path_buf), "/" NB_CMD_FILENAME);
 
     n = nb_read_file(s_path_buf, s_ipc_buf, sizeof(s_ipc_buf));
-    if (n <= 2) return 0;
+    /* Do not acknowledge a partial write or consume its sequence number. */
+    while (n > 0 && (uint8_t)s_ipc_buf[n - 1] <= 0x20u) n--;
+    if (n <= 2 || s_ipc_buf[n - 1] != '}') return 0;
 
-    if (!nb_json_get_i64(s_ipc_buf, "seq", &seq64) || seq64 <= 0) return 0;
+    if (!nb_json_get_i64(s_ipc_buf, "seq", &seq64) || seq64 <= 0 || seq64 > UINT32_MAX) return 0;
     ps = nb_get_pkg_state(pkg);
-    if (!ps || (uint32_t)seq64 <= ps->last_seq) return 0;
+    if (!ps) return 0;
+    if (ps->last_seq == 0u) {
+        /* Command files outlive both the QuickApp and the watch process. */
+        int64_t ack = 0;
+        pos = nb_append_str(s_path_buf, 0u, sizeof(s_path_buf), dir);
+        (void)nb_append_str(s_path_buf, pos, sizeof(s_path_buf), "/" NB_STATUS_FILENAME);
+        if (nb_read_file(s_path_buf, s_out_buf, sizeof(s_out_buf)) > 0 &&
+            nb_json_get_i64(s_out_buf, "seq", &ack) && ack > 0 && ack <= UINT32_MAX)
+            ps->last_seq = (uint32_t)ack;
+    }
+    if ((uint32_t)seq64 <= ps->last_seq) return 0;
     ps->last_seq = (uint32_t)seq64;
 
     if (!nb_json_get_str(s_ipc_buf, "op", op, sizeof(op))) {
@@ -741,7 +815,7 @@ static int nb_consume_dir(const char *dir, const char *pkg)
                 g_nb.tasks[i].in_use = 0u;
                 removed++;
                 if (g_nb.active_pill_task_idx == (int32_t)i && g_nb.active_pill_id > 0) {
-                    if (mvg && (mvg && mvg->show_pill_ex)) {
+                    if (o65m_mvg_has_pill_ex(mvg)) {
                         (void)mvg->dismiss_pill((uint32_t)g_nb.active_pill_id);
                     }
                     g_nb.active_pill_id = -1;
@@ -750,27 +824,25 @@ static int nb_consume_dir(const char *dir, const char *pkg)
                 }
             }
         }
-        if (removed > 0u) nb_persist_save();
-        nb_write_status(dir, (uint32_t)seq64, removed > 0u ? NB_ERR_OK : NB_ERR_NOTFOUND, op);
+        nb_write_status(dir, (uint32_t)seq64, removed > 0u ? nb_persist_save() : NB_ERR_NOTFOUND, op);
         return 1;
     }
 
     if (nb_streq(op, "send")) {
         uint32_t now_ms = nb_mono_ms();
-        char title[NB_TITLE_MAX], body[NB_BODY_MAX], uri[NB_URI_MAX], params[NB_PARAMS_MAX];
         int64_t dur = 5000, accent = 0;
         if (ps->last_send_ms != 0u && (uint32_t)(now_ms - ps->last_send_ms) < NB_SEND_COOLDOWN_MS) {
             nb_write_status(dir, (uint32_t)seq64, NB_ERR_COOLDOWN, op);
             return 1;
         }
         ps->last_send_ms = now_ms;
-        (void)nb_json_get_str(s_ipc_buf, "title", title, sizeof(title));
-        (void)nb_json_get_str(s_ipc_buf, "body", body, sizeof(body));
-        (void)nb_json_get_str(s_ipc_buf, "uri", uri, sizeof(uri));
-        (void)nb_json_get_raw_obj(s_ipc_buf, "params", params, sizeof(params));
+        (void)nb_json_get_str(s_ipc_buf, "title", s_title, sizeof(s_title));
+        (void)nb_json_get_str(s_ipc_buf, "body", s_body, sizeof(s_body));
+        (void)nb_json_get_str(s_ipc_buf, "uri", s_uri, sizeof(s_uri));
+        (void)nb_json_get_raw_obj(s_ipc_buf, "params", s_params, sizeof(s_params));
         (void)nb_json_get_i64(s_ipc_buf, "durationMs", &dur);
         (void)nb_json_get_i64(s_ipc_buf, "accentRgb", &accent);
-        nb_present_pill(pkg, id, title[0] ? title : pkg, body, uri, params,
+        nb_present_pill(pkg, id, s_title[0] ? s_title : pkg, s_body, s_uri, s_params,
                         (uint32_t)dur, (uint32_t)accent,
                         (uint8_t)nb_json_get_bool(s_ipc_buf, "wake", 1u), 0u, -1);
         g_nb.fired_count++;
@@ -791,7 +863,7 @@ static int nb_consume_dir(const char *dir, const char *pkg)
         }
         t = &g_nb.tasks[idx];
         if (nb_streq(op, "live_update")) {
-            if (!t->in_use) {
+            if (!t->in_use || t->kind == NB_KIND_SCHEDULE) {
                 nb_write_status(dir, (uint32_t)seq64, NB_ERR_NOTFOUND, op);
                 return 1;
             }
@@ -799,12 +871,11 @@ static int nb_consume_dir(const char *dir, const char *pkg)
             (void)nb_json_get_str(s_ipc_buf, "body", t->body, sizeof(t->body));
             if (g_nb.active_pill_task_idx == idx && g_nb.active_pill_id > 0) {
                 const o65m_mvg_api_v1_t *mvg = nb_discover_mvg();
-                if (mvg && (mvg && mvg->show_pill_ex)) {
+                if (o65m_mvg_has_pill_ex(mvg)) {
                     (void)mvg->update_pill_text((uint32_t)g_nb.active_pill_id, t->title, t->body);
                 }
             }
-            nb_persist_save();
-            nb_write_status(dir, (uint32_t)seq64, NB_ERR_OK, op);
+            nb_write_status(dir, (uint32_t)seq64, nb_persist_save(), op);
             return 1;
         }
 
@@ -860,8 +931,7 @@ static int nb_consume_dir(const char *dir, const char *pkg)
                                 t->action_uri, t->action_params, 0u, t->accent_rgb, 0u, 1u, idx);
             }
         }
-        nb_persist_save();
-        nb_write_status(dir, (uint32_t)seq64, NB_ERR_OK, op);
+        nb_write_status(dir, (uint32_t)seq64, nb_persist_save(), op);
         return 1;
     }
 
@@ -899,7 +969,8 @@ static void nb_on_poll_tick(const struct canopus_context_v1 *ctx,
                 if (name[0] == '\0' || name[0] == '.') continue;
                 if (dtype != 0u && dtype != NB_DT_DIR) continue;
                 {
-                    char pkg_dir[160];
+                    char pkg_dir[sizeof(NB_QA_FILES_ROOT) + NB_PKG_MAX];
+                    if (nb_strlen(name) >= NB_PKG_MAX) continue;
                     uint32_t p = nb_append_str(pkg_dir, 0u, sizeof(pkg_dir), NB_QA_FILES_ROOT "/");
                     (void)nb_append_str(pkg_dir, p, sizeof(pkg_dir), name);
                     if (nb_consume_dir(pkg_dir, name)) break;
@@ -936,7 +1007,7 @@ static void nb_on_poll_tick(const struct canopus_context_v1 *ctx,
                    g_nb.active_pill_id > 0 &&
                    (t->kind == NB_KIND_LIVE_DOWN || t->kind == NB_KIND_LIVE_UP)) {
             const o65m_mvg_api_v1_t *mvg = nb_discover_mvg();
-            if (mvg && (mvg && mvg->show_pill_ex)) {
+            if (o65m_mvg_has_pill_ex(mvg)) {
                 char sub[32];
                 int64_t val = (t->kind == NB_KIND_LIVE_DOWN) ? (t->fire_at - now_sec) : (now_sec - t->start_at);
                 nb_format_hms(sub, sizeof(sub), val);
