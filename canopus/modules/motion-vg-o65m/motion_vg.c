@@ -24,7 +24,7 @@
 #include "motion_backdrop.h"
 
 #define MVG_MODULE_ID      "motion_vg"
-#define MVG_MODULE_VERSION "0.2.1"
+#define MVG_MODULE_VERSION "0.2.3"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -111,6 +111,7 @@
 
 #define MVG_LV_IMG_MAGIC               0x19u
 #define MVG_LV_CF_ARGB8888             0x10u
+#define MVG_LV_IMG_FLAGS_ZERO_COPY     (0x0001u | 0x0002u) /* PREMULTIPLIED | MODIFIABLE */
 
 /* Canopus Manager UI Event IDs */
 #define EV_DEMO_LIQUID_PILL            501u
@@ -844,6 +845,7 @@ static void mvg_open_demo(uint32_t mode)
     mvg_zero(&g_mvg.img_dsc, (uint32_t)sizeof(g_mvg.img_dsc));
     g_mvg.img_dsc.magic     = MVG_LV_IMG_MAGIC;
     g_mvg.img_dsc.cf        = MVG_LV_CF_ARGB8888;
+    g_mvg.img_dsc.flags     = MVG_LV_IMG_FLAGS_ZERO_COPY;
     g_mvg.img_dsc.w         = MVG_CANVAS_W;
     g_mvg.img_dsc.h         = MVG_CANVAS_H;
     g_mvg.img_dsc.stride    = (uint16_t)g_mvg.gpu_buf.stride;
@@ -882,6 +884,7 @@ static void mvg_open_demo(uint32_t mode)
             mvg_zero(&g_mvg.backdrop_dsc, (uint32_t)sizeof(g_mvg.backdrop_dsc));
             g_mvg.backdrop_dsc.magic     = MVG_LV_IMG_MAGIC;
             g_mvg.backdrop_dsc.cf        = MVG_LV_CF_ARGB8888;
+            g_mvg.backdrop_dsc.flags     = MVG_LV_IMG_FLAGS_ZERO_COPY;
             g_mvg.backdrop_dsc.w         = MVG_CANVAS_W;
             g_mvg.backdrop_dsc.h         = MVG_CANVAS_H;
             g_mvg.backdrop_dsc.stride    = (uint16_t)g_mvg.backdrop_buf.stride;

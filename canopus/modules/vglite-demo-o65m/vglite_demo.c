@@ -583,6 +583,7 @@ static void vg_open_overlay(void)
     vg_zero(&g_vg.img_dsc, (uint32_t)sizeof(g_vg.img_dsc));
     g_vg.img_dsc.magic     = VG_LV_IMG_MAGIC;
     g_vg.img_dsc.cf        = VG_LV_CF_ARGB8888;
+    g_vg.img_dsc.flags     = 0x0001u | 0x0002u; /* PREMULTIPLIED | MODIFIABLE: zero-copy live frames */
     g_vg.img_dsc.w         = (uint32_t)g_vg.fb.width;
     g_vg.img_dsc.h         = (uint32_t)g_vg.fb.height;
     g_vg.img_dsc.stride    = (uint32_t)g_vg.fb.stride;
