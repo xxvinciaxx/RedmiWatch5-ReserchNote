@@ -42,7 +42,7 @@
 #include "o65m_frosted_glass.h"
 
 #define FG_MODULE_ID      "frosted_glass"
-#define FG_MODULE_VERSION "1.0.2"
+#define FG_MODULE_VERSION "1.0.3"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -115,7 +115,7 @@
 
 #define FG_SCREEN_W                    432u
 #define FG_SCREEN_H                    514u
-#define FG_CANVAS_W                    O65M_FG_DEFAULT_W /* 108 */
+#define FG_CANVAS_W                    112u /* 112*4 = 448 B (64-byte VG-Lite aligned) */
 #define FG_CANVAS_H                    O65M_FG_DEFAULT_H /* 128 */
 #define FG_CANVAS_PIXELS               (FG_CANVAS_W * FG_CANVAS_H)
 #define FG_LVBIN_SIZE                  ((uint32_t)sizeof(o65m_fg_lv_bin_hdr_t) + FG_CANVAS_PIXELS * 4u)
@@ -284,8 +284,11 @@ typedef struct {
     void                            *preview_root;
     fg_lv_image_dsc_t                preview_dsc;
 
-    /* Buffers (zero malloc, static BSS) */
-    uint8_t                          lvbin_buf[FG_LVBIN_SIZE];
+    /* Buffers (zero malloc, static BSS; 52B pad + 12B hdr = 64B aligned pixels) */
+    struct {
+        uint8_t pad[52];
+        uint8_t buf[FG_LVBIN_SIZE];
+    } __attribute__((aligned(64))) lvbin_aligned;
     uint16_t                         lin_a[FG_CANVAS_PIXELS * 3u];
     fg_scratch_b_u                   scratch_b;
 } fg_state_t;
@@ -295,6 +298,25 @@ static fg_state_t g_fg;
 /* --------------------------------------------------------------------------
  * Zero-libc helpers
  * -------------------------------------------------------------------------- */
+static void fg_dcache_clean_invalidate(const void *addr, uint32_t len)
+{
+#if defined(__arm__) || defined(__thumb__)
+    volatile uint32_t *dccimvac = (volatile uint32_t *)(uintptr_t)0xE000EF70u;
+    uint32_t a, end;
+    if (!addr || len == 0u) return;
+    a   = (uint32_t)(uintptr_t)addr & ~31u;
+    end = ((uint32_t)(uintptr_t)addr + len + 31u) & ~31u;
+    __asm__ volatile ("dsb sy" ::: "memory");
+    for (; a < end; a += 32u) {
+        *dccimvac = a;
+    }
+    __asm__ volatile ("dsb sy\n\tisb" ::: "memory");
+#else
+    (void)addr;
+    (void)len;
+#endif
+}
+
 static void fg_zero(void *dst, uint32_t n)
 {
     uint8_t *p = (uint8_t *)dst;
@@ -489,6 +511,7 @@ static int32_t fg_api_capture_and_blur(uint8_t *dst_bgra, uint16_t dst_w, uint16
     fb = fg_get_active_fb();
     g_fg.fallback = !fb;
     if (fb) {
+        fg_dcache_clean_invalidate(fb->data, fb->data_size);
         rc = o65m_fg_downsample_to_bgra(fb->data, fb->header.w, fb->header.h,
                                         fb->header.stride, fb->header.cf,
                                         dst_bgra, dst_w, dst_h);
@@ -533,7 +556,7 @@ static int fg_frame_borrowed(void)
 static int32_t fg_api_capture_to_png(const char *out_path, uint16_t dst_w, uint16_t dst_h,
                                      const o65m_fg_params_t *params)
 {
-    uint8_t *bgra = g_fg.lvbin_buf + sizeof(o65m_fg_lv_bin_hdr_t);
+    uint8_t *bgra = g_fg.lvbin_aligned.buf + sizeof(o65m_fg_lv_bin_hdr_t);
     uint32_t png_len;
     int32_t rc;
 
@@ -546,7 +569,7 @@ static int32_t fg_api_capture_to_png(const char *out_path, uint16_t dst_w, uint1
     rc = fg_api_capture_and_blur(bgra, dst_w, dst_h, params);
     if (rc != 0) return rc;
 
-    fg_fill_lvbin_header((o65m_fg_lv_bin_hdr_t *)g_fg.lvbin_buf, dst_w, dst_h);
+    fg_fill_lvbin_header((o65m_fg_lv_bin_hdr_t *)g_fg.lvbin_aligned.buf, dst_w, dst_h);
     png_len = o65m_fg_encode_rgb_png(bgra, dst_w, dst_h,
                                      g_fg.scratch_b.png_buf,
                                      (uint32_t)sizeof(g_fg.scratch_b.png_buf));
@@ -557,7 +580,7 @@ static int32_t fg_api_capture_to_png(const char *out_path, uint16_t dst_w, uint1
 static int32_t fg_api_capture_to_lvbin(const char *out_path, uint16_t dst_w, uint16_t dst_h,
                                        const o65m_fg_params_t *params)
 {
-    uint8_t *bgra = g_fg.lvbin_buf + sizeof(o65m_fg_lv_bin_hdr_t);
+    uint8_t *bgra = g_fg.lvbin_aligned.buf + sizeof(o65m_fg_lv_bin_hdr_t);
     uint32_t total_len;
     int32_t rc;
 
@@ -570,9 +593,9 @@ static int32_t fg_api_capture_to_lvbin(const char *out_path, uint16_t dst_w, uin
     rc = fg_api_capture_and_blur(bgra, dst_w, dst_h, params);
     if (rc != 0) return rc;
 
-    fg_fill_lvbin_header((o65m_fg_lv_bin_hdr_t *)g_fg.lvbin_buf, dst_w, dst_h);
+    fg_fill_lvbin_header((o65m_fg_lv_bin_hdr_t *)g_fg.lvbin_aligned.buf, dst_w, dst_h);
     total_len = (uint32_t)sizeof(o65m_fg_lv_bin_hdr_t) + (uint32_t)dst_w * (uint32_t)dst_h * 4u;
-    return fg_write_file_all(out_path, g_fg.lvbin_buf, total_len);
+    return fg_write_file_all(out_path, g_fg.lvbin_aligned.buf, total_len);
 }
 
 static uint32_t fg_api_get_last_cost_ms(void) { return g_fg.last_cost_ms; }
@@ -649,7 +672,7 @@ static int fg_refresh_vfile_buf(uint8_t variant)
 {
     uint32_t now = fg_now_ms();
     o65m_fg_params_t params;
-    uint8_t *bgra = g_fg.lvbin_buf + sizeof(o65m_fg_lv_bin_hdr_t);
+    uint8_t *bgra = g_fg.lvbin_aligned.buf + sizeof(o65m_fg_lv_bin_hdr_t);
 
     if (g_fg.preview_root || g_fg.in_capture) return 0;
     if (fg_frame_borrowed()) return g_fg.last_variant == variant;
@@ -679,7 +702,7 @@ static int fg_refresh_vfile_buf(uint8_t variant)
     }
 
     if (fg_api_capture_and_blur(bgra, FG_CANVAS_W, FG_CANVAS_H, &params) == 0) {
-        fg_fill_lvbin_header((o65m_fg_lv_bin_hdr_t *)g_fg.lvbin_buf, FG_CANVAS_W, FG_CANVAS_H);
+        fg_fill_lvbin_header((o65m_fg_lv_bin_hdr_t *)g_fg.lvbin_aligned.buf, FG_CANVAS_W, FG_CANVAS_H);
         g_fg.last_capture_ms = now;
         g_fg.last_variant = variant;
         return 1;
@@ -732,7 +755,7 @@ static uint8_t fg_fs_read_cb(fg_lv_fs_drv_t *drv, void *file_p, void *buf, uint3
     }
     rem = h->size - h->pos;
     n = (btr < rem) ? btr : rem;
-    fg_memcpy(buf, g_fg.lvbin_buf + h->pos, n);
+    fg_memcpy(buf, g_fg.lvbin_aligned.buf + h->pos, n);
     h->pos += n;
     if (br) *br = n;
     return LV_FS_RES_OK;
@@ -952,7 +975,7 @@ static void fg_open_preview(void)
     void *img;
     void *lbl;
     o65m_fg_params_t params;
-    uint8_t *bgra = g_fg.lvbin_buf + sizeof(o65m_fg_lv_bin_hdr_t);
+    uint8_t *bgra = g_fg.lvbin_aligned.buf + sizeof(o65m_fg_lv_bin_hdr_t);
     static char info[96];
     uint32_t pos = 0u;
 
@@ -965,6 +988,7 @@ static void fg_open_preview(void)
     params.dark_lift     = g_fg.dark_lift;
     params.rim_highlight = 1u;
     if (fg_api_capture_and_blur(bgra, FG_CANVAS_W, FG_CANVAS_H, &params) != 0) return;
+    fg_dcache_clean_invalidate(bgra, FG_CANVAS_PIXELS * 4u);
 
     fg_zero(&g_fg.preview_dsc, (uint32_t)sizeof(g_fg.preview_dsc));
     g_fg.preview_dsc.magic     = O65M_FG_LV_MAGIC;
@@ -1058,7 +1082,7 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
     (void)fg_append_str(stat_buf, pos, sizeof(stat_buf), ")");
 
     pos = fg_append_str(cfg_buf, 0u, sizeof(cfg_buf),
-                        g_fg.sys_hook_enabled ? "系统浮层实时拦截: 开" : "系统浮层实时拦截: 关");
+                        g_fg.sys_hook_enabled ? "系统浮层实时拦截: 开 (实验)" : "系统浮层实时拦截: 关 (默认)");
     pos = fg_append_str(cfg_buf, pos, sizeof(cfg_buf), " · 半径 r=");
     pos = fg_append_u32(cfg_buf, pos, sizeof(cfg_buf), g_fg.radius);
     (void)fg_append_str(cfg_buf, pos, sizeof(cfg_buf),
@@ -1103,7 +1127,7 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
         struct canopus_ui_action_row_props_v1 act2 = {
             sizeof(act2),
             "切换系统浮层实时拦截", fg_strlen("切换系统浮层实时拦截"),
-            "Hook gaussian_blur_1/2.bin 为实时模糊", fg_strlen("Hook gaussian_blur_1/2.bin 为实时模糊"),
+            "实验性 · 默认关闭以防小部件滑动重启", fg_strlen("实验性 · 默认关闭以防小部件滑动重启"),
             EV_TOGGLE_SYS_HOOK, 1u
         };
         rc = ctx->ui->action_row(tree, 14u, &act2);
@@ -1225,7 +1249,7 @@ static void fg_ensure_init(const struct canopus_context_v1 *ctx)
 {
     if (!g_fg.initialized) {
         fg_zero(&g_fg, (uint32_t)sizeof(g_fg));
-        g_fg.sys_hook_enabled = 1u;
+        g_fg.sys_hook_enabled = 0u;
         g_fg.radius           = 6u;
         g_fg.rim_highlight    = 0u;
         g_fg.dark_lift        = 1u;

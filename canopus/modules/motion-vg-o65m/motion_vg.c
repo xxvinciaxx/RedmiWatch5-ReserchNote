@@ -24,7 +24,7 @@
 #include "motion_backdrop.h"
 
 #define MVG_MODULE_ID      "motion_vg"
-#define MVG_MODULE_VERSION "0.2.0"
+#define MVG_MODULE_VERSION "0.2.1"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -167,6 +167,9 @@ typedef struct {
     uint32_t                         peak_frame_ms;
     uint32_t                         over_budget;
     uint32_t                         draw_errors;
+    int32_t                          last_rc_clear;
+    int32_t                          last_rc_draw;
+    int32_t                          last_rc_finish;
     uint32_t                         frame_count;
     uint32_t                         ipc_count;
     uint32_t                         has_frosted;
@@ -223,6 +226,25 @@ static mvg_state_t g_mvg;
 /* --------------------------------------------------------------------------
  * Zero-libc helpers
  * -------------------------------------------------------------------------- */
+static void mvg_dcache_clean_invalidate(const void *addr, uint32_t len)
+{
+#if defined(__arm__) || defined(__thumb__)
+    volatile uint32_t *dccimvac = (volatile uint32_t *)(uintptr_t)0xE000EF70u;
+    uint32_t a, end;
+    if (!addr || len == 0u) return;
+    a   = (uint32_t)(uintptr_t)addr & ~31u;
+    end = ((uint32_t)(uintptr_t)addr + len + 31u) & ~31u;
+    __asm__ volatile ("dsb sy" ::: "memory");
+    for (; a < end; a += 32u) {
+        *dccimvac = a;
+    }
+    __asm__ volatile ("dsb sy\n\tisb" ::: "memory");
+#else
+    (void)addr;
+    (void)len;
+#endif
+}
+
 static void mvg_zero(void *dst, uint32_t n)
 {
     uint8_t *p = (uint8_t *)dst;
@@ -353,6 +375,9 @@ static int32_t mvg_api_draw_vmot(vg_lite_buffer_t *target,
     }
     const o65m_vmot_header_t *hdr = (const o65m_vmot_header_t *)vmot_data;
     vg_lite_fill_t fill = (hdr->flags & 1u) ? VG_LITE_FILL_EVEN_ODD : VG_LITE_FILL_NON_ZERO;
+    mvg_dcache_clean_invalidate(g_mvg.path_slots[slot], plen);
+    mvg_dcache_clean_invalidate(path, (uint32_t)sizeof(*path));
+    mvg_dcache_clean_invalidate(mat, (uint32_t)sizeof(*mat));
     return (int32_t)o65m_vg_lite_draw(target, path, fill, mat, blend, color);
 }
 
@@ -391,6 +416,9 @@ static int32_t mvg_api_draw_capsule(vg_lite_buffer_t *target,
     path->add_end         = 0u;
 
     mvg_mat_identity(mat);
+    mvg_dcache_clean_invalidate(g_mvg.path_slots[slot], plen);
+    mvg_dcache_clean_invalidate(path, (uint32_t)sizeof(*path));
+    mvg_dcache_clean_invalidate(mat, (uint32_t)sizeof(*mat));
     return (int32_t)o65m_vg_lite_draw(target, path, VG_LITE_FILL_NON_ZERO, mat, blend, fill_color);
 }
 
@@ -576,7 +604,10 @@ static void mvg_render_frame(void)
     g_mvg.draw_slot = 0u;
     /* 100% GPU clear: transparent when frosted backdrop_img is layered below */
     clear_col = g_mvg.backdrop_img ? 0x00000000u : 0xFF140E0Au;
-    failed = (int32_t)o65m_vg_lite_clear(&g_mvg.gpu_buf, (vg_lite_rectangle_t *)0, clear_col);
+    g_mvg.last_rc_clear = (int32_t)o65m_vg_lite_clear(&g_mvg.gpu_buf, (vg_lite_rectangle_t *)0, clear_col);
+    g_mvg.last_rc_draw = 0;
+    g_mvg.last_rc_finish = 0;
+    failed = g_mvg.last_rc_clear;
 
     if (failed) goto finish;
     if (g_mvg.demo_mode == MVG_MODE_LIQUID_PILL) {
@@ -651,7 +682,9 @@ static void mvg_render_frame(void)
     }
 
 finish:
-    failed |= (int32_t)o65m_vg_lite_finish();
+    if (failed && g_mvg.last_rc_clear == 0) g_mvg.last_rc_draw = failed;
+    g_mvg.last_rc_finish = (int32_t)o65m_vg_lite_finish();
+    failed |= g_mvg.last_rc_finish;
     if (failed) {
         g_mvg.draw_errors++;
         return;
@@ -790,6 +823,7 @@ static void mvg_open_demo(uint32_t mode)
     if (!mvg_buffer_valid(&g_mvg.gpu_buf)) { mvg_close_demo(); return; }
     g_mvg.frame_count = g_mvg.last_frame_ms = g_mvg.peak_frame_ms = 0u;
     g_mvg.over_budget = g_mvg.draw_errors = 0u;
+    g_mvg.last_rc_clear = g_mvg.last_rc_draw = g_mvg.last_rc_finish = 0;
     g_mvg.demo_mode     = mode;
     g_mvg.toggled       = 0u;
 
@@ -834,6 +868,8 @@ static void mvg_open_demo(uint32_t mode)
             mvg_prepare_crop((uint8_t *)g_mvg.backdrop_buf.memory, g_mvg.backdrop_buf.stride,
                              g_mvg.backdrop_bgra) == 0) {
             void *bimg;
+            mvg_dcache_clean_invalidate(g_mvg.backdrop_buf.memory,
+                                        (uint32_t)g_mvg.backdrop_buf.stride * MVG_CANVAS_H);
             mvg_zero(&g_mvg.backdrop_dsc, (uint32_t)sizeof(g_mvg.backdrop_dsc));
             g_mvg.backdrop_dsc.magic     = MVG_LV_IMG_MAGIC;
             g_mvg.backdrop_dsc.cf        = MVG_LV_CF_ARGB8888;
@@ -855,7 +891,6 @@ static void mvg_open_demo(uint32_t mode)
     if (!img) { mvg_close_demo(); return; }
     {
         g_mvg.overlay_img = img;
-        CALL_FW(fn_lv_image_set_src_t, FW_LV_IMAGE_SET_SRC)(img, &g_mvg.img_dsc);
         CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(img, MVG_ALIGN_CENTER, 0, MVG_CANVAS_DY);
         CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_ADD_FLAG)(img, MVG_FLAG_CLICKABLE);
         CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
@@ -878,6 +913,7 @@ static void mvg_open_demo(uint32_t mode)
 
         lbl = CALL_FW(fn_lv_label_create_t, FW_LV_LABEL_CREATE)(btn, (const void *)0);
         if (lbl) {
+            g_mvg.overlay_lbl = lbl;
             CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(
                 lbl, (const void *)(uintptr_t)FW_STYLE_MISANS_MEDIUM_24);
             CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
@@ -887,14 +923,27 @@ static void mvg_open_demo(uint32_t mode)
         }
     }
 
-    /* Kick off opening spring animation immediately */
+    /* Kick off opening spring animation immediately: render BEFORE binding src */
     g_mvg.toggled = 1u;
     o65m_spring_retarget(&g_mvg.sp_expand, 1.0f);
     o65m_spring_retarget(&g_mvg.sp_morph0, 1.0f);
     o65m_spring_retarget(&g_mvg.sp_morph1, 1.0f);
     o65m_spring_retarget(&g_mvg.sp_morph2, 1.0f);
     mvg_render_frame();
-    if (!g_mvg.draw_errors && !mvg_wake_demo()) mvg_close_demo();
+    if (g_mvg.draw_errors == 0u) {
+        CALL_FW(fn_lv_image_set_src_t, FW_LV_IMAGE_SET_SRC)(img, &g_mvg.img_dsc);
+        if (!mvg_wake_demo()) mvg_close_demo();
+    } else if (g_mvg.overlay_lbl) {
+        static char err_txt[48];
+        uint32_t epos = mvg_append_str(err_txt, 0u, sizeof(err_txt), "VG err ");
+        epos = mvg_append_u32(err_txt, epos, sizeof(err_txt), (uint32_t)g_mvg.last_rc_clear);
+        epos = mvg_append_str(err_txt, epos, sizeof(err_txt), "/");
+        epos = mvg_append_u32(err_txt, epos, sizeof(err_txt), (uint32_t)g_mvg.last_rc_draw);
+        epos = mvg_append_str(err_txt, epos, sizeof(err_txt), "/");
+        epos = mvg_append_u32(err_txt, epos, sizeof(err_txt), (uint32_t)g_mvg.last_rc_finish);
+        (void)mvg_append_str(err_txt, epos, sizeof(err_txt), " | Close");
+        CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.overlay_lbl, err_txt);
+    }
 }
 
 /* --------------------------------------------------------------------------
@@ -990,7 +1039,16 @@ static int32_t render_ui(const struct canopus_context_v1 *ctx,
     pos = mvg_append_str(timing, pos, sizeof(timing), " ms 超时 ");
     pos = mvg_append_u32(timing, pos, sizeof(timing), g_mvg.over_budget);
     pos = mvg_append_str(timing, pos, sizeof(timing), " 失败 ");
-    (void)mvg_append_u32(timing, pos, sizeof(timing), g_mvg.draw_errors);
+    pos = mvg_append_u32(timing, pos, sizeof(timing), g_mvg.draw_errors);
+    if (g_mvg.draw_errors > 0u) {
+        pos = mvg_append_str(timing, pos, sizeof(timing), " (");
+        pos = mvg_append_u32(timing, pos, sizeof(timing), (uint32_t)g_mvg.last_rc_clear);
+        pos = mvg_append_str(timing, pos, sizeof(timing), "/");
+        pos = mvg_append_u32(timing, pos, sizeof(timing), (uint32_t)g_mvg.last_rc_draw);
+        pos = mvg_append_str(timing, pos, sizeof(timing), "/");
+        pos = mvg_append_u32(timing, pos, sizeof(timing), (uint32_t)g_mvg.last_rc_finish);
+        (void)mvg_append_str(timing, pos, sizeof(timing), ")");
+    }
 
     {
         struct canopus_ui_navigation_page_props_v1 page = {
