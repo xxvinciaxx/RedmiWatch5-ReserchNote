@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 import csv
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, tzinfo
 import glob
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -58,8 +58,8 @@ def _is_clean_record(rec: dict) -> bool:
     return True
 
 
-def _night_key(ts_ms: int) -> str:
-    dt = datetime.fromtimestamp(ts_ms / 1000.0)
+def _night_key(ts_ms: int, tz: tzinfo | None = None) -> str:
+    dt = datetime.fromtimestamp(ts_ms / 1000.0, tz=tz)
     if dt.hour >= 21:
         return (dt + timedelta(days=1)).strftime("%Y-%m-%d")
     return dt.strftime("%Y-%m-%d")
@@ -109,7 +109,7 @@ class ExportsStore:
                     "pnn50": _to_float(row.get("pnn50_pct")),
                     "bpm": _to_float(row.get("bpm")),
                     "validBeats": _to_int(row.get("valid_beats")),
-                    "hz": _to_float(row.get("hz")),
+                    "hz": _to_float(row.get("hz") or row.get("sample_rate_hz")),
                     "rrCount": _to_int(row.get("rr_count")),
                     "ppgSamples": _to_int(row.get("ppg_samples")),
                     "hasRaw": _to_int(row.get("has_raw")) == 1,
@@ -121,9 +121,15 @@ class ExportsStore:
         cached = self._json_meta_cache.get(path)
         if cached and cached[0] == sig:
             return cached[1]
+        with open(path, "r", encoding="utf-8-sig") as f:
+            entries = self.session_metadata(json.load(f))
+        self._json_meta_cache[path] = (sig, entries)
+        return entries
+
+    @staticmethod
+    def session_metadata(payload: dict) -> list[tuple[int, int, dict]]:
+        """Extract the same metadata for directory and standalone raw exports."""
         entries: list[tuple[int, int, dict]] = []
-        with open(path, "r", encoding="utf-8") as f:
-            payload = json.load(f)
         for idx, sess in enumerate(payload.get("sessions") or []):
             ts = _to_int(sess.get("ts"))
             if not ts:
@@ -151,7 +157,6 @@ class ExportsStore:
                 "hasRaw": has_raw,
             }
             entries.append((ts, idx, meta))
-        self._json_meta_cache[path] = (sig, entries)
         return entries
 
     def _refresh_locked(self) -> None:
@@ -354,7 +359,9 @@ def _clamp(val: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, val))
 
 
-def compute_analytics(all_records: list[dict], time_range: str = "all", state_filter: str = "all") -> dict:
+def compute_analytics(
+    all_records: list[dict], time_range: str = "all", state_filter: str = "all", *, tz: tzinfo | None = None
+) -> dict:
     clean_all = [r for r in all_records if r.get("isClean")]
     clean_sleep_all = [r for r in clean_all if r.get("sleepState") == "sleep"]
 
@@ -412,7 +419,7 @@ def compute_analytics(all_records: list[dict], time_range: str = "all", state_fi
     nights_map: dict[str, list[dict]] = defaultdict(list)
     for rec in clean_filtered:
         if rec.get("sleepState") == "sleep":
-            nights_map[_night_key(rec["ts"])].append(rec)
+            nights_map[_night_key(rec["ts"], tz)].append(rec)
 
     nights: list[dict] = []
     for night_date in sorted(nights_map.keys()):
@@ -638,7 +645,7 @@ def compute_analytics(all_records: list[dict], time_range: str = "all", state_fi
 
         # Card 4: Baseline maturity & data hygiene
         n_clean = len(clean_all)
-        n_nights = len({ _night_key(r["ts"]) for r in clean_sleep_all })
+        n_nights = len({ _night_key(r["ts"], tz) for r in clean_sleep_all })
         anomalies = sum(1 for r in filtered if not r.get("isClean"))
         if n_nights < 7:
             hygiene = (
