@@ -45,7 +45,7 @@
 #include "motion_backdrop.h"
 
 #define O65M_CORE_MODULE_ID       "o65m_core"
-#define O65M_CORE_MODULE_VERSION  "1.0.0"
+#define O65M_CORE_MODULE_VERSION  "1.2.0"
 #define O65M_CORE_TICK_MS         500u
 
 #ifndef CANOPUS_TARGET_ID
@@ -107,6 +107,7 @@ enum {
     CORE_EV_TOGGLE_SYS_EV    = 106u,
     CORE_EV_CLEAR_NOTIFY     = 107u,
     CORE_EV_REFRESH_HRV      = 108u,
+    CORE_EV_TOGGLE_SYS_NOTIFY = 109u,
 };
 
 static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
@@ -138,17 +139,22 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
         (void)fg_append_str(glass_buf, pos, sizeof(glass_buf), " ms");
     }
 
-    /* 2) VelaMotion / Dynamic Pill status */
+    /* 2) VelaMotion / Watch HyperIsland status */
     if (g_core.conflict_mvg) {
         (void)mvg_append_str(motion_buf, 0u, sizeof(motion_buf), "已自动退让 · 检测到旧版 motion_vg");
     } else {
-        pos = mvg_append_str(motion_buf, 0u, sizeof(motion_buf),
-                             "60FPS VG-Lite · 系统事件:");
-        pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf),
-                             g_mvg.sys_events_enabled ? "开" : "关(省电)");
-        pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), " · ");
-        pos = mvg_append_u32(motion_buf, pos, sizeof(motion_buf), g_mvg.frame_count);
-        (void)mvg_append_str(motion_buf, pos, sizeof(motion_buf), " 帧");
+        pos = mvg_append_str(motion_buf, 0u, sizeof(motion_buf), "通知接管:");
+        if (g_mvg.sys_notify_island_enabled) {
+            pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf),
+                                 g_mvg.notify_hook_installed ? "开(" : "等待挂载(");
+            pos = mvg_append_u32(motion_buf, pos, sizeof(motion_buf), g_mvg.sys_notify_intercepted);
+            pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), "条)");
+        } else {
+            pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), "关");
+        }
+        pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), " · uORB:");
+        (void)mvg_append_str(motion_buf, pos, sizeof(motion_buf),
+                             g_mvg.sys_events_enabled ? "开" : "关");
     }
 
     /* 3) NotifyBridge status */
@@ -181,7 +187,7 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_section_props_v1 sec = {
-            sizeof(sec), "四合一核心状态 v1.0", fg_strlen("四合一核心状态 v1.0")
+            sizeof(sec), "四合一核心状态 v1.2", fg_strlen("四合一核心状态 v1.2")
         };
         rc = ctx->ui->section(tree, 10u, &sec);
     }
@@ -194,7 +200,7 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_status_row_props_v1 st2 = {
-            sizeof(st2), "动态胶囊", fg_strlen("动态胶囊"),
+            sizeof(st2), "动态超级岛", fg_strlen("动态超级岛"),
             motion_buf, fg_strlen(motion_buf)
         };
         rc = ctx->ui->status_row(tree, 12u, &st2);
@@ -214,11 +220,21 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
         rc = ctx->ui->status_row(tree, 14u, &st4);
     }
     if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 a0 = {
+            sizeof(a0),
+            "切换系统通知转超级岛", fg_strlen("切换系统通知转超级岛"),
+            "纯内存拦截系统通知弹窗，支持摘要截断与点击展开全文（默认开启）",
+            fg_strlen("纯内存拦截系统通知弹窗，支持摘要截断与点击展开全文（默认开启）"),
+            CORE_EV_TOGGLE_SYS_NOTIFY, 1u
+        };
+        rc = ctx->ui->action_row(tree, 20u, &a0);
+    }
+    if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_action_row_props_v1 a1 = {
             sizeof(a1),
-            "测试液态玻璃灵动胶囊", fg_strlen("测试液态玻璃灵动胶囊"),
-            "直接验证 NotifyBridge + VelaMotion + Q12 全链路",
-            fg_strlen("直接验证 NotifyBridge + VelaMotion + Q12 全链路"),
+            "测试超级岛长文通知", fg_strlen("测试超级岛长文通知"),
+            "模拟长微信消息：先显示截断摘要，点开卡片滚动阅读全文",
+            fg_strlen("模拟长微信消息：先显示截断摘要，点开卡片滚动阅读全文"),
             CORE_EV_TEST_PILL, 1u
         };
         rc = ctx->ui->action_row(tree, 21u, &a1);
@@ -328,19 +344,22 @@ static int32_t core_ui_on_event(const struct canopus_context_v1 *ctx,
     }
 
     g_core.ui_ctx = ui;
-    if (event->event_id == CORE_EV_TEST_PILL) {
-        static char test_msg[44];
-        int32_t lvl = mvg_get_battery_level();
-        uint32_t tpos = mvg_append_str(test_msg, 0u, sizeof(test_msg), "超级岛 · 电量 ");
-        if (lvl >= 0) {
-            tpos = mvg_append_u32(test_msg, tpos, sizeof(test_msg), (uint32_t)lvl);
-            (void)mvg_append_str(test_msg, tpos, sizeof(test_msg), "%");
+    if (event->event_id == CORE_EV_TOGGLE_SYS_NOTIFY) {
+        if (g_mvg.sys_notify_island_enabled) {
+            g_mvg.sys_notify_island_enabled = 0u;
+            mvg_notify_hook_remove();
         } else {
-            (void)mvg_append_str(test_msg, 0u, sizeof(test_msg), "HyperOS 超级岛就绪");
+            g_mvg.sys_notify_island_enabled = 1u;
+            g_mvg.notify_retry_ticks = 0u;
+            (void)mvg_notify_hook_install();
         }
-        (void)mvg_show_island(test_msg, "点击胶囊展开大卡片 · 支持原地操作",
-                              5000u, 0x34D399u, lvl, 0u,
-                              (o65m_mvg_pill_cb_t)0, (void *)0);
+    } else if (event->event_id == CORE_EV_TEST_PILL) {
+        (void)mvg_show_island_ex(
+            "微信: 晚上七点老地方见面，顺便把方案...",
+            "微信 · 产品讨论群",
+            "晚上七点老地方见面，顺便把 HyperOS 4 超级岛的方案最终版带过来一起过一下。刚才已经把长文通知自动截断和点击展开滚动阅读都加上了，原通知中心记录也会完整保留，下滑可以继续看后面的完整内容。",
+            5000u, 0x34D399u, -1, 0u,
+            (o65m_mvg_pill_cb_t)0, (void *)0);
     } else if (event->event_id == CORE_EV_PREVIEW_GLASS) {
         fg_open_preview();
     } else if (event->event_id == CORE_EV_TOGGLE_SYS_HOOK) {
