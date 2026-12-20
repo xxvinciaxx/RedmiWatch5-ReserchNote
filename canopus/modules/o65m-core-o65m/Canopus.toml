@@ -32,6 +32,7 @@ allowed_constants = [
   "0x61ba5290",
   "0x60a49e85",
   "0x60f0bb01",
+  "0x60f0485d",
 ]
 
 [targets]
