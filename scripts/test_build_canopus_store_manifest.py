@@ -55,7 +55,7 @@ class TestCanopusStoreManifest(unittest.TestCase):
                     f"Declared resource {rel_file} missing on disk for {mod_id} ({target})",
                 )
 
-        for required in ("frosted_glass", "motion_vg", "o65m_core", "sleep_h4", "pressure_h4", "breath_h4"):
+        for required in ("o65m_core", "sleep_h4", "pressure_h4", "breath_h4"):
             self.assertIn(required, seen_ids)
 
     def test_build_manifest_and_write_pages_bundle(self) -> None:
@@ -87,9 +87,9 @@ class TestCanopusStoreManifest(unittest.TestCase):
             )
 
             ids = [m["id"] for m in manifest["modules"]]
-            self.assertNotIn("hrv_engine", ids)
-            for active in ("frosted_glass", "motion_vg", "o65m_core"):
-                self.assertIn(active, ids)
+            for retired in ("hrv_engine", "frosted_glass", "motion_vg", "notify_bridge"):
+                self.assertNotIn(retired, ids)
+            self.assertIn("o65m_core", ids)
             self.assertEqual(set(ids), set(expected_files.keys()))
 
             by_id = {m["id"]: m for m in manifest["modules"]}

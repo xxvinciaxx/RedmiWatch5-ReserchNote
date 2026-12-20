@@ -423,7 +423,7 @@ def render_release_notes(
 - **想要 HyperOS 4 视听体验的稳妥日常版（默认内置 HRV）**：下载 `3.110.078_o65m_hrv_debloat_canopus_gnss_clean_mod-hybrid-os4.zip`（在首选日常版基础上集成 HyperOS 4 音效、MiSans v4.009 字体、57 帧充电动画、53 个 OS4 桌面/入口图标与 66 个热图标零解压提速；无调试后门、100% 原厂调频、默认内置 HRV）。
 - **折腾 / 追求流畅（全功能极客版 · 默认内置 HRV）**：下载 `3.110.078_o65m_hrv_debloat_canopus_gnss_mod.zip`（精简 + Canopus + 完整 GPS/GNSS 修复 + `ui_boost` 500MHz 动态升频 + `boot.sh` 调试钩子 + 内置 HRV）。
 - **⚠️ 重要变更（停止打包非 HRV 固件）**：**从本版本开始，我们将不再提供非 HRV 固件的打包，所有固件变体均默认内置低功耗 `hrv_daemon.wasm` 独立沙箱与 `HRV监测` 快应用**（经过多轮功耗打磨已不会带来明显续航损失，同时为后续睡眠 HRV 融合提供底层数据支撑；如暂不需要，可在快应用中关闭自动采集或放置 `/data/no_hrv`）。
-- **四合一核心模块（`o65m_core`）仅限 Dangerous 试验**：全新的四合一核心引擎 `o65m_core v1.0.0`（液态玻璃 + 动态胶囊 + 通知桥 + HRV 状态）**仅在 `hybrid-dangerous` 试验版中引入测试**；其余所有日常版、极客版与杂交版均维持原有独立模块设计不变（继续按需安装 `frosted_glass` / `motion_vg` / `notify_bridge`）。
+- **模块商店统一收口为 `o65m_core`（旧版独立液态玻璃与动效引擎已下架）**：原独立 `frosted_glass`（液态玻璃）与 `motion_vg`（动效引擎）已从 Canopus 商店正式下架；需要液态玻璃、灵动胶囊动效与快应用通知桥的用户直接安装 **`o65m_core v1.0.0`** 即可，商店安装时会自动替你卸载清理旧版冲突模块。
 - **GNSS / 快应用 GPS 修复说明**：所有含 `_gnss_` 的变体均内置 `vela_ap.bin` **快应用 `system.geolocation` 零值过滤修复** + **海拔实时刷新修复**，以及 `vela_sensor.bin` **EPO 辅助定位与 FD 泄漏修复**。
 
 #### 1. 固件包对照表（按需任选一个 `.zip` 刷入即可）

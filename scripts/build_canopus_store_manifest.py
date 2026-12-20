@@ -29,6 +29,12 @@ except ModuleNotFoundError:  # pragma: no cover
 
 
 MODULE_DISPLAY_META: dict[str, dict[str, object]] = {
+    "o65m_core": {
+        "title": "HyperOS 4 核心引擎（四合一）",
+        "description": "统一替代旧版独立液态玻璃与动效引擎：集成 Q12 实时液态玻璃、VelaMotion 60 FPS 灵动胶囊动效、快应用定时/倒计时通知桥与内置 HRV 状态面板；安装时自动清理旧版冲突模块，单定时器驱动更省电。",
+        "requires_uiboost": False,
+        "order": 5,
+    },
     "scrollbar": {
         "title": "原生滚动条增强",
         "description": "解锁系统隐藏原生滚动条，支持自动淡出 / 常驻与 TileView 开关。",
@@ -89,16 +95,10 @@ MODULE_DISPLAY_META: dict[str, dict[str, object]] = {
         "requires_uiboost": False,
         "order": 110,
     },
-    "o65m_core": {
-        "title": "HyperOS 4 核心引擎（四合一 · Dangerous 试验）",
-        "description": "【仅限 Dangerous 试验版】将液态玻璃、VelaMotion 灵动胶囊、快应用通知桥与 HRV 状态面板合并为单定时器核心模块；普通日常/极客版请继续使用独立模块，切勿与独立液态玻璃/动效引擎同时安装。",
-        "requires_uiboost": False,
-        "order": 120,
-    },
 }
 
 # Retired modules kept in-repo for archival reference only (never published to store).
-DEPRECATED_MODULE_IDS: set[str] = {"hrv_engine"}
+DEPRECATED_MODULE_IDS: set[str] = {"hrv_engine", "frosted_glass", "motion_vg", "notify_bridge"}
 
 
 def parse_toml_fallback(path: Path) -> dict:

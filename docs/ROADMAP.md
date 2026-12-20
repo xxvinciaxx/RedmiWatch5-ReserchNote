@@ -27,7 +27,7 @@
 
 | 优先级 | 项目 / 任务 | 当前进度 | 下一步计划 |
 | :---: | :--- | :--- | :--- |
-| **P0** | 全线固件默认内置 HRV（停止非 HRV 打包）+ `o65m_core v1.0.0`（仅限 Dangerous 试验） | 已完成：`o65m-pack` 与 CI 正式停止打包非 HRV 变体，所有固件默认内置低功耗 HRV；四合一核心模块 `o65m_core v1.0.0` 仅在 `hybrid-dangerous` 试验版引入，常规变体维持原有独立模块设计 | 在 `hybrid-dangerous` 实测 `o65m_core` 稳定性与续航，并推进 `sleep_h4` 接入底层 HRV 数据 |
+| **P0** | 全线固件默认内置 HRV（停止非 HRV 打包）+ 商店统一收口为 `o65m_core v1.0.0` | 已完成：`o65m-pack` 与 CI 正式停止打包非 HRV 变体；商店下架旧版独立 `frosted_glass` / `motion_vg`，统一提供四合一 `o65m_core v1.0.0`（安装时自动卸载旧模块 + 运行时退让保护） | 真机复测 `o65m_core` 一键替换升级与续航，推进 `sleep_h4` 接入底层 HRV 数据 |
 | **P0** | 多模块组合重启触发安全模式排查 | 定位中 | 复现并隔离多模块并存时的启动/内存竞争，确保全套模块同时启用稳定不回退 |
 | **P1** | HyperOS 4 实时 Q12 液态玻璃引擎（`frosted_glass v1.1.0` + `o65m_frosted_glass.h`） | 已默认启用精确白名单系统浮层拦截（`gaussian_blur_1/2.bin`）与零拷贝预览标记 | 真机复测系统级模糊浮层效果与小部件滑动稳定性 |
 | **P1** | 快应用托管通知与灵动胶囊桥（`notify_bridge v0.1.0` + `notify_client.js`） | 初版代码与开发者协议已合入（含 `quickapp_launch_app` `0x60A49E85` 路由唤醒与 `motion_vg v0.5.0` `show_pill_ex`） | 真机验证定时提醒、实时倒计时胶囊与点击唤醒快应用路由 |

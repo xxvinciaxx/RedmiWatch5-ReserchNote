@@ -287,10 +287,6 @@ jobs:
           test -f "release_assets/ext_res-${EXT_RES_VER}.canopus"
           REC_EXPORT_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/rec-export-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/rec_export-${REC_EXPORT_VER}.canopus"
-          FROSTED_GLASS_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/frosted-glass-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          test -f "release_assets/frosted_glass-${FROSTED_GLASS_VER}.canopus"
-          MOTION_VG_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/motion-vg-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          test -f "release_assets/motion_vg-${MOTION_VG_VER}.canopus"
           O65M_CORE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/o65m-core-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/o65m_core-${O65M_CORE_VER}.canopus"
           SLEEP_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/sleep-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
@@ -626,15 +622,7 @@ jobs:
           "$CANOPUS_BIN" build --manifest canopus/modules/rec-export-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/rec-export-o65m/Canopus.toml \
             --output "out_canopus/rec_export-${REC_EXPORT_VER}.canopus"
-          FROSTED_GLASS_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/frosted-glass-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          "$CANOPUS_BIN" build --manifest canopus/modules/frosted-glass-o65m/Canopus.toml
-          "$CANOPUS_BIN" package --manifest canopus/modules/frosted-glass-o65m/Canopus.toml \
-            --output "out_canopus/frosted_glass-${FROSTED_GLASS_VER}.canopus"
-          MOTION_VG_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/motion-vg-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          "$CANOPUS_BIN" build --manifest canopus/modules/motion-vg-o65m/Canopus.toml
-          "$CANOPUS_BIN" package --manifest canopus/modules/motion-vg-o65m/Canopus.toml \
-            --output "out_canopus/motion_vg-${MOTION_VG_VER}.canopus"
-          # Dangerous-only experimental unified core module (regular variants keep standalone modules)
+          # Unified core module replacing standalone frosted_glass / motion_vg / notify_bridge
           cp canopus/modules/o65m-core-o65m/symbols/*.json _canopus/targets/redmi-watch-5-esim-3.110.078/symbols/
           O65M_CORE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/o65m-core-o65m/Canopus.toml", "rb"))["module"]["version"])')
           "$CANOPUS_BIN" build --manifest canopus/modules/o65m-core-o65m/Canopus.toml
