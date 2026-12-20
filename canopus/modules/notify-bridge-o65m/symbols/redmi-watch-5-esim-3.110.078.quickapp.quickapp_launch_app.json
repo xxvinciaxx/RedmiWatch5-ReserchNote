@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "symbol_id": "redmi-watch-5-esim-3.110.078.quickapp_launch_app",
+  "target_id": "redmi-watch-5-esim-3.110.078",
+  "name": "quickapp_launch_app",
+  "kind": "function",
+  "instruction_set": "thumb",
+  "entry_address": "0x60a49e84",
+  "callable_address": "0x60a49e85",
+  "prototype": "int(const char *, const uint8_t *)",
+  "calling_convention": "arm-aapcs",
+  "proof": {
+    "static": "recovered",
+    "device": "not_probed",
+    "evidence_ids": [
+      "EVID-STATIC-O65M-001"
+    ]
+  },
+  "policy": "restricted",
+  "status": "STATIC_RECOVERED",
+  "provenance": {
+    "firmware_sha256": "5854008a0df5e2d2a04e0dc1187403bcbf56c7b0254d6c5d589cbb311457f400",
+    "evidence_ids": [
+      "EVID-STATIC-O65M-001"
+    ],
+    "source": "Statically disassembled in o65m 3.110.078 vela_ap.bin (literal pool xref 0x60a49f34 -> quickapp_get_appinfo 0x60a48a24 -> navigate_app 0x60ea6541)."
+  },
+  "approval_state": "PENDING",
+  "notes": "Launches installed QuickApp by package name. Passing NULL as arg2 skips 20-byte fingerprint verification. Must be called on the LVGL UI thread."
+}

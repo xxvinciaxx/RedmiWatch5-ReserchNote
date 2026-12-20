@@ -208,6 +208,12 @@ typedef struct {
     uint32_t                         pill_last_ms;
     uint32_t                         pill_remaining_ms;
     uint32_t                         pill_closing;
+    uint32_t                         pill_id_seq;
+    uint32_t                         pill_active_id;
+    uint8_t                          pill_persistent;
+    void                            *pill_label;
+    o65m_mvg_pill_cb_t               pill_cb;
+    void                            *pill_cb_ud;
 
     /* VG-Lite hardware buffers & per-draw static path/matrix slots */
     vg_lite_buffer_t                 gpu_buf;
@@ -485,7 +491,9 @@ static void mvg_close_pill(void)
         g_mvg.pill_root  = (void *)0;
         g_mvg.pill_box   = (void *)0;
         g_mvg.pill_inner = (void *)0;
+        g_mvg.pill_label = (void *)0;
     }
+    g_mvg.pill_persistent = 0u;
 }
 
 static void mvg_pill_tick(void *timer)
@@ -503,11 +511,11 @@ static void mvg_pill_tick(void *timer)
     uint32_t elapsed = now - g_mvg.pill_last_ms;
     g_mvg.pill_last_ms = now;
     if (!elapsed) elapsed = MVG_FRAME_MS;
-    if (!g_mvg.pill_closing && elapsed >= g_mvg.pill_remaining_ms) {
+    if (!g_mvg.pill_closing && !g_mvg.pill_persistent && elapsed >= g_mvg.pill_remaining_ms) {
         g_mvg.pill_closing = 1u;
         o65m_spring_retarget(&g_mvg.pill_spring, 0.0f);
     } else if (!g_mvg.pill_closing) {
-        g_mvg.pill_remaining_ms -= elapsed;
+        if (!g_mvg.pill_persistent) g_mvg.pill_remaining_ms -= elapsed;
         if (g_mvg.pill_spring.value == 1.0f && g_mvg.pill_spring.velocity == 0.0f) return;
     }
 
@@ -574,6 +582,7 @@ static int32_t mvg_api_show_pill(const char *text, uint32_t duration_ms)
 
     lbl = CALL_FW(fn_lv_label_create_t, FW_LV_LABEL_CREATE)(inner ? inner : box, (const void *)0);
     if (!lbl) { mvg_close_pill(); return -4; }
+    g_mvg.pill_label = lbl;
     {
         CALL_FW(fn_lvx_style_apply_t, FW_LVX_STYLE_APPLY)(
             lbl, (const void *)(uintptr_t)FW_STYLE_MISANS_MEDIUM_24);
@@ -595,6 +604,87 @@ static int32_t mvg_api_show_pill(const char *text, uint32_t duration_ms)
         mvg_close_pill();
         return -3;
     }
+    return 0;
+}
+
+
+#define MVG_PILL_LV_EVENT_CLICKED 7u
+
+static void mvg_pill_format_text(char *dst, uint32_t cap,
+                                 const char *title, const char *subtitle)
+{
+    uint32_t pos = 0u;
+    if (!title) title = "通知";
+    pos = mvg_append_str(dst, pos, cap, title);
+    if (subtitle && subtitle[0] != '\0') {
+        pos = mvg_append_str(dst, pos, cap, " · ");
+        (void)mvg_append_str(dst, pos, cap, subtitle);
+    }
+}
+
+static void mvg_pill_on_click(void *lv_event)
+{
+    o65m_mvg_pill_cb_t cb = g_mvg.pill_cb;
+    void *ud = g_mvg.pill_cb_ud;
+    uint32_t pid = g_mvg.pill_active_id;
+    (void)lv_event;
+
+    g_mvg.pill_cb = 0;
+    g_mvg.pill_cb_ud = 0;
+    mvg_close_pill();
+    if (cb) {
+        cb(pid, O65M_MVG_PILL_EV_TAP, ud);
+    }
+}
+
+static int32_t mvg_api_show_pill_ex(const o65m_mvg_pill_opts_t *opts)
+{
+    static char s_pill_buf[128];
+    uint32_t dur;
+    int32_t rc;
+
+    if (!opts || !opts->title) return -1;
+    mvg_pill_format_text(s_pill_buf, sizeof(s_pill_buf), opts->title, opts->subtitle);
+    dur = (opts->duration_ms == 0u) ? 10000u : opts->duration_ms;
+    rc = mvg_api_show_pill(s_pill_buf, dur);
+    if (rc != 0) return rc;
+
+    g_mvg.pill_id_seq++;
+    if (g_mvg.pill_id_seq == 0u) g_mvg.pill_id_seq = 1u;
+    g_mvg.pill_active_id  = g_mvg.pill_id_seq;
+    g_mvg.pill_persistent = (opts->duration_ms == 0u) ? 1u : 0u;
+    g_mvg.pill_cb         = opts->cb;
+    g_mvg.pill_cb_ud      = opts->user_data;
+
+    if (opts->accent_rgb != 0u && g_mvg.pill_box) {
+        CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
+            g_mvg.pill_box, MVG_STYLE_BG_COLOR, opts->accent_rgb & 0xFFFFFFu, 0u);
+    }
+    if (g_mvg.pill_box && opts->cb) {
+        CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
+            g_mvg.pill_box, mvg_pill_on_click, MVG_PILL_LV_EVENT_CLICKED, (void *)0);
+    }
+    return (int32_t)g_mvg.pill_active_id;
+}
+
+static int32_t mvg_api_update_pill_text(uint32_t pill_id,
+                                        const char *title, const char *subtitle)
+{
+    static char s_upd_buf[128];
+    if (pill_id == 0u || pill_id != g_mvg.pill_active_id || !g_mvg.pill_label) {
+        return -1;
+    }
+    mvg_pill_format_text(s_upd_buf, sizeof(s_upd_buf), title, subtitle);
+    CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_label, s_upd_buf);
+    return 0;
+}
+
+static int32_t mvg_api_dismiss_pill(uint32_t pill_id)
+{
+    if (pill_id != 0u && pill_id != g_mvg.pill_active_id) return -1;
+    g_mvg.pill_cb = 0;
+    g_mvg.pill_cb_ud = 0;
+    mvg_close_pill();
     return 0;
 }
 
@@ -621,6 +711,9 @@ static const o65m_mvg_api_v1_t s_mvg_api_v1 = {
     mvg_api_has_frosted_glass,
     mvg_api_show_breath_viz,
     mvg_api_show_gauge_viz,
+    mvg_api_show_pill_ex,
+    mvg_api_update_pill_text,
+    mvg_api_dismiss_pill,
 };
 
 static void mvg_publish_abi(void)

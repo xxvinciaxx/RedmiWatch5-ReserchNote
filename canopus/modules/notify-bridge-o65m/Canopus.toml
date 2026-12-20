@@ -1,0 +1,21 @@
+schema = 1
+
+[module]
+id = "notify_bridge"
+version = "0.1.0"
+version_code = 1
+kind = "target"
+language = "c"
+lifecycle = "removable"
+canopus_abi = "2"
+description = "Delegated QuickApp notification & Dynamic Pill bridge v0.1.0 for REDMI Watch 5 eSIM (o65m 3.110.078): scheduled reminders, live countdown pills, and tap-to-launch QuickApp route handoff"
+
+[build]
+sources = ["notify_bridge.c"]
+# Verified o65m 3.110.078 Thumb-2 firmware addresses:
+#   0x60a49e85 = quickapp_launch_app(const char *pkg, const uint8_t *fp_or_null)
+#   0x60f0bb01 = public screen_turn_on(const char *tag, uint32_t source) (source=26)
+allowed_constants = ["0x60a49e85", "0x60f0bb01"]
+
+[targets]
+include = ["redmi-watch-5-esim-3.110.078"]

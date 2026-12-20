@@ -84,7 +84,8 @@
 | `scrollbar` | 原生滚动条增强 | 解锁系统隐藏的原生 LVGL 滚动条，支持自动淡出或常驻显示 | 任意 `canopus` 固件 |
 | `vglite_demo` | VG-Lite 2.5D GPU 演示 | 直调原厂 Vivante VG-Lite 硬件矢量 GPU 自检与 30 FPS 贝塞尔动画 | 任意 `canopus` 固件 |
 | `frosted_glass` | 实时液态玻璃引擎（v1.1.0） | 移植红米手表 7（q65）HyperOS 4 Q12 线性空间实时高斯模糊，默认开启精确白名单系统浮层拦截（仅 `gaussian_blur_1/2.bin`，支持 `/data/no_frosted_sys` 紧急开关与面板切换），并向原生应用 / Canopus 模块 / 快应用开放模糊能力 | 任意 `canopus` 固件 |
-| `motion_vg` | VelaMotion 动效引擎（v0.4.0） | 真机实测 60 FPS（约 2 ms/帧、峰值 6 ms、0 超时）的 VG-Lite 硬件矢量 + 可打断弹簧动效引擎，新增系统事件灵动药丸（监听充电连接/断开与亮屏高心率，支持面板开关与 `/data/no_motion_events` 紧急关闭），内置液态玻璃灵动胶囊、矢量形变开关与共享动效卡接口 | 任意 `canopus` 固件 |
+| `motion_vg` | VelaMotion 动效引擎（v0.5.0） | 真机实测 60 FPS（约 2 ms/帧、峰值 6 ms、0 超时）的 VG-Lite 硬件矢量 + 可打断弹簧动效引擎，新增系统事件灵动药丸（监听充电连接/断开与亮屏高心率，支持面板开关与 `/data/no_motion_events` 紧急关闭），内置液态玻璃灵动胶囊、矢量形变开关与共享动效卡接口 | 任意 `canopus` 固件 |
+| `notify_bridge` | 快应用通知与灵动胶囊桥（v0.1.0） | 为快应用提供托管定时提醒、自驱动倒计时灵动胶囊与点击直达指定页面的能力（联动 `motion_vg`，退出快应用后仍可到点提醒） | 任意 `canopus` 固件 |
 | `rec_export` | 录音机高速导出服务 | 走 `bt-net` 明文 HTTP 满速推送原厂录音（`v1.3.0+` `100 KB/s` 稳态高速推送，支持大文件 HTTP 断点续传、已传秒过、手表端直改电脑 IP 与「仅导出失败的录音」重试，提速 5–8 倍），兼容蓝牙 L2 导出 | 任意 `canopus` 固件 |
 | `ext_res` | 外部资源加载器 | 配合 `hybrid-dangerous` 实验版自动拉取外置 `breath.res` | 仅 `hybrid-dangerous` 实验版 |
 | `sleep_h4` | HyperOS 4 风格睡眠（v1.2.0） | 直接读取原厂睡眠与分期数据（不改算法），提供 H4 视觉前端、桌面图标与 60 FPS 液态睡眠动效卡（联动 `motion_vg`） | 任意 `canopus` 固件（`feat/o65m`） |

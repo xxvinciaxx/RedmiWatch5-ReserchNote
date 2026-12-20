@@ -2,8 +2,8 @@ schema = 1
 
 [module]
 id = "motion_vg"
-version = "0.4.1"
-version_code = 10
+version = "0.5.0"
+version_code = 11
 kind = "target"
 language = "c"
 lifecycle = "removable"

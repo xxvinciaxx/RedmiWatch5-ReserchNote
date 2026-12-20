@@ -29,7 +29,8 @@
 | :---: | :--- | :--- | :--- |
 | **P0** | 多模块组合重启触发安全模式排查 | 定位中 | 复现并隔离多模块并存时的启动/内存竞争，确保全套模块同时启用稳定不回退 |
 | **P1** | HyperOS 4 实时 Q12 液态玻璃引擎（`frosted_glass v1.1.0` + `o65m_frosted_glass.h`） | 已默认启用精确白名单系统浮层拦截（`gaussian_blur_1/2.bin`）与零拷贝预览标记 | 真机复测系统级模糊浮层效果与小部件滑动稳定性 |
-| **P1** | VelaMotion 硬件矢量 + 弹簧物理动效引擎（`motion_vg v0.4.0` + `svg2vmot.py`） | 真机 60 FPS，已接入 H4 共享动效与 uORB 系统事件灵动药丸（充电/高心率） | 推进全局 LVGL `anim_state.timer` 弹簧曲线 Hook（`0x61b8da6c`） |
+| **P1** | 快应用托管通知与灵动胶囊桥（`notify_bridge v0.1.0` + `notify_client.js`） | 初版代码与开发者协议已合入（含 `quickapp_launch_app` `0x60A49E85` 路由唤醒与 `motion_vg v0.5.0` `show_pill_ex`） | 真机验证定时提醒、实时倒计时胶囊与点击唤醒快应用路由 |
+| **P1** | VelaMotion 硬件矢量 + 弹簧物理动效引擎（`motion_vg v0.5.0` + `svg2vmot.py`） | 真机 60 FPS，已接入 H4 共享动效与 uORB 系统事件灵动药丸（充电/高心率） | 推进全局 LVGL `anim_state.timer` 弹簧曲线 Hook（`0x61b8da6c`） |
 | **P1** | HyperOS 4 风格原生睡眠（`sleep_h4 v1.2.0`） | 已接入 60 FPS 液态睡眠动效卡与灵动药丸提示 | 真机实测动效卡交互与 `/data/fitness/view/sleep/` 字段排版微调 |
 | **P1** | HyperOS 4 风格原生压力（`pressure_h4 v1.2.0`） | 已接入 60 FPS 液态压力动效卡与灵动药丸提示 | 真机实测四档分布弹簧动效与趋势卡片显示 |
 | **P1** | HyperOS 4 风格原生呼吸（`breath_h4 v1.2.0`） | 已接入 60 FPS 液态呼吸光环与节律灵动药丸 | 真机实测呼吸光环节奏、可打断暂停与震动引导同步 |
