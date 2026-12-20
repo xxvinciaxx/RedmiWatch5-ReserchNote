@@ -214,10 +214,16 @@ def _parse_single_json_file(path: str, tz: timezone | None = None) -> list[dict]
             out.append(rec)
         return out
 
-    # Otherwise reuse ExportsStore raw JSON parser
-    store = _dash.ExportsStore(os.path.dirname(os.path.abspath(path)))
-    sig = store._file_sig(path) or (0, 0)
-    return [rec for _, _, rec in store._parse_raw_json_meta(path, sig)]
+    return [rec for _, _, rec in _dash.ExportsStore.session_metadata(data)]
+
+
+def _local_record(rec: dict, tz: timezone) -> dict:
+    """Recompute derived fields without changing a cached dashboard record."""
+    dt = _dt_from_ms(rec["ts"], tz)
+    return {
+        **rec, "datetimeLocal": dt.strftime("%Y-%m-%d %H:%M:%S"),
+        "date": dt.strftime("%Y-%m-%d"), "hour": dt.hour,
+    }
 
 
 def load_records_from_path(input_path: str, tz_offset: str | None = None) -> list[dict]:
@@ -243,8 +249,9 @@ def load_records_from_path(input_path: str, tz_offset: str | None = None) -> lis
         store = _dash.ExportsStore(input_path)
         recs, _ = store.get_records()
         _merge(recs)
-        for jpath in sorted(glob.glob(os.path.join(input_path, "*.jsonl"))):
-            _merge(parse_hrv_jsonl(jpath, tz=tz))
+        for pattern in ("*.jsonl", "*.ndjson"):
+            for jpath in sorted(glob.glob(os.path.join(input_path, pattern))):
+                _merge(parse_hrv_jsonl(jpath, tz=tz))
     elif os.path.isfile(input_path):
         lower = input_path.lower()
         if lower.endswith((".jsonl", ".ndjson")):
@@ -260,7 +267,10 @@ def load_records_from_path(input_path: str, tz_offset: str | None = None) -> lis
     else:
         raise FileNotFoundError(f"Input path does not exist: {input_path}")
 
-    return [by_ts[ts] for ts in sorted(by_ts.keys())]
+    records = [_local_record(by_ts[ts], tz) for ts in sorted(by_ts)]
+    for rec in records:
+        rec["isClean"] = _dash._is_clean_record(rec)
+    return records
 
 
 def filter_records(
@@ -334,9 +344,9 @@ def export_standard_csv(
         dt = _dt_from_ms(r["ts"], tz)
         writer.writerow([
             r["ts"],
-            r.get("datetimeLocal") or dt.strftime("%Y-%m-%d %H:%M:%S"),
+            dt.strftime("%Y-%m-%d %H:%M:%S"),
             _fmt_iso(dt),
-            r.get("date") or dt.strftime("%Y-%m-%d"),
+            dt.strftime("%Y-%m-%d"),
             r.get("mode") or "",
             r.get("sleepState") or "",
             _fmt_opt_num(r.get("rmssd"), 1),
@@ -362,7 +372,8 @@ def export_standard_json(
     tz_offset: str | None = None,
 ) -> bytes:
     tz = _parse_tz_offset(tz_offset)
-    analytics = _dash.compute_analytics(all_records, time_range=time_range, state_filter=state_filter)
+    all_records = [_local_record(r, tz) for r in all_records]
+    analytics = _dash.compute_analytics(all_records, time_range=time_range, state_filter=state_filter, tz=tz)
     recs = filter_records(all_records, time_range=time_range, state_filter=state_filter, clean_only=clean_only)
     enriched_records = []
     for r in recs:
@@ -391,13 +402,6 @@ def export_standard_json(
     return (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
-def _night_key_tz(ts_ms: int, tz: timezone) -> str:
-    dt = _dt_from_ms(ts_ms, tz)
-    if dt.hour >= 21:
-        return (dt + timedelta(days=1)).strftime("%Y-%m-%d")
-    return dt.strftime("%Y-%m-%d")
-
-
 def export_intervals_csv(
     all_records: list[dict],
     *,
@@ -421,7 +425,7 @@ def export_intervals_csv(
     for r in clean_recs:
         dt = _dt_from_ms(r["ts"], tz)
         if r.get("sleepState") == "sleep":
-            sleep_by_date[_night_key_tz(r["ts"], tz)].append(r)
+            sleep_by_date[_dash._night_key(r["ts"], tz)].append(r)
         else:
             any_by_date[dt.strftime("%Y-%m-%d")].append(r)
 
@@ -631,30 +635,32 @@ def render_export(
         raise ValueError(f"Unsupported export format: {fmt!r}. Supported: {', '.join(SUPPORTED_FORMATS)}")
 
     meta = SUPPORTED_FORMATS[key]
-    safe_range = time_range if time_range in ("all", "24h", "7d", "30d") else "all"
-    safe_state = state_filter if state_filter in ("all", "sleep", "awake", "manual") else "all"
-    suffix = f"{safe_range}" if safe_state == "all" else f"{safe_range}_{safe_state}"
+    if time_range not in ("all", "24h", "7d", "30d"):
+        raise ValueError(f"Unsupported range: {time_range!r}")
+    if state_filter not in ("all", "sleep", "awake", "manual"):
+        raise ValueError(f"Unsupported state: {state_filter!r}")
+    suffix = f"{time_range}" if state_filter == "all" else f"{time_range}_{state_filter}"
     filename = f"o65m_hrv_{key}_{suffix}.{meta['ext']}"
 
     if key == "csv":
         data = export_standard_csv(
-            all_records, time_range=safe_range, state_filter=safe_state, clean_only=clean_only, tz_offset=tz_offset
+            all_records, time_range=time_range, state_filter=state_filter, clean_only=clean_only, tz_offset=tz_offset
         )
     elif key == "json":
         data = export_standard_json(
-            all_records, time_range=safe_range, state_filter=safe_state, clean_only=clean_only, tz_offset=tz_offset
+            all_records, time_range=time_range, state_filter=state_filter, clean_only=clean_only, tz_offset=tz_offset
         )
     elif key == "intervals":
         data = export_intervals_csv(
-            all_records, time_range=safe_range, state_filter=safe_state, tz_offset=tz_offset
+            all_records, time_range=time_range, state_filter=state_filter, tz_offset=tz_offset
         )
     elif key == "apple_health":
         data = export_apple_health_xml(
-            all_records, time_range=safe_range, state_filter=safe_state, tz_offset=tz_offset
+            all_records, time_range=time_range, state_filter=state_filter, tz_offset=tz_offset
         )
     else:
         data = export_health_connect_json(
-            all_records, time_range=safe_range, state_filter=safe_state, tz_offset=tz_offset
+            all_records, time_range=time_range, state_filter=state_filter, tz_offset=tz_offset
         )
 
     return data, meta["content_type"], filename

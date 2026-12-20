@@ -141,10 +141,8 @@ def sha256_file(path: Path) -> str:
 
 def find_module_binary(modules_dir: Path, mod_id: str, version: str) -> Path | None:
     exact = modules_dir / f"{mod_id}-{version}.canopus"
-    if exact.is_file():
-        return exact
-    matches = sorted(modules_dir.glob(f"{mod_id}-*.canopus"))
-    return matches[-1] if matches else None
+    # Never attach the current manifest's version_code to a stale build.
+    return exact if exact.is_file() else None
 
 
 def build_manifest(
@@ -178,17 +176,10 @@ def build_manifest(
 
         binary = find_module_binary(modules_dir, mod_id, version)
         if binary is None:
-            print(f"warning: skipping {mod_id} (no .canopus binary found in {modules_dir})", file=sys.stderr)
+            print(f"warning: skipping {mod_id} (missing {mod_id}-{version}.canopus in {modules_dir})", file=sys.stderr)
             continue
 
-        # Derive actual version from filename if fallback matched an older local binary
         filename = binary.name
-        stem_prefix = f"{mod_id}-"
-        if filename.startswith(stem_prefix) and filename.endswith(".canopus"):
-            file_ver = filename[len(stem_prefix):-len(".canopus")]
-        else:
-            file_ver = version
-
         meta = MODULE_DISPLAY_META.get(mod_id, {})
         size = binary.stat().st_size
         digest = sha256_file(binary)
@@ -197,7 +188,7 @@ def build_manifest(
         item = {
             "id": mod_id,
             "title": str(meta.get("title", mod_id)),
-            "version": file_ver,
+            "version": version,
             "version_code": version_code,
             "description": str(meta.get("description", raw_desc)),
             "filename": filename,

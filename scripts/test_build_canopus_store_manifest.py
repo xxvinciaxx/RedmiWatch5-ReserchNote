@@ -58,6 +58,12 @@ class TestCanopusStoreManifest(unittest.TestCase):
         for required in ("o65m_core", "sleep_h4", "pressure_h4", "breath_h4"):
             self.assertIn(required, seen_ids)
 
+    def test_never_pairs_a_stale_module_with_the_new_version_code(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "o65m_core-1.2.0.canopus").write_bytes(b"old")
+            self.assertIsNone(store_manifest.find_module_binary(root, "o65m_core", "1.3.1"))
+
     def test_build_manifest_and_write_pages_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

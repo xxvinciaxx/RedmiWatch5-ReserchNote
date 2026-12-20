@@ -37,7 +37,7 @@ enum Commands {
     PatchAp(PatchApArgs),
     /// Debloat, inject RPK/WASM/Canopus, list, or extract vela_quickapp.bin (standalone or inside OTA zip)
     PatchRomfs(PatchRomfsArgs),
-    /// Build all 8 CI firmware release variants in parallel from a single stock 3.110.078.zip
+    /// Build the three HyperOS 4 base firmware variants in parallel from a single stock 3.110.078.zip
     BuildAll(BuildAllArgs),
 }
 
@@ -169,7 +169,7 @@ struct PatchRomfsArgs {
 struct BuildAllArgs {
     /// Path to stock 3.110.078.zip
     input_zip: PathBuf,
-    /// Output directory where all 8 modded firmware .zip files will be written
+    /// Output directory for the three base firmware ZIPs
     #[arg(short, long)]
     out_dir: PathBuf,
     /// Path to built HRV QuickApp .rpk
@@ -178,9 +178,9 @@ struct BuildAllArgs {
     /// Path to ui_boost.wasm
     #[arg(long)]
     ui_boost: PathBuf,
-    /// Path to hrv_daemon.wasm (pre-baked ONLY into debug-hook & private variants)
+    /// Path to hrv_daemon.wasm (required in all three variants)
     #[arg(long)]
-    hrv_daemon: Option<PathBuf>,
+    hrv_daemon: PathBuf,
     /// Path to canopus_supervisor.elf
     #[arg(long)]
     canopus_supervisor: PathBuf,
@@ -192,7 +192,7 @@ struct BuildAllArgs {
     canopus_init: PathBuf,
     /// Path to canopus_store_bridge.wasm (pre-baked into /quickapp/ on all Canopus variants)
     #[arg(long)]
-    store_bridge: Option<PathBuf>,
+    store_bridge: PathBuf,
 }
 
 fn resolve_ap_options(a: &PatchApArgs) -> Result<ApPatchOptions> {
@@ -571,38 +571,31 @@ enum RomfsKind {
 struct VariantSpec {
     filename: &'static str,
     ap_kind: ApKind,
-    patch_sensor: bool,
     romfs_kind: RomfsKind,
 }
 
 fn ap_opts_for(kind: ApKind) -> ApPatchOptions {
     let mut o = ApPatchOptions::preset_all();
+    o.enable_canopus = true;
+    o.fix_gnss_altitude = true;
+    o.fix_gnss_epo = true;
     match kind {
         ApKind::Os4Clean => {
             // Primary public daily driver: stock CPU frequency, no debug hook,
             // built-in HRV + full GNSS fix + Canopus + debloat, RIL tracing intact.
             o.disable_hr_broadcast();
             o.disable_ril_trace = false;
-            o.enable_canopus = true;
-            o.fix_gnss_altitude = true;
-            o.fix_gnss_epo = true;
         }
         ApKind::Os4Private => {
             // Power-user / author build: HR broadcast, ui_boost, debug boot hook,
             // built-in HRV + full GNSS fix + Canopus + debloat.
             o.enable_boot_hook = true;
-            o.enable_canopus = true;
-            o.fix_gnss_altitude = true;
-            o.fix_gnss_epo = true;
         }
         ApKind::Os4Lab => {
             // Experimental lab build (author self-test only):
             // enables 8ms touch poll, 255KB FreeType cache, tileview opa skip,
             // telemetry/power_log/log_uploader removal, and OFONO_RIL_TRACE=0.
             o.enable_boot_hook = true;
-            o.enable_canopus = true;
-            o.fix_gnss_altitude = true;
-            o.fix_gnss_epo = true;
             o.ui_poll_8ms = true;
             o.ft_cache_255k = true;
             o.disable_tileview_opa = true;
@@ -674,28 +667,19 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
             let pairs: Vec<(RomfsKind, PrecompressedEntry)> = romfs_kinds
                 .par_iter()
                 .map(|&rk| {
-                    let opts = match rk {
-                        RomfsKind::DebloatCanopusCleanWithHrv => RomfsTransformOptions {
-                            debloat: true,
-                            inject_paths: vec![args.rpk.clone()],
-                            hrv_daemon_wasm_path: args.hrv_daemon.clone(),
-                            canopus_supervisor_path: Some(args.canopus_supervisor.clone()),
-                            canopus_icon_path: Some(args.canopus_icon.clone()),
-                            canopus_init_wasm_path: Some(args.canopus_init.clone()),
-                            canopus_store_bridge_wasm_path: args.store_bridge.clone(),
-                            ..Default::default()
+                    let opts = RomfsTransformOptions {
+                        debloat: true,
+                        inject_paths: vec![args.rpk.clone()],
+                        ui_boost_wasm_path: match rk {
+                            RomfsKind::DebloatCanopusCleanWithHrv => None,
+                            RomfsKind::DebloatUiBoostCanopusWithHrv => Some(args.ui_boost.clone()),
                         },
-                        RomfsKind::DebloatUiBoostCanopusWithHrv => RomfsTransformOptions {
-                            debloat: true,
-                            inject_paths: vec![args.rpk.clone()],
-                            ui_boost_wasm_path: Some(args.ui_boost.clone()),
-                            hrv_daemon_wasm_path: args.hrv_daemon.clone(),
-                            canopus_supervisor_path: Some(args.canopus_supervisor.clone()),
-                            canopus_icon_path: Some(args.canopus_icon.clone()),
-                            canopus_init_wasm_path: Some(args.canopus_init.clone()),
-                            canopus_store_bridge_wasm_path: args.store_bridge.clone(),
-                            ..Default::default()
-                        },
+                        hrv_daemon_wasm_path: Some(args.hrv_daemon.clone()),
+                        canopus_supervisor_path: Some(args.canopus_supervisor.clone()),
+                        canopus_icon_path: Some(args.canopus_icon.clone()),
+                        canopus_init_wasm_path: Some(args.canopus_init.clone()),
+                        canopus_store_bridge_wasm_path: Some(args.store_bridge.clone()),
+                        ..Default::default()
                     };
                     let (buf, _) = transform_quickapp_romfs(&stock_qa, &opts)?;
                     let entry = PrecompressedEntry::compress("vela_quickapp.bin", &buf)?;
@@ -722,19 +706,16 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
         VariantSpec {
             filename: "3.110.078_o65m_os4-base.zip",
             ap_kind: ApKind::Os4Clean,
-            patch_sensor: true,
             romfs_kind: RomfsKind::DebloatCanopusCleanWithHrv,
         },
         VariantSpec {
             filename: "3.110.078_o65m_os4_private-base.zip",
             ap_kind: ApKind::Os4Private,
-            patch_sensor: true,
             romfs_kind: RomfsKind::DebloatUiBoostCanopusWithHrv,
         },
         VariantSpec {
             filename: "3.110.078_o65m_os4_lab-base.zip",
             ap_kind: ApKind::Os4Lab,
-            patch_sensor: true,
             romfs_kind: RomfsKind::DebloatUiBoostCanopusWithHrv,
         },
     ];
@@ -742,20 +723,15 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
     variants.par_iter().try_for_each(|v| -> Result<()> {
         let out_path = args.out_dir.join(v.filename);
         let mut reps: HashMap<String, &PrecompressedEntry> = HashMap::new();
-        let mut diffs: Vec<&str> = vec!["vela_ap.bin"];
-        let mut same_size: Vec<&str> = vec!["vela_ap.bin"];
+        let diffs = ["vela_ap.bin", "vela_sensor.bin", "vela_quickapp.bin"];
+        let same_size = ["vela_ap.bin", "vela_sensor.bin"];
 
         reps.insert("vela_ap.bin".to_string(), &ap_entries[&v.ap_kind]);
-        if v.patch_sensor {
-            reps.insert("vela_sensor.bin".to_string(), &sensor_entry);
-            diffs.push("vela_sensor.bin");
-            same_size.push("vela_sensor.bin");
-        }
+        reps.insert("vela_sensor.bin".to_string(), &sensor_entry);
         reps.insert(
             "vela_quickapp.bin".to_string(),
             &romfs_entries[&v.romfs_kind],
         );
-        diffs.push("vela_quickapp.bin");
 
         write_repacked_zip(&args.input_zip, &out_path, &reps)?;
         verify_output_zip(&args.input_zip, &out_path, &diffs, &same_size)?;
@@ -763,7 +739,8 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
     })?;
 
     println!(
-        "Built & verified all 8 OTA firmware ZIPs in {:.2}s (total wall-clock: {:.2}s)",
+        "Built & verified {} HyperOS 4 base ZIPs in {:.2}s (total wall-clock: {:.2}s)",
+        variants.len(),
         t_pack.elapsed().as_secs_f64(),
         t0.elapsed().as_secs_f64()
     );
@@ -776,5 +753,36 @@ fn main() -> Result<()> {
         Commands::PatchAp(args) => cmd_patch_ap(args),
         Commands::PatchRomfs(args) => cmd_patch_romfs(args),
         Commands::BuildAll(args) => cmd_build_all(args),
+    }
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+
+    #[test]
+    fn build_all_requires_both_bundled_daemons() {
+        let mut args = vec![
+            "o65m-pack", "build-all", "stock.zip", "-o", "out", "--rpk", "hrv.rpk",
+            "--ui-boost", "boost.wasm", "--canopus-supervisor", "supervisor.elf",
+            "--canopus-icon", "icon.bin", "--canopus-init", "init.wasm",
+        ];
+        for (flag, path) in [("--hrv-daemon", "hrv.wasm"), ("--store-bridge", "store.wasm")] {
+            let error = Cli::try_parse_from(&args).err().unwrap();
+            assert_eq!(error.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+            assert!(error.to_string().contains(flag));
+            args.extend([flag, path]);
+        }
+        assert!(Cli::try_parse_from(&args).is_ok());
+    }
+
+    #[test]
+    fn all_variants_include_canopus_and_gnss_fixes() {
+        for kind in [ApKind::Os4Clean, ApKind::Os4Private, ApKind::Os4Lab] {
+            let opts = ap_opts_for(kind);
+            assert!(opts.enable_canopus && opts.fix_gnss_altitude && opts.fix_gnss_epo);
+            assert_eq!(opts.enable_boot_hook, kind != ApKind::Os4Clean);
+            assert_eq!(opts.ui_poll_8ms, kind == ApKind::Os4Lab);
+        }
     }
 }

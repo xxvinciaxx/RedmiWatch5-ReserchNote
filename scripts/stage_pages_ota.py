@@ -58,6 +58,7 @@ def stage_ota_for_pages(
     pages_base_url: str,
     max_bytes: int = CF_PAGES_MAX_FILE_BYTES,
     fail_on_non_hybrid_oversize: bool = True,
+    resource_report: dict | None = None,
 ) -> dict[str, Any]:
     ota_out = pages_dir / "ota"
     ota_out.mkdir(parents=True, exist_ok=True)
@@ -74,16 +75,26 @@ def stage_ota_for_pages(
         if p.is_file() and (p.name.endswith("_slim.zip") or p.name.endswith("_ddelta.zip"))
     )
 
+    if resource_report is not None and set(resource_report) != {p.name for p in candidates}:
+        raise ValueError("OTA report does not match the release package list")
     for src in candidates:
         size = src.stat().st_size
         mode = "slim" if src.name.endswith("_slim.zip") else "ddelta"
         digest = sha256_file(src)
         gh_url = f"{gh_release_base}/{src.name}"
 
+        info = {}
+        if resource_report is not None:
+            entry = resource_report[src.name]
+            if entry["sha256"] != digest:
+                raise ValueError(f"Stale OTA report for {src.name}")
+            info = {key: entry[key] for key in ("resource_mode", "resource_base_tag")}
+
         if size < max_bytes:
             dst = ota_out / src.name
             shutil.copy2(src, dst)
             hosted.append({
+                **info,
                 "name": src.name,
                 "mode": mode,
                 "size": size,
@@ -93,6 +104,7 @@ def stage_ota_for_pages(
             })
         else:
             fallback_only.append({
+                **info,
                 "name": src.name,
                 "mode": mode,
                 "size": size,
@@ -135,6 +147,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Stage <25 MiB incremental OTA zips into Cloudflare Pages bundle")
     parser.add_argument("--ota-dir", type=Path, required=True, help="Directory containing *_slim.zip / *_ddelta.zip")
     parser.add_argument("--pages-dir", type=Path, required=True, help="Cloudflare Pages output directory (pages_dist)")
+    parser.add_argument("--resource-report", type=Path)
     parser.add_argument("--release-tag", required=True, help="Release tag, e.g. v1.3.12")
     parser.add_argument("--github-repo", default="xxvinciaxx/RedmiWatch5-ReserchNote")
     parser.add_argument("--pages-base-url", default="https://canopus-store-o65m.pages.dev")
@@ -150,6 +163,7 @@ def main() -> int:
         pages_base_url=args.pages_base_url,
         max_bytes=args.max_bytes,
         fail_on_non_hybrid_oversize=not args.allow_non_hybrid_oversize,
+        resource_report=json.loads(args.resource_report.read_text(encoding="utf-8")) if args.resource_report else None,
     )
     print(
         f"Staged {manifest['hosted_count']} OTA package(s) into {args.pages_dir / 'ota'} "

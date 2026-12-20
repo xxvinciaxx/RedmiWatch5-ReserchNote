@@ -468,7 +468,7 @@ def build_incremental_ota(
                     if name not in PARTITION_DEV_MAP:
                         continue
                     if name not in zprev.namelist() or name not in ztgt.namelist():
-                        continue
+                        raise RuntimeError(f"Cannot compare resource partition missing from base or target: {name}")
                     b_prev = zprev.read(name)
                     b_new = ztgt.read(name)
                     if b_prev != b_new:

@@ -1,4 +1,4 @@
-# `notify-bridge-o65m` 快应用通知与灵动胶囊协议规范（v1.0）
+# `o65m_core` 快应用通知与灵动胶囊协议规范
 
 适用于 REDMI Watch 5 eSIM（`o65m` 固件 `3.110.078` + Canopus ABI v2 + VelaMotion `motion_vg`）。
 
@@ -6,9 +6,9 @@
 
 `o65m` 原厂快应用运行时（`vela_quickapp.bin`）未暴露 `@system.notification`，且普通快应用退到后台后会被系统回收，无法常驻执行定时或推送逻辑。
 
-`notify-bridge-o65m` 采用 **Canopus 托管模式**，为所有快应用补齐三项原生能力：
+`o65m_core` 内置通知桥采用 **Canopus 托管模式**，为所有快应用补齐三项原生能力：
 
-1. **托管定时通知（Scheduled Notification）**：快应用在前台登记定时任务后即可退出；到点由 Canopus 原生守护模块负责亮屏、提醒并弹出灵动胶囊。
+1. **托管定时通知（Scheduled Notification）**：快应用在前台登记定时任务后即可退出；前台计时器在到点后首次轮询时显示提醒。息屏期间的触发时机仍需实机验证。
 
 2. **自驱动实时胶囊（Live Countdown / Stopwatch Pill）**：快应用提交起止时间戳后退出，Canopus 在顶部 `lv_layer_top()` 自动按实时时钟刷新倒计时/正计时胶囊。
 
@@ -25,7 +25,7 @@
 
 ## 3. File IPC 通道与目录约定
 
-沿用 `video-player-o65m` 沙盒自动发现机制，Canopus 每 300 ms 轮询活跃包名目录（每 1.5 s 扫描 `/data/quickapp/files/` 发现新调用方，并同时兼容全局调试目录 `/data/canopus/`）：
+统一模块 `o65m_core` 1.3.1 的共享前台定时器每 500 ms 运行一次，每 8 次扫描快应用目录一次（约 4 秒）。调试通道在模块自己的目录 `/data/canopus/m.o65m_core/`。快应用继续使用以下三个文件。
 
 | 沙盒 URI（快应用侧） | 实际路径（Canopus 侧） | 方向 | 说明 | 
 | ----- | ----- | ----- | ----- | 
@@ -33,7 +33,7 @@
 | `internal://files/notify_status.json` | `/data/quickapp/files/<pkg>/notify_status.json` | Canopus -> 快应用 | 回写最近一次 `seq` 处理结果、错误码与当前活跃任务数 | 
 | `internal://files/notify_action.json` | `/data/quickapp/files/<pkg>/notify_action.json` | Canopus -> 快应用 | 用户点击胶囊后写入，供快应用唤醒时路由直达 | 
 
-Canopus 将所有未过期的定时与实时胶囊任务持久化至 `/data/canopus/notify_schedules.json`，手表重启后自动恢复。
+定时与实时任务写入模块私有文件 `notify_schedules.json`。写入临时文件并关闭成功后再替换上一份快照。重启后会恢复任务表并读取各包最后的确认序号，避免再次执行已经确认的命令。
 
 ## 4. `notify_cmd.json` 指令协议
 
@@ -41,7 +41,7 @@ Canopus 将所有未过期的定时与实时胶囊任务持久化至 `/data/cano
 
 | 字段 | 类型 | 必填 | 说明 | 
 | ----- | ----- | ----- | ----- | 
-| `seq` | integer | 是 | 单调递增请求序号（推荐以时间戳低位初始化），防止重复消费 | 
+| `seq` | integer | 是 | 每个包单调递增的正整数，最大 4294967295。重启快应用时接续上一次命令与确认序号中的较大值。 |
 | `op` | string | 是 | 操作类型：`probe`、`send`、`schedule`、`live_start`、`live_update`、`live_end`、`cancel` | 
 | `id` | string | 除 `probe` 外必填 | 任务唯一标识（1–32 字节 ASCII，作用域限定在当前 `<pkg>` 内；同 `id` 重复提交即覆盖） | 
 
@@ -137,7 +137,7 @@ Canopus 将所有未过期的定时与实时胶囊任务持久化至 `/data/cano
   "op": "schedule",
   "activeCount": 2,
   "pillEx": true,
-  "version": "0.1.0"
+  "version": "0.1.2"
 }
 
 ```
@@ -148,7 +148,8 @@ Canopus 将所有未过期的定时与实时胶囊任务持久化至 `/data/cano
 | `1` | JSON 解析失败或缺少必填字段 | 
 | `2` | 触发单包名冷却限流（最小间隔 1500 ms） | 
 | `3` | 任务槽位已满（全局上限 16 个，单包名上限 4 个） | 
-| `4` | 未找到指定 `id` | 
+| `4` | 未找到指定 `id` |
+| `5` | 已更新内存中的任务，快照未保存。请检查剩余空间并重试，重启会恢复上次成功保存的快照。 |
 
 ## 5. 点击胶囊跳回指定路由协议（`notify_action.json`）
 
@@ -176,6 +177,8 @@ Canopus 将所有未过期的定时与实时胶囊任务持久化至 `/data/cano
    * 若已超时（超过 15 秒），静默清理文件，不干扰用户正常打开应用。
 
 ## 6. 快应用 JS SDK 规范（`notify_client.js`）
+
+使用 [统一模块的 SDK](../canopus/modules/o65m-core-o65m/quickapp_sdk/notify_client.js)。同一运行环境内各实例共用一个写入队列，上一条确认或超时后才会发送下一条。仅接受序号相等的确认，单条最长等待约 9 秒。超时表示结果未知，熄屏暂停或多个应用同时通知时可能延迟。
 
 ### 6.1 方法列表
 

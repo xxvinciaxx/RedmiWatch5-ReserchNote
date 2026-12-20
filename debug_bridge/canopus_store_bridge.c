@@ -338,28 +338,21 @@ static void record_installed(const char *id, const char *ver) {
     }
 }
 
-/* Check whether a module's installed artifacts exist on disk in /data/canopus/. */
+/* Supervisor commits a matching pair in one of three inbox generations.
+ * .next/.upload are staging files and may remain after a failed INSTALL. */
 static int module_exists_on_disk(const char *id) {
-    static const char *const kSuffixes[] = {
-        ".ko",
-        ".ko.c",
-        ".cmi",
-        ".cmi.c",
+    static const char *const suffixes[][2] = {
+        {".ko", ".cmi"}, {".ko.b", ".cmi.b"}, {".ko.c", ".cmi.c"},
     };
     char path[128];
-    for (uint32_t i = 0; i < 4u; i++) {
-        uint32_t p = 0;
-        p = append_str(path, p, sizeof(path), CANOPUS_DIR "/");
-        p = append_str(path, p, sizeof(path), id);
-        append_str(path, p, sizeof(path), kSuffixes[i]);
+    uint32_t p = append_str(path, 0, sizeof(path), INBOX_DIR);
+    p = append_str(path, p, sizeof(path), id);
+    for (uint32_t i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); i++) {
+        append_str(path, p, sizeof(path), suffixes[i][0]);
+        if (!file_exists(path)) continue;
+        append_str(path, p, sizeof(path), suffixes[i][1]);
         if (file_exists(path)) return 1;
     }
-    /* Also check pending inbox artifacts (e.g. staged for next reboot) */
-    uint32_t p = 0;
-    p = append_str(path, p, sizeof(path), INBOX_DIR);
-    p = append_str(path, p, sizeof(path), id);
-    append_str(path, p, sizeof(path), ".ko.next");
-    if (file_exists(path)) return 1;
     return 0;
 }
 
@@ -800,35 +793,22 @@ static void process_probe_cmd(const char *cur) {
 }
 
 
-/* Best-effort disable + remove of a conflicting module via CPC2 (verified from supervisor op_disable=4 / op_remove=5). */
-static void remove_conflicting_module(const char *old_id) {
-    int idx = find_installed_idx(old_id);
-    int on_disk = module_exists_on_disk(old_id);
-    if (idx < 0 && !on_disk) return;
-
-    uint32_t old_len = c_strlen(old_id);
-    log_str("store_bridge: auto-removing conflicting module ");
-    log_str(old_id);
-    log_str("\n");
-    (void)send_cpc2_raw(CMD_DISABLE, old_id, old_len);
-    (void)send_cpc2_raw(CMD_REMOVE, old_id, old_len);
-
-    if (idx >= 0) {
-        g_installed[idx].used = 0;
-        save_installed_db();
+/* REMOVE records a next-boot intent by itself. Never disable a working
+ * module before the replacement has passed INSTALL, or assume a failed
+ * removal succeeded. Keep pending removals visible until the next probe. */
+static int cleanup_conflicting_modules(const char *installing_id) {
+    static const char *const legacy[] = {"frosted_glass", "motion_vg", "notify_bridge"};
+    int unified = c_streq(installing_id, "o65m_core");
+    int result = RESULT_COMPLETED;
+    for (uint32_t i = 0; i < sizeof(legacy) / sizeof(legacy[0]); i++) {
+        if (!unified && !c_streq(installing_id, legacy[i])) continue;
+        const char *old_id = unified ? legacy[i] : "o65m_core";
+        if (!module_exists_on_disk(old_id)) continue;
+        int rc = send_cpc2_raw(CMD_REMOVE, old_id, c_strlen(old_id));
+        if (!is_cpc2_ok(rc)) return rc;
+        if (rc == RESULT_REBOOT_REQUIRED) result = rc;
     }
-}
-
-static void cleanup_conflicting_modules(const char *installing_id) {
-    if (c_streq(installing_id, "o65m_core")) {
-        remove_conflicting_module("frosted_glass");
-        remove_conflicting_module("motion_vg");
-        remove_conflicting_module("notify_bridge");
-    } else if (c_streq(installing_id, "frosted_glass") ||
-               c_streq(installing_id, "motion_vg") ||
-               c_streq(installing_id, "notify_bridge")) {
-        remove_conflicting_module("o65m_core");
-    }
+    return result;
 }
 
 static void process_install_cmd(void) {
@@ -901,9 +881,6 @@ static void process_install_cmd(void) {
         return;
     }
 
-    /* 0. Auto-remove mutually exclusive legacy/unified modules to prevent S:/ABI conflicts */
-    cleanup_conflicting_modules(id);
-
     /* 1. CMD_INSTALL: NUL-terminated module id token (matches <id>.cmi.next + <id>.ko.next) */
     uint32_t id_len = c_strlen(id);
     int install_rc = send_cpc2_raw(CMD_INSTALL, id, id_len + 1u);
@@ -913,6 +890,12 @@ static void process_install_cmd(void) {
     log_str("\n");
     if (!is_cpc2_ok(rc)) {
         write_status_json(id, ver, 0, rc, "cpc_install_err");
+        return;
+    }
+
+    int cleanup_rc = cleanup_conflicting_modules(id);
+    if (!is_cpc2_ok(cleanup_rc)) {
+        write_status_json(id, ver, 0, cleanup_rc, "conflict_remove_err");
         return;
     }
 
@@ -926,28 +909,31 @@ static void process_install_cmd(void) {
         return;
     }
 
-    /* 3. CMD_ACTIVATE: module id bytes */
-    rc = send_cpc2_raw(CMD_ACTIVATE, id, id_len);
-    log_str("store_bridge: ACTIVATE rc=");
-    log_int(rc);
-    log_str("\n");
-    if (!is_cpc2_ok(rc)) {
-        write_status_json(id, ver, 0, rc, "cpc_activate_err");
-        return;
+    /* ENABLE sets boot intent. ACTIVATE can complete it now unless the
+     * old code will stay resident until reboot (including pending removal). */
+    if (install_rc == RESULT_REBOOT_REQUIRED || cleanup_rc == RESULT_REBOOT_REQUIRED) {
+        rc = RESULT_REBOOT_REQUIRED;
+    } else {
+        rc = send_cpc2_raw(CMD_ACTIVATE, id, id_len);
+        if (!is_cpc2_ok(rc)) {
+            write_status_json(id, ver, 0, rc, "cpc_activate_err");
+            return;
+        }
     }
-
-    /* 4. Refresh native module pages & launcher app list */
-    (void)send_cpc2_u32(CMD_NATIVE_STAGE, 1u);
-    (void)send_cpc2_u32(CMD_NATIVE_STAGE, 2u);
+    if (rc == RESULT_COMPLETED) {
+        (void)send_cpc2_u32(CMD_NATIVE_STAGE, 1u);
+        (void)send_cpc2_u32(CMD_NATIVE_STAGE, 2u);
+    }
+    (void)prune_missing_installed();
 
     /* Free staged copy in QuickApp sandbox */
     unlink(src_path);
 
     record_installed(id, ver);
     save_installed_db();
-    write_status_json(id, ver, 1, install_rc,
-                      install_rc == (int)RESULT_REBOOT_REQUIRED ? "installed_reboot" : "installed");
-    log_str("store_bridge: installed & activated ");
+    write_status_json(id, ver, 1, rc,
+                      rc == (int)RESULT_REBOOT_REQUIRED ? "installed_reboot" : "installed");
+    log_str("store_bridge: installed ");
     log_str(id);
     log_str("\n");
 }
@@ -974,12 +960,8 @@ int main(void) {
     ensure_inbox_dirs();
     load_installed_db();
     migrate_from_status_json();
-    if (prune_missing_installed()) {
-        save_installed_db();
-    } else {
-        /* Ensure store_installed.db exists if migrated from store_status.json */
-        save_installed_db();
-    }
+    (void)prune_missing_installed();
+    save_installed_db();
     log_str("store_bridge: v1.1.0 ready (persistent installed DB + probe)\n");
     write_status_json("", "", 1, 0, "ready");
 

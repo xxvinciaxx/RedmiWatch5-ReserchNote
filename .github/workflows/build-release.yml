@@ -20,6 +20,10 @@ on:
         description: "Optional direct URL for Redmi Watch 7 (q65) HyperOS 4.100.125 firmware (defaults to official Xiaomi IoT CDN)"
         required: false
         default: ""
+      release_tag:
+        description: "Firmware tag (e.g. v1.6.3) when publishing from a branch"
+        required: false
+        type: string
       publish_release:
         description: "Publish a GitHub Release from this manual run"
         required: false
@@ -28,8 +32,10 @@ on:
 
 jobs:
   build-firmware:
-    name: Build All 8 Firmwares & Publish Release (In-Place, No 1.4 GB Artifact Hop)
+    name: Build 3 HyperOS 4 variants and publish release
     needs: [build-rpk, build-store-rpk, build-debug-rpk, build-canopus-module]
+    env:
+      TAG: ${{ needs.build-rpk.outputs.release_tag }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -65,6 +71,10 @@ jobs:
           python3 -m unittest discover -s scripts -p "test_canopus_mpu_patch.py" -v
           python3 -m unittest discover -s scripts -p "test_gnss_patches.py" -v
           python3 -m unittest discover -s scripts -p "test_generate_release_notes.py" -v
+          cc -std=c11 -Wall -Wextra -Werror scripts/test_store_bridge.c -o "$RUNNER_TEMP/test_store"
+          "$RUNNER_TEMP/test_store"
+          cc -std=c11 -Wall -Wextra -Werror -Wno-unused-function -Icanopus/modules/o65m-core-o65m scripts/test_notify_native.c -o "$RUNNER_TEMP/test_notify"
+          "$RUNNER_TEMP/test_notify"
           cargo test --release --manifest-path tools/o65m-pack/Cargo.toml
 
       - name: Build o65m-pack (release)
@@ -154,7 +164,7 @@ jobs:
           Q65_URL: ${{ inputs.q65_url }}
         run: |
           python3 -m pip install --quiet pillow
-          python3 -m unittest scripts.test_hrv_open_export scripts.test_build_canopus_store_manifest scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site scripts.test_generate_release_notes scripts.test_stage_pages_ota scripts.test_build_incremental_ota -v
+          python3 -m unittest scripts.test_hrv_open_export scripts.test_build_canopus_store_manifest scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site scripts.test_generate_release_notes scripts.test_stage_pages_ota scripts.test_build_incremental_ota scripts.test_release_ota -v
           EXTRA_ARGS=()
           if [ -n "$HYPEROS4_URL" ]; then
             EXTRA_ARGS+=(--grasslte-url "$HYPEROS4_URL")
@@ -190,49 +200,15 @@ jobs:
           rm -f out/3.110.078_o65m_os4-base.zip out/3.110.078_o65m_os4_private-base.zip out/3.110.078_o65m_os4_lab-base.zip
           ls -lh out/ external_res/
 
-      - name: Fetch previous release hybrid zips for resource DDELTA50 (best-effort)
+      - name: Build one incremental OTA per variant against its own published base
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p prev_release
-          CUR_TAG="${GITHUB_REF_NAME:-}"
-          PREV_TAG=$(gh release list --limit 10 --json tagName --jq "[.[].tagName | select(. != \"${CUR_TAG}\")][0] // empty" || true)
-          if [ -n "$PREV_TAG" ]; then
-            echo "Checking previous release $PREV_TAG for hybrid resource delta base..."
-            gh release download "$PREV_TAG" -p "3.110.078_o65m_os4.zip" -D prev_release || true
-            gh release download "$PREV_TAG" -p "3.110.078_o65m_os4_lab.zip" -D prev_release || true
-          fi
-          ls -lh prev_release/ || true
-
-      - name: Build incremental OTA zips (*_code_slim.zip, with <25 MiB vPrev->vCurr resource DDELTA50 when feasible)
-        run: |
-          for fw in out/3.110.078_o65m_os4.zip out/3.110.078_o65m_os4_private.zip out/3.110.078_o65m_os4_lab.zip; do
-            [ -f "$fw" ] || continue
-            base="${fw%.zip}"
-            DELTA_ARGS=()
-            case "$fw" in
-              *_os4_lab.zip)
-                [ -f prev_release/3.110.078_o65m_os4_lab.zip ] && DELTA_ARGS=(--res-delta-base prev_release/3.110.078_o65m_os4_lab.zip --max-bytes 26214400)
-                ;;
-              *)
-                [ -f prev_release/3.110.078_o65m_os4.zip ] && DELTA_ARGS=(--res-delta-base prev_release/3.110.078_o65m_os4.zip --max-bytes 26214400)
-                ;;
-            esac
-            python3 scripts/build_incremental_ota.py \
-              --base 3.110.078.zip \
-              --target "$fw" \
-              -o "${base}_code_slim.zip" \
-              --mode slim \
-              --exclude-partition vela_app.bin \
-              --exclude-partition vela_font.bin \
-              --exclude-partition vela_misc.bin \
-              --exclude-partition vela_system.bin \
-              "${DELTA_ARGS[@]}"
-          done
+          python3 -m scripts.release_ota --tag "${TAG:-}" --stock 3.110.078.zip --out out --report ota_resources.json
           ls -lh out/3.110.078_o65m_os4*.zip
 
       - name: Upload firmware & watchface artifact (non-release runs, uncompressed STORE)
-        if: "!(startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true))"
+        if: env.TAG == ''
         uses: actions/upload-artifact@v6
         with:
           name: firmware-and-watchface
@@ -242,35 +218,35 @@ jobs:
           if-no-files-found: error
 
       - name: Stage in-place firmware, watchface & HRV RPK for release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        if: env.TAG != ''
         run: |
           mkdir -p release_assets
           mv out/* release_assets/
           cp in_rpk/*.rpk release_assets/
 
       - name: Download Canopus Store RPK artifact
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        if: env.TAG != ''
         uses: actions/download-artifact@v7
         with:
           name: canopus-store-rpk
           path: release_assets
 
       - name: Download Debug Bridge RPK artifact
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        if: env.TAG != ''
         uses: actions/download-artifact@v7
         with:
           name: debug-quickapp-rpk
           path: release_assets
 
       - name: Download Canopus module artifact
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        if: env.TAG != ''
         uses: actions/download-artifact@v7
         with:
           name: canopus-modules
           path: release_assets
 
       - name: Bundle dev runtime archive & verify Canopus modules
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        if: env.TAG != ''
         run: |
           python3 - << 'PY'
           from pathlib import Path
@@ -318,16 +294,10 @@ jobs:
           test -f "release_assets/breath_h4-${BREATH_H4_VER}.canopus"
 
       - name: Build Canopus Store manifest & Cloudflare Pages bundle
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        if: env.TAG != ''
         env:
           PAGES_BASE_URL: ${{ vars.CANOPUS_PAGES_URL || 'https://canopus-store-o65m.pages.dev' }}
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          else
-            VER=$(python3 -c 'import json; print(json.load(open("hrv_quickapp/src/manifest.json"))["versionName"])')
-            TAG="v${VER}"
-          fi
           python3 scripts/build_canopus_store_manifest.py \
             --repo-root . \
             --modules-dir release_assets \
@@ -343,6 +313,7 @@ jobs:
             --github-repo "${GITHUB_REPOSITORY}" \
             --version "$TAG"
           python3 scripts/stage_pages_ota.py \
+            --resource-report ota_resources.json \
             --ota-dir release_assets \
             --pages-dir pages_dist \
             --release-tag "$TAG" \
@@ -351,7 +322,7 @@ jobs:
           ls -lh pages_dist/ pages_dist/user/ pages_dist/dev/ pages_dist/ota/ pages_dist/external_res/
 
       - name: Check Cloudflare Pages credentials
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        if: env.TAG != ''
         id: cf_check
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -373,39 +344,56 @@ jobs:
           command: pages deploy pages_dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT || 'canopus-store-o65m' }} --branch=main
 
       - name: Compute SHA-256 checksums
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        if: env.TAG != ''
         working-directory: release_assets
         run: |
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create or update GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        if: env.TAG != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          else
-            VER=$(python3 -c 'import json; print(json.load(open("hrv_quickapp/src/manifest.json"))["versionName"])')
-            TAG="v${VER}"
-          fi
-          python3 scripts/generate_release_notes.py --tag "$TAG" --output release_notes.md
+          python3 scripts/generate_release_notes.py --tag "$TAG" --ota-manifest pages_dist/ota/manifest.json --output release_notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release_assets/* --clobber
             gh release edit "$TAG" -F release_notes.md
           else
-            gh release create "$TAG" release_assets/* --title "$TAG" -F release_notes.md
+            gh release create "$TAG" release_assets/* --target "$GITHUB_SHA" --title "$TAG" -F release_notes.md
           fi
 
   build-rpk:
     name: Test & Build HRV QuickApp (.rpk)
     runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.release.outputs.tag }}
     permissions:
       contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Resolve firmware tag independently of the HRV app version
+        id: release
+        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.publish_release == true
+        env:
+          REQUESTED_TAG: ${{ inputs.release_tag }}
+        run: |
+          TAG="$REQUESTED_TAG"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAG="$GITHUB_REF_NAME"; fi
+          if [[ ! "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+([-+.][A-Za-z0-9.-]+)?$ ]]; then
+            echo "::error::Set release_tag to a firmware tag such as v1.6.3 or dispatch from that tag"
+            exit 1
+          fi
+          if git show-ref --verify --quiet "refs/tags/$TAG" && [[ "$(git rev-list -1 "refs/tags/$TAG")" != "$(git rev-parse HEAD)" ]]; then
+            echo "::error::Refusing to replace a release built from another commit"
+            exit 1
+          fi
+          git check-ref-format "refs/tags/$TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v6
@@ -436,10 +424,10 @@ jobs:
           fi
 
       - name: Sync HRV QuickApp version from release tag
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.release.outputs.tag != ''
         working-directory: hrv_quickapp
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ steps.release.outputs.tag }}
         run: |
           python3 - << 'PYEOF'
           import json, os, re
@@ -489,6 +477,9 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: "20"
+
+      - name: Test QuickApp notification delivery
+        run: node --test scripts/test_notify_client.mjs
 
       - name: Run unit tests (SHA-256 & store manifest/fallback logic)
         working-directory: canopus_store
@@ -642,9 +633,10 @@ jobs:
           # Unified core module replacing standalone frosted_glass / motion_vg / notify_bridge
           cp canopus/modules/o65m-core-o65m/symbols/*.json _canopus/targets/redmi-watch-5-esim-3.110.078/symbols/
           O65M_CORE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/o65m-core-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          "$CANOPUS_BIN" build --manifest canopus/modules/o65m-core-o65m/Canopus.toml
+          CANOPUS_WERROR=1 "$CANOPUS_BIN" build --manifest canopus/modules/o65m-core-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/o65m-core-o65m/Canopus.toml \
             --output "out_canopus/o65m_core-${O65M_CORE_VER}.canopus"
+          "$CANOPUS_BIN" package verify "out_canopus/o65m_core-${O65M_CORE_VER}.canopus"
           SLEEP_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/sleep-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
           "$CANOPUS_BIN" build --manifest canopus/modules/sleep-h4-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/sleep-h4-o65m/Canopus.toml \
@@ -667,6 +659,7 @@ jobs:
           if-no-files-found: error
 
   build-docker:
+    needs: [build-rpk, build-firmware]
     name: Build & Push Multi-Arch Docker Image
     runs-on: ubuntu-latest
     concurrency:
@@ -684,16 +677,18 @@ jobs:
           python3 -m py_compile \
             scripts/hrv_export_server.py \
             scripts/hrv_dashboard.py \
+            scripts/hrv_open_export.py \
             deploy/hrv-server/entrypoint.py
 
       - name: Setup QEMU
+        if: needs.build-rpk.outputs.release_tag != ''
         uses: docker/setup-qemu-action@v4
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        if: needs.build-rpk.outputs.release_tag != ''
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -707,7 +702,7 @@ jobs:
           images: ghcr.io/xxvinciaxx/redmiwatch5-hrv-server
           tags: |
             type=raw,value=latest
-            type=ref,event=tag
+            type=raw,value=${{ needs.build-rpk.outputs.release_tag }},enable=${{ needs.build-rpk.outputs.release_tag != '' }}
             type=sha,prefix=sha-
 
       - name: Build & push multi-arch Docker image (amd64 + arm64)
@@ -715,7 +710,7 @@ jobs:
         with:
           context: .
           file: deploy/hrv-server/Dockerfile
-          platforms: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
-          push: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
+          platforms: ${{ (needs.build-rpk.outputs.release_tag != '') && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+          push: ${{ needs.build-rpk.outputs.release_tag != '' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

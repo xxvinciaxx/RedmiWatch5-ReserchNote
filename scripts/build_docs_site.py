@@ -976,7 +976,7 @@ def render_releases_page(github_repo: str, ver: str) -> str:
         <div>
           <h1 style="margin:0 0 6px;font-size:25px;">固件与增量包下载（{html.escape(ver)}）</h1>
           <p style="margin:0;color:var(--muted);font-size:14.5px;">
-            <strong>一句话选包</strong>：全线统一为 <strong>HyperOS 4 杂交版</strong>（均内置 HRV + GNSS 完整修复 + Canopus 商店 + 精简预装）。<strong>首次从原厂 <code>3.110.078</code> 或旧版 OS 3 刷入</strong>请下载<strong>全量包</strong>（GitHub Releases）；<strong>已在 HyperOS 4 杂交版上日常升级或切换变体</strong>直接刷下方 <strong>Code Slim 仅代码热更包</strong>（约 15–18 MiB，本站直连，不丢数据）。
+            三档均内置 HRV、GNSS 修复和 Canopus 商店。<strong>首次安装、切换档位、跳版或不确定当前资源版本</strong>时，请选对应的<strong>全量包</strong>。同档升级前，请核对下方标出的资源基线。
           </p>
         </div>
         <a class="rel-btn-sec" href="{gh_latest}" target="_blank" rel="noopener">前往 GitHub Releases 全部资产 →</a>
@@ -994,8 +994,8 @@ def render_releases_page(github_repo: str, ver: str) -> str:
     <section class="rel-card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
         <div>
-          <h2 style="margin:0 0 4px;font-size:20px;">二、仅代码热更包 Code Slim（本站直连下载）</h2>
-          <p style="margin:0;color:var(--muted);font-size:14px;">单文件约 15–18 MiB（严格 &lt; 25 MiB），由本站直连分发：仅更新 AP / Sensor / QuickApp 代码分区，跳过静态 HyperOS 4 资源分区。<strong>已刷过全量 HyperOS 4 杂交版的用户</strong>，后续日常升级或在 <code>os4</code> / <code>os4_private</code> / <code>os4_lab</code> 之间互切，直接刷对应 <code>*_code_slim.zip</code> 即可（保留全部个人数据与已装插件）。</p>
+          <h2 style="margin:0 0 4px;font-size:20px;">二、Code Slim 增量包（本站直连下载）</h2>
+          <p style="margin:0;color:var(--muted);font-size:14px;">每包小于 25 MiB。只有标为「含资源差分」的包会更新资源。若从 v1.6.0 起只装过 Slim，请先使用同档全量包补齐 v1.6.1 的资源变化。</p>
         </div>
         <div class="tab-group" id="ota-mode-tabs">
           <button class="tab-btn active" data-mode="" type="button">全部</button>
@@ -1025,12 +1025,12 @@ def render_releases_page(github_repo: str, ver: str) -> str:
       return (Number(bytes || 0) / (1024 * 1024)).toFixed(2) + " MiB";
     }}
     function friendlyName(name) {{
-      if (name.indexOf("o65m_os4_lab_code_slim") >= 0) return "高危实验版 Lab 仅代码热更（仅作者自测）";
-      if (name.indexOf("o65m_os4_private_code_slim") >= 0) return "极客定制版 Private 仅代码热更";
-      if (name.indexOf("o65m_os4_code_slim") >= 0) return "日常首选版 OS4 仅代码热更（推荐）";
+      if (name.indexOf("o65m_os4_lab_code_slim") >= 0) return "高危实验版 Lab 增量包（仅作者自测）";
+      if (name.indexOf("o65m_os4_private_code_slim") >= 0) return "极客定制版 Private 增量包";
+      if (name.indexOf("o65m_os4_code_slim") >= 0) return "日常首选版 OS4 增量包（推荐）";
       if (name.indexOf("mod-hybrid-dangerous_code_slim") >= 0) return "Hybrid-Dangerous 仅代码热更（旧命名）";
       if (name.indexOf("clean_mod-hybrid-os4_code_slim") >= 0) return "稳妥日常 HyperOS 4 杂交仅代码热更（旧命名）";
-      if (name.indexOf("mod-hybrid-private_code_slim") >= 0) return "Hybrid-Private 仅代码热更（旧命名）";
+      if (name.indexOf("mod-hybrid-private_code_slim") >= 0) return "Hybrid-Private 增量包（旧命名）";
       return name;
     }}
     function render() {{
@@ -1041,6 +1041,11 @@ def render_releases_page(github_repo: str, ver: str) -> str:
       }}
       listEl.innerHTML = items.map(function (p) {{
         var badge = p.mode === "slim" ? "Slim · 本站直连" : "DDelta · 本站直连";
+        var base = p.resource_base_tag;
+        var hint = "资源基线未核实，请使用全量包";
+        if (p.resource_mode === "omitted") hint = "资源差分超限，获取新版资源请使用全量包";
+        if (base && p.resource_mode === "delta") hint = "含资源差分，仅适用同档 " + base + " 的完整资源";
+        if (base && p.resource_mode === "unchanged") hint = "仅代码，沿用同档 " + base + " 的完整资源";
         var shaShort = p.sha256 ? p.sha256.slice(0, 12) : "";
         return (
           '<div class="rel-item">' +
@@ -1048,6 +1053,7 @@ def render_releases_page(github_repo: str, ver: str) -> str:
               '<span class="rel-tag">' + esc(badge) + '</span>' +
               '<h3>' + esc(friendlyName(p.name)) + '</h3>' +
               '<div class="rel-meta"><code>' + esc(p.name) + '</code><br>' +
+              '<strong>' + esc(hint) + '</strong><br>' +
               '体积：<strong>' + esc(fmtMb(p.size)) + '</strong>' +
               (shaShort ? ' · SHA-256: <code>' + esc(shaShort) + '…</code>' : '') + '</div>' +
             '</div>' +

@@ -129,6 +129,35 @@ class TestHrvOpenExport(unittest.TestCase):
         self.assertEqual(len(rows_clean), len(recs) - 1)
         self.assertTrue(all(r["is_clean"] == "1" for r in rows_clean))
 
+    def test_single_csv_and_raw_json_match_directory(self) -> None:
+        ts = _ts_ms(2026, 4, 11, 2)
+        with tempfile.TemporaryDirectory() as td:
+            summary = os.path.join(td, "hrv_summary_one.csv")
+            raw = os.path.join(td, "hrv_raw_one.json")
+            with open(summary, "wb") as f:
+                f.write(hrv_open_export.export_standard_csv([_sample_records()[1]], tz_offset="+08:00"))
+            with open(raw, "w", encoding="utf-8-sig") as f:
+                json.dump({"sessions": [{
+                    "ts": ts, "mode": "auto", "sleepState": "sleep",
+                    "metrics": {"rmssd": 56, "sdnn": 64, "beats": 50, "bpm": 56, "hz": 25},
+                    "hasRaw": True, "rrMs": [980, 1000],
+                }]}, f)
+            for path in (raw, summary, td):
+                with self.subTest(path=path):
+                    rows = hrv_open_export.load_records_from_path(path, tz_offset="+08:00")
+                    self.assertEqual(len(rows), 1)
+                    self.assertEqual(rows[0]["hz"], 25)
+                    self.assertTrue(rows[0]["isClean"])
+                    self.assertEqual(rows[0]["hour"], 2)
+                    self.assertEqual(rows[0]["hasRaw"], path != summary)
+                    body, _, _ = hrv_open_export.render_export(rows, "json", clean_only=True, tz_offset="Z")
+                    exported = json.loads(body)
+                    self.assertEqual(exported["records"][0]["date"], "2026-04-10")
+                    self.assertEqual(exported["nights"][0]["night"], "2026-04-10")
+                    self.assertEqual(exported["records"][0]["hour"], 18)
+                    self.assertEqual(rows[0]["date"], "2026-04-11")
+                    self.assertEqual(rows[0]["hour"], 2)
+
     def test_standard_json_schema(self) -> None:
         recs = _sample_records()
         data, ct, fname = hrv_open_export.render_export(recs, "json", time_range="7d", state_filter="sleep", tz_offset="+08:00")
@@ -275,6 +304,11 @@ class TestHrvOpenExport(unittest.TestCase):
                         self.assertIn(expected_ext, disp)
                         body = resp.read()
                         self.assertGreater(len(body), 20)
+
+                for invalid in ("range=1h", "state=slepp"):
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(f"http://127.0.0.1:{port}/api/export?format=csv&{invalid}", timeout=5)
+                    self.assertEqual(ctx.exception.code, 400)
 
                 # Invalid format -> 400 JSON
                 bad_url = f"http://127.0.0.1:{port}/api/export?format=fit"

@@ -31,6 +31,7 @@ FIRMWARE_PATH_LABELS: list[tuple[str, str, str]] = [
     ("scripts/port_hyperos4_assets.py", "HyperOS 4 资源移植脚本", "HyperOS 4 asset porting script"),
     ("scripts/port_q65_assets.py", "红米手表 7 (q65) 资源移植脚本", "Redmi Watch 7 (q65) asset porting script"),
     ("scripts/egmi_res_tool.py", "EGMI 资源打包工具", "EGMI resource packer"),
+    ("scripts/release_ota.py", "三档资源基线选择", "OTA resource baseline selection"),
     ("scripts/build_incremental_ota.py", "增量 OTA 打包工具", "Incremental OTA builder"),
     ("assets/", "固件内置视听/图标资源 (assets/)", "Firmware-baked visual/audio assets (assets/)"),
     ("canopus/canopus_supervisor.elf", "Canopus Supervisor 核心", "Canopus Supervisor core"),
@@ -316,7 +317,7 @@ def _build_summary_zh(summary: dict[str, Any], prev_tag: str | None, commits: li
         fw_list = "、".join(summary["firmware_zh"])
         lines.append(
             f"> **本次更新说明（含固件改动）**：本次发布包含固件 / 预装组件更新（{fw_list}），"
-            "建议已有魔改固件用户下载对应变体的 `*_slim.zip` 进行增量升级。"
+            "请按下方资源基线选择同档增量包或全量包。"
         )
     else:
         lines.append(
@@ -363,7 +364,7 @@ def _build_summary_en(summary: dict[str, Any], prev_tag: str | None, commits: li
         fw_list = ", ".join(summary["firmware_en"])
         lines.append(
             f"> **Firmware Changes Included**: This release updates firmware / pre-baked components ({fw_list}). "
-            "Existing modded firmware users can upgrade quickly using the matching `*_slim.zip` incremental package."
+            "Check the resource baseline below before selecting an incremental package."
         )
     else:
         lines.append(
@@ -392,12 +393,33 @@ def _build_summary_en(summary: dict[str, Any], prev_tag: str | None, commits: li
     return "\n".join(lines)
 
 
+def resource_notes(manifest: dict | None, tag: str) -> str:
+    if manifest is None:
+        return "未提供资源清单，请使用同档全量包。 / No verified resource manifest. Use the full ZIP."
+    if manifest["release_tag"] != tag:
+        raise ValueError("OTA manifest release tag mismatch")
+    lines = []
+    for entry in manifest["packages"]:
+        base = entry.get("resource_base_tag")
+        mode = entry.get("resource_mode")
+        hint = "基线未核实，请用全量包 / Unknown base, use full ZIP"
+        if mode == "omitted":
+            hint = "资源差分超限，请用全量包获取新版资源 / Code only, use full ZIP for new assets"
+        elif mode == "delta" and base:
+            hint = f"含资源差分，要求同档 {base} 完整资源 / Requires complete {base} assets of the same variant"
+        elif mode == "unchanged" and base:
+            hint = f"仅代码，沿用同档 {base} 完整资源 / Code only, assumes complete {base} assets of the same variant"
+        lines.append(f"- `{entry['name']}` — {hint}")
+    return "\n".join(lines)
+
+
 def render_release_notes(
     tag: str,
     repo_root: Path = REPO_ROOT,
     prev_tag: str | None = None,
     changed_files: list[str] | None = None,
     commits: list[tuple[str, str]] | None = None,
+    ota_manifest: dict | None = None,
 ) -> str:
     if prev_tag is None:
         prev_tag = find_previous_release_tag(repo_root, tag)
@@ -419,12 +441,16 @@ def render_release_notes(
 
 - **全线统一基线（告别繁杂选包）**：已正式停止打包纯 OS 3 固件及冗余的 `*_slim.zip` / `*_ddelta.zip`；以下全部 3 款固件均默认内置 **HyperOS 4 全套视听与原生 App 资源 + 低功耗 HRV（`hrv_daemon.wasm` + `HRV监测` 快应用）+ 完整 GNSS/GPS 修复（零值过滤 + 海拔刷新 + EPO 修复）+ Canopus 插件商店 + 精简预装**。
 - **绝大多数用户直接选**：`3.110.078_o65m_os4.zip`（100% 原厂调频、无调试后门，eSIM 与续航最稳）。
-- **已在 HyperOS 4 杂交版上日常升级 / 互切变体**：直接刷对应 `*_code_slim.zip`（仅约 15–18 MiB，跳过静态资源分区，保留个人数据与已装插件）；**首次从原厂 `3.110.078` 或旧版 OS 3 刷入**请刷完整 `.zip`。
+- **首次安装、跨档、跳版或资源版本不确定**时，请选完整 `.zip` 包。同档升级前请核对资源基线。仅刷过 v1.6.0 及后续 Slim 的用户需用同档全量包补齐 v1.6.1 的资源变化。
 - **商店精简与资产收口**：`vglite_demo` 已正式下架（由 `o65m_core` 内置矢量动效演示替代）；原 8 个底层开发运行时文件已合并为单个 **`o65m_dev_runtime.zip`**。
+
+#### 资源基线 / Resource requirements
+
+{resource_notes(ota_manifest, tag)}
 
 #### 1. 固件包对照表（全线仅 3 款，按需任选其一）
 
-| 全量固件包（首次刷入） | 仅代码热更包（日常升级 / 互切） | 核心特性与定位 | 适合人群 |
+| 全量固件包 | 同档增量包（需核对资源基线） | 核心特性与定位 | 适合人群 |
 | :--- | :--- | :--- | :--- |
 | `3.110.078_o65m_os4.zip` | `3.110.078_o65m_os4_code_slim.zip` | 原厂调频 / 无调试后门 / RIL 日志完整保留 | **首选日常版（90% 用户推荐）**：最稳最省电 |
 | `3.110.078_o65m_os4_private.zip` | `3.110.078_o65m_os4_private_code_slim.zip` | `ui_boost` 500MHz 动态升频 + `boot.sh` 调试钩子 + 骑行心率广播 | **极客 / 开发者定制版**：追求更流畅与调试能力 |
@@ -497,11 +523,13 @@ All 3 variants include HyperOS 4 hybrid assets, built-in low-power HRV, full GNS
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate diff-driven GitHub Release notes.")
     parser.add_argument("--tag", required=True, help="Release tag (e.g. v1.4.11)")
+    parser.add_argument("--ota-manifest", type=Path)
     parser.add_argument("--prev-tag", default=None, help="Optional previous release tag override")
     parser.add_argument("--output", default=None, help="Output markdown file path (stdout if omitted)")
     args = parser.parse_args()
 
-    notes = render_release_notes(tag=args.tag, repo_root=REPO_ROOT, prev_tag=args.prev_tag)
+    manifest = json.loads(args.ota_manifest.read_text(encoding="utf-8")) if args.ota_manifest else None
+    notes = render_release_notes(tag=args.tag, repo_root=REPO_ROOT, prev_tag=args.prev_tag, ota_manifest=manifest)
     if args.output:
         Path(args.output).write_text(notes, encoding="utf-8")
     else:
