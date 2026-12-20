@@ -99,8 +99,10 @@ struct screen_ev_s {
 #define INBOX_PATH        "/data/canopus/inbox"
 #define INBOX_DIR         "/data/canopus/inbox/"
 #define TARGET_ID         "redmi-watch-5-esim-3.110.078"
-#define TAR_ELF_PATH      "artifacts/" TARGET_ID "/module.elf"
-#define TAR_CMI_PATH      "receipts/" TARGET_ID ".cmi"
+#define TAR_ELF_PATH          "artifacts/" TARGET_ID "/module.elf"
+#define TAR_CMI_PATH          "receipts/" TARGET_ID ".cmi"
+#define TAR_RES_COMMON_PREFIX "resources/common/"
+#define TAR_RES_TARGET_PREFIX "resources/" TARGET_ID "/"
 #define SCREEN_TOPIC      "/dev/uorb/screen_status0"
 #define KILL_STORE        "/data/no_canopus_store"
 #define KILL_CANOPUS      "/data/no_canopus"
@@ -571,8 +573,32 @@ static int tar_is_zero_block(const uint8_t *b) {
     return 1;
 }
 
-/* Extract target module.elf -> <ko_dst> and target .cmi -> <cmi_dst> from .canopus tar. */
+static int c_starts_with(const char *s, const char *prefix) {
+    uint32_t i = 0;
+    while (prefix[i] != '\0') {
+        if (s[i] != prefix[i]) return 0;
+        i++;
+    }
+    return 1;
+}
+
+static const char *match_tar_resource_name(const char *name) {
+    const char *base = NULL;
+    if (c_starts_with(name, TAR_RES_COMMON_PREFIX)) {
+        base = name + c_strlen(TAR_RES_COMMON_PREFIX);
+    } else if (c_starts_with(name, TAR_RES_TARGET_PREFIX)) {
+        base = name + c_strlen(TAR_RES_TARGET_PREFIX);
+    } else {
+        return NULL;
+    }
+    if (!base[0] || !is_safe_filename(base)) return NULL;
+    return base;
+}
+
+/* Extract target module.elf -> <ko_dst>, target .cmi -> <cmi_dst>, and any
+ * resources/{common,<target>}/<file> -> /data/canopus/m.<id>/<file>. */
 static int extract_canopus_pkg(const char *pkg_path,
+                               const char *id,
                                const char *ko_dst,
                                const char *cmi_dst) {
     int sfd = open(pkg_path, O_RDONLY, NULL);
@@ -580,7 +606,15 @@ static int extract_canopus_pkg(const char *pkg_path,
 
     int got_ko = 0;
     int got_cmi = 0;
+    int made_res_dir = 0;
     int err = 0;
+    char res_dir[96];
+    char res_dst[192];
+    {
+        uint32_t rp = 0;
+        rp = append_str(res_dir, rp, sizeof(res_dir), CANOPUS_DIR "/m.");
+        append_str(res_dir, rp, sizeof(res_dir), id);
+    }
 
     for (;;) {
         int r = read_exact(sfd, g_tar_hdr, 512u);
@@ -620,6 +654,19 @@ static int extract_canopus_pkg(const char *pkg_path,
                 out_path = ko_dst;
             } else if (c_streq(name, TAR_CMI_PATH)) {
                 out_path = cmi_dst;
+            } else {
+                const char *res_base = match_tar_resource_name(name);
+                if (res_base != NULL) {
+                    if (!made_res_dir) {
+                        (void)mkdir(res_dir, 0755);
+                        made_res_dir = 1;
+                    }
+                    uint32_t dp = 0;
+                    dp = append_str(res_dst, dp, sizeof(res_dst), res_dir);
+                    dp = append_str(res_dst, dp, sizeof(res_dst), "/");
+                    append_str(res_dst, dp, sizeof(res_dst), res_base);
+                    out_path = res_dst;
+                }
             }
         }
 
@@ -642,7 +689,7 @@ static int extract_canopus_pkg(const char *pkg_path,
             }
         }
 
-        if (got_ko && got_cmi) break;
+        /* Continue scanning full tar so resources/ entries after elf/cmi are also extracted. */
     }
 
     close(sfd);
@@ -796,7 +843,7 @@ static void process_install_cmd(void) {
     log_str("\n");
 
     ensure_inbox_dirs();
-    int ext_rc = extract_canopus_pkg(src_path, ko_path, cmi_path);
+    int ext_rc = extract_canopus_pkg(src_path, id, ko_path, cmi_path);
     if (ext_rc < 0) {
         log_str("store_bridge: unpack failed rc=");
         log_int(ext_rc);
