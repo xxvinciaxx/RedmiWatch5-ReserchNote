@@ -44,6 +44,7 @@ function client() {
 function page(app, env) {
   const script = read(app + '/src/pages/index/index.ux').split('<script>')[1].split('</script>')[0]
   assert.equal(script.match(/\bonHide\s*\(/g).length, 1)
+  env.o65mCore.cancelPageEffects = () => {}
   vm.runInNewContext(script.replace(/^import [^']*'[^']+'\s*$/gm, '')
     .replace('export default', 'this.page ='), env)
   return Object.assign(env.page, env.page.private)
@@ -56,6 +57,16 @@ test('all preinstalled clients use the same SDK and wait for a full scan', async
   assert.ok((await core.triggerMotionDemo()).ok)
   await core.requestBackground({ mode: 'hosted', ttlSec: 60 })
   assert.equal(commands[2].endAt, 1800000068)
+})
+
+test('hiding a page cancels queued foreground effects without cancelling hosted work', async () => {
+  const { core, commands } = client()
+  const shot = core.captureGlass()
+  const hosted = core.requestBackground({ id: 'timer', mode: 'hosted' })
+  core.cancelPageEffects()
+  assert.equal((await shot).error, 'hidden')
+  assert.ok((await hosted).ok)
+  assert.deepEqual(commands.map(c => c.op), ['bg_lease'])
 })
 
 test('only one action consumer launches a page, no self-push or stale route', async () => {
@@ -136,7 +147,7 @@ test('manual stop on cold launch reads live state first, ignores auto runs and l
     router: {}, brightness: { setKeepScreenOn: ({ keepScreenOn }) => keep.push(keepScreenOn) },
     o65mCore: {
       consumePendingAction: () => ({ id: 'hrv_60s', action: 'secondary', params: { cmd: 'stop' } }),
-      requestBackground() {}, endLive() {}
+      requestBackground() { assert.fail('must not recreate the countdown while stopping') }, endLive() {}
     }, clearInterval() {}, clearTimeout() {}
   })
   p.pageVisible = true

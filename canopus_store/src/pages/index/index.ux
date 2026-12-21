@@ -267,6 +267,7 @@ export default {
     if (!this.pageVisible || !this.awaitingResult || !this.busyId || this.pollTimer) return
     const item = this.modules.find((m) => m.id === this.busyId)
     if (!item) {
+      this.awaitingResult = false
       this.busyId = ''
       return
     }
@@ -338,6 +339,7 @@ export default {
         }
         if (tries >= 10) {
           this.stopBridgePoll()
+          this.awaitingResult = false
           this.busyId = ''
           this.statusMsg = `${item.title} 已校验暂存（等待桥接器处理）`
         }
@@ -363,7 +365,10 @@ export default {
       (res) => {
         if (res && res.ok) {
           this.stagedIds = Object.assign({}, this.stagedIds, { [item.id]: true })
-          if (this.bridgeOnline) {
+          if (!res.cmdWritten) {
+            this.busyId = ''
+            this.statusMsg = item.title + ' 已校验暂存，但安装指令写入失败，请重试'
+          } else if (this.bridgeOnline) {
             this.statusMsg = `${item.title} 校验通过，正在安装激活...`
             this.waitForBridgeResult(item)
           } else {
@@ -383,6 +388,7 @@ export default {
 
   onHide() {
     this.pageVisible = false
+    o65mCore.cancelPageEffects()
     const busyId = this.awaitingResult ? this.busyId : ''
     this.stopBridgePoll()
     o65mCore.saveTombstone(

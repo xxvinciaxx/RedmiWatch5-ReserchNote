@@ -80,14 +80,22 @@ export default {
     githubBase: DEFAULT_GITHUB_RELEASE_BASE,
     tip: '',
     coreOnline: false,
+    pageVisible: false,
     glassBgUri: '',
   },
 
+  onHide() {
+    this.pageVisible = false
+    o65mCore.cancelPageEffects()
+  },
+
   onShow() {
+    this.pageVisible = true
     o65mCore.consumePendingAction(null, { currentUri: 'pages/settings' }).then((act) => {
       if (act && act.uri === 'pages/index') router.back()
     })
     o65mCore.probe().then((res) => {
+      if (!this.pageVisible) return
       this.coreOnline = Boolean(res && res.ok)
       if (this.coreOnline) {
         o65mCore.captureGlass({ out: 'store_glass.png', w: 108, h: 128, r: 6, tint: '1AFFFFFF' }).then((g) => {

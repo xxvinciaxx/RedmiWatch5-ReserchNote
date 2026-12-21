@@ -183,7 +183,7 @@ cargo run -p canopus-cli -- package --manifest modules/sleep-h4-o65m/Canopus.tom
   - **模块商店**（`canopus_store`）：实时液态玻璃底图 + 安装完成/失败超级岛通知跳回 + 设置页「液态玻璃 / VG 动效 / 超级岛」三合一开发者交互演示。
   - **调试桥**（`debug_quickapp`）：实时液态玻璃底图 + 调试连接使用 `lease` 展示状态，断开或休眠时撤销+ 更新完成超级岛通知。
   - **HRV 监测**（`hrv_quickapp`）：实时液态玻璃底图 + 手动静息采集确认启动后申请 `hosted` 倒计时胶囊 + 测量完成 RMSSD/心率超级岛通知直达 `pages/history`。
-- **超时传输包自动回收（`core_mass_gc.inc.c`）**：累计 60 秒前台计时后，按 `CLOCK_REALTIME` 检查至少 6 小时未更新的文件。仅处理 `/data/mass/tmp/` 内普通文件、`/data/mass/` 根目录的 `.tmp` 和 `.part`、无待处理安装指令的商店 `stage/*.canopus`。跳过子目录、隐藏文件和 2026 年前的无效时间戳，删除前复核大小和修改时间。`/data/no_mass_gc` 可禁用清理。
+- **超时传输包自动回收（`core_mass_gc.inc.c`）**：累计 60 秒前台计时后，按 `CLOCK_REALTIME` 检查至少 6 小时未更新的文件。仅处理 `/data/mass/tmp/` 内普通文件、`/data/mass/` 根目录的 `.tmp` 和 `.part`、无待处理安装指令的商店 `stage/*.canopus`。跳过子目录、隐藏文件和 2026 年前的无效时间戳，删除前复核大小和修改时间。每个 tick 最多扫描一个目录，动效播放期间延后清理。`/data/no_mass_gc` 可禁用清理。
 
 #### 超级岛 2.0 交互浮窗与分层后台资源申请指南（`o65m_core >= 1.4.0`）
 
@@ -198,7 +198,7 @@ cargo run -p canopus-cli -- package --manifest modules/sleep-h4-o65m/Canopus.tom
 
 ### 交互回归检查
 
-- 单文件 IPC 每 8 个 500 ms 前台 tick 扫描一次。SDK 按序等 ACK，短时展示命令携带过期时间。所有应用的 SDK 副本需与模块目录源文件同步。
+- 单文件 IPC 每 8 个 500 ms 前台 tick 扫描一次。SDK 按序等 ACK，短时展示命令携带过期时间。页面隐藏时调用 `cancelPageEffects()` 取消排队中的玻璃、动效和探测请求，保留托管任务。所有应用的 SDK 副本需与模块目录源文件同步。
 - `bg_lease` 不申请系统保活，也无法强制结束进程。仅 `hosted` 倒计时跨重启恢复，`lease` 随模块退出释放。副按钮取消计时后写入动作文件，由应用处理业务命令。计时结束不能证明业务已完成。
 - 在手表上交叉检查来电、系统通知、媒体切歌替换浮窗，检查 × 与副按钮命中区域、返回栈、熄屏后再次抬腕、安装途中切后台、手动采集冷启动停止与调试桥休眠确认。主机测试不覆盖固件触摸事件与真实功耗。
 - 新版 Lab 的 `breath.res` 随 ROM 分发。Pages 仍向旧设备提供同一份资源的兼容下载，不要从新版 ROM 删除该文件。

@@ -10,7 +10,7 @@
 static int64_t clock_sec = 100;
 static int launches, fail_show, next_pill, dismissed;
 static struct { int conflict_fg, conflict_mvg; } g_core;
-static struct { void *overlay_root; int draw_errors; } g_mvg;
+static struct { void *overlay_root, *pill_timer, *anim_timer; int draw_errors; } g_mvg;
 static struct { uint8_t radius, rim_highlight, dark_lift; int ipc_count; } g_fg;
 #define FG_CANVAS_W 112u
 #define FG_CANVAS_H 128u
@@ -124,6 +124,11 @@ static int file_remove(context ctx, const char *path) {
     removed++;
     return 0;
 }
+static void sweep(context ctx) {
+    assert(mass_gc_run_once(ctx) == 2);
+    assert(mass_gc_run_once(ctx) == 2);
+    assert(mass_gc_run_once(ctx) == 1);
+}
 static void test_gc(context ctx) {
     assert(!mass_gc_candidate("/data/mass", "active.zip"));
     assert(!mass_gc_candidate("/data/mass/tmp", "../live"));
@@ -131,18 +136,28 @@ static void test_gc(context ctx) {
     assert(mass_gc_candidate("/data/mass", "transfer.part"));
     assert(!mass_gc_run_once(ctx));
     clock_sec = MASS_GC_MIN_VALID_EPOCH_S + 21599;
-    assert(mass_gc_run_once(ctx) && !removed);
+    sweep(ctx);
+    assert(!removed);
     clock_sec++;
     kill_gc = 1;
     assert(mass_gc_run_once(ctx) && !removed);
     kill_gc = 0;
     resumed = 1;
-    assert(mass_gc_run_once(ctx) && !removed);
+    sweep(ctx);
+    assert(!removed);
     resumed = 0;
     pending = 1;
-    assert(mass_gc_run_once(ctx) && removed == 1);
+    sweep(ctx);
+    assert(removed == 1);
     pending = 0;
-    assert(mass_gc_run_once(ctx) && removed == 3);
+    mass_gc_subsys_activate(ctx);
+    g_mass_gc.ticks_until_run = 0;
+    g_mvg.pill_timer = &g_mvg;
+    mass_gc_subsys_tick(ctx);
+    assert(g_mass_gc.next_dir == 0 && removed == 1);
+    g_mvg.pill_timer = NULL;
+    sweep(ctx);
+    assert(removed == 3);
     clock_sec = 100;
 }
 

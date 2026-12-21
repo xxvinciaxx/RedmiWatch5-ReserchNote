@@ -39,6 +39,7 @@ const ACK_TIMEOUT_MS = 5500
 let queue = Promise.resolve()
 let lastSeq = 0
 let consumingAction = false
+let pageGeneration = 0
 let tombstoneQueue = Promise.resolve()
 
 // onHide writes and the next onShow read must run in order even on slow storage.
@@ -100,17 +101,23 @@ function safeJsonParse(raw) {
 }
 
 export class O65mCoreClient {
+  /** Cancel page-local effects on hide. Hosted tasks and reminders stay live. */
+  cancelPageEffects() {
+    pageGeneration++
+  }
+
   _sendCmd(payload, timeoutMs = ACK_TIMEOUT_MS) {
     // Never replay transient UI commands after a suspended app or offline bridge resumes.
     if (['glass_capture', 'motion_demo', 'mini_window', 'send', 'bg_lease'].indexOf(payload.op) >= 0) {
       payload.validUntil = Math.ceil((Date.now() + timeoutMs) / 1000)
     }
-    const result = queue.then(() => this._writeAndWait(payload, timeoutMs))
+    const generation = ['glass_capture', 'motion_demo', 'probe'].indexOf(payload.op) >= 0 ? pageGeneration : null
+    const result = queue.then(() => this._writeAndWait(payload, timeoutMs, generation))
     queue = result.then(() => {}, () => {})
     return result
   }
 
-  async _writeAndWait(payload, timeoutMs) {
+  async _writeAndWait(payload, timeoutMs, generation) {
     try {
       if (!lastSeq) {
         lastSeq = Math.max(1, Math.floor(Date.now() / 1000))
@@ -125,6 +132,9 @@ export class O65mCoreClient {
       if (lastSeq >= 0xffffffff) {
         return { ok: false, code: -1, error: 'seq_exhausted' }
       }
+      if (generation !== null && generation !== pageGeneration) {
+        return { ok: false, code: -1, error: 'hidden' }
+      }
       if (payload.validUntil && Date.now() >= payload.validUntil * 1000) {
         return { ok: false, code: -1, error: 'expired' }
       }
@@ -138,16 +148,23 @@ export class O65mCoreClient {
         delete body.action
       }
       await writeTextFile(CMD_URI, JSON.stringify(body))
-      return await this._waitForAck(seq, timeoutMs)
+      return await this._waitForAck(seq, timeoutMs, generation)
     } catch (e) {
       return { ok: false, code: -1, error: 'io_error' }
     }
   }
 
-  _waitForAck(targetSeq, timeoutMs) {
+  _waitForAck(targetSeq, timeoutMs, generation) {
     return new Promise((resolve) => {
       const deadline = Date.now() + timeoutMs
-      const check = () => {
+      const check = async () => {
+        if (generation !== null && generation !== pageGeneration) {
+          // The queue still owns the command file. Never remove a newer request.
+          const pending = safeJsonParse(await readTextFile(CMD_URI).catch(() => ''))
+          if (pending && pending.seq === targetSeq) await deleteFileSilent(CMD_URI)
+          resolve({ ok: false, seq: targetSeq, code: -1, error: 'hidden' })
+          return
+        }
         readTextFile(STATUS_URI)
           .then((raw) => {
             const st = safeJsonParse(raw)

@@ -151,6 +151,7 @@ export default {
 
   onHide() {
     this.pageVisible = false
+    o65mCore.cancelPageEffects()
     this.viewEpoch++
     this.stopPolling()
     this.setKeepOn(false)
@@ -199,9 +200,10 @@ export default {
     const seq = ++this.pollSeq
     ctrl.readLive((live) => {
       if (!this.pageVisible || epoch !== this.viewEpoch || seq !== this.pollSeq) return
-      this.applyLive(live)
+      const stop = act && act.id === 'hrv_60s' && act.action === 'secondary' && act.params && act.params.cmd === 'stop'
+      this.applyLive(live, stop)
       if (!live || !act || act.action !== 'secondary' || !act.params) return
-      if (act.id === 'hrv_60s' && act.params.cmd === 'stop' && live.run && live.st === 'manual_run') {
+      if (stop && live.run && live.st === 'manual_run') {
         this.toggleMeasure()
       } else if (act.id === 'hrv_done' && act.params.cmd === 'retest' && !live.run && this.daemonOnline) {
         this.toggleMeasure()
@@ -209,7 +211,7 @@ export default {
     })
   },
 
-  applyLive(live) {
+  applyLive(live, stopping = false) {
     if (!live || typeof live !== 'object') {
       this.daemonOnline = false
       this.isRunning = false
@@ -258,7 +260,7 @@ export default {
 
     if (prevManual && !this.manualRunning) o65mCore.endLive('hrv_60s')
     if (run) {
-      if (this.manualRunning && !prevManual && sec < 30) {
+      if (!stopping && this.manualRunning && !prevManual && sec < 30) {
         o65mCore.requestBackground({
           id: 'hrv_60s',
           mode: 'hosted',

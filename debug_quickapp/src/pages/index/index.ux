@@ -242,6 +242,7 @@ export default {
 
   onHide() {
     this.pageVisible = false
+    o65mCore.cancelPageEffects()
     this.stopStatusPolling()
     o65mCore.saveTombstone(
       { oct3: this.oct3, oct4: this.oct4, isAwake: this.isAwake },

@@ -920,6 +920,28 @@ static void mvg_island_apply_layout(int32_t w, int32_t h, int32_t y)
     }
 }
 
+/* The compact viewport has ~145 px after the badge. Show live time here
+ * because the secondary label only exists inside the expanded card. */
+static void mvg_render_compact_label(void)
+{
+    const char *sub = g_mvg.pill_sub_buf;
+    char compact[32];
+    if (!g_mvg.pill_label) return;
+    uint32_t i = 0u;
+    while (i < 8u && sub[i]) {
+        if (i == 2u || i == 5u) {
+            if (sub[i] != ':') break;
+        } else if (sub[i] < '0' || sub[i] > '9') break;
+        i++;
+    }
+    if (!sub[i] && (i == 5u || i == 8u)) {
+        CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_label, sub);
+    } else {
+        (void)mvg_utf8_truncate_1line(compact, sizeof(compact), g_mvg.pill_title_buf, 5u);
+        CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_label, compact);
+    }
+}
+
 static void mvg_island_set_state(uint32_t next_state)
 {
     float tw, th, ty;
@@ -927,9 +949,7 @@ static void mvg_island_set_state(uint32_t next_state)
     if (next_state == MVG_ISLAND_COMPACT) {
         tw = 208.0f; th = 46.0f; ty = 14.0f;
         g_mvg.pill_closing = 0u;
-        if (g_mvg.pill_label) {
-            CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_label, g_mvg.pill_title_buf);
-        }
+        mvg_render_compact_label();
     } else if (next_state == MVG_ISLAND_BANNER) {
         tw = 336.0f; th = 70.0f; ty = 16.0f;
         g_mvg.pill_closing = 0u;
@@ -1019,7 +1039,7 @@ static void mvg_island_on_body_click(void *lv_event)
 
 static void mvg_island_on_primary_click(void *lv_event)
 {
-    if (g_mvg.pill_is_media_mode) return;
+    if (g_mvg.pill_is_media_mode || !g_mvg.pill_box || g_mvg.pill_closing) return;
     o65m_mvg_pill_cb_t cb = g_mvg.pill_cb;
     void *ud = g_mvg.pill_cb_ud;
     uint32_t pid = g_mvg.pill_active_id;
@@ -1122,7 +1142,7 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
     top = CALL_FW(fn_lv_layer_top_t, FW_LV_LAYER_TOP)((void *)0);
     if (!top) return -1;
 
-    (void)mvg_utf8_truncate_1line(g_mvg.pill_title_buf, sizeof(g_mvg.pill_title_buf), banner_text, 14u);
+    (void)mvg_utf8_truncate_1line(g_mvg.pill_title_buf, sizeof(g_mvg.pill_title_buf), banner_text, 10u);
     (void)mvg_utf8_truncate_1line(g_mvg.pill_header_buf, sizeof(g_mvg.pill_header_buf), expanded_header, 11u);
     (void)mvg_utf8_copy_full(g_mvg.pill_sub_buf, sizeof(g_mvg.pill_sub_buf),
                              (full_body && full_body[0]) ? full_body : "点击收起或关闭");
@@ -1331,7 +1351,7 @@ static void mvg_island_configure_mini_window(const char *pri_label, const char *
     if (sec_label && sec_label[0] != '\0') {
         /* Leave room for the 32px close target on the right. */
         (void)mvg_utf8_truncate_1line(g_mvg.pill_header_buf, sizeof(g_mvg.pill_header_buf),
-                                       g_mvg.pill_title_buf, 9u);
+                                       g_mvg.pill_title_buf, 8u);
         g_mvg.pill_has_secondary = 1u;
         if (g_mvg.pill_btn_cls_lbl) {
             CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_btn_cls_lbl, sec_label);
@@ -1931,7 +1951,7 @@ static int32_t mvg_api_update_pill_text(uint32_t pill_id,
     if (title && title[0]) {
         (void)mvg_utf8_truncate_1line(g_mvg.pill_title_buf, sizeof(g_mvg.pill_title_buf), title, 14u);
         (void)mvg_utf8_truncate_1line(g_mvg.pill_header_buf, sizeof(g_mvg.pill_header_buf),
-                                       title, g_mvg.pill_has_secondary ? 9u : 11u);
+                                       title, g_mvg.pill_has_secondary ? 8u : 10u);
         if (g_mvg.pill_state != MVG_ISLAND_COMPACT)
             CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_label,
                 g_mvg.pill_state == MVG_ISLAND_EXPANDED ? g_mvg.pill_header_buf : g_mvg.pill_title_buf);
@@ -1940,6 +1960,7 @@ static int32_t mvg_api_update_pill_text(uint32_t pill_id,
         mvg_str_copy(g_mvg.pill_sub_buf, sizeof(g_mvg.pill_sub_buf), subtitle);
         CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_sub_label, g_mvg.pill_sub_buf);
     }
+    if (g_mvg.pill_state == MVG_ISLAND_COMPACT) mvg_render_compact_label();
     return 0;
 }
 
