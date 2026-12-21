@@ -89,6 +89,8 @@ def stage_ota_for_pages(
             if entry["sha256"] != digest:
                 raise ValueError(f"Stale OTA report for {src.name}")
             info = {key: entry[key] for key in ("resource_mode", "resource_base_tag")}
+            if "compatible_from_tags" in entry:
+                info["compatible_from_tags"] = entry["compatible_from_tags"]
 
         if size < max_bytes:
             dst = ota_out / src.name

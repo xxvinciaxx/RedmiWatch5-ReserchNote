@@ -1036,10 +1036,12 @@ def render_releases_page(github_repo: str, ver: str) -> str:
       listEl.innerHTML = items.map(function (p) {{
         var badge = p.mode === "slim" ? "Slim · 本站直连" : "DDelta · 本站直连";
         var base = p.resource_base_tag;
+        var ctags = Array.isArray(p.compatible_from_tags) ? p.compatible_from_tags.filter(Boolean) : [];
+        var compat = ctags.length >= 2 ? (ctags[0] + " ~ " + ctags[ctags.length - 1]) : (ctags[0] || base || "");
         var hint = "资源基线未核实，请使用全量包";
         if (p.resource_mode === "omitted") hint = "资源差分超限，获取新版资源请使用全量包";
-        if (base && p.resource_mode === "delta") hint = "含资源差分，仅适用同档 " + base + " 的完整资源";
-        if (base && p.resource_mode === "unchanged") hint = "仅代码，沿用同档 " + base + " 的完整资源";
+        if (compat && p.resource_mode === "delta") hint = "含资源差分 · 适用版本：同档 " + compat;
+        if (compat && p.resource_mode === "unchanged") hint = "仅代码更新 · 适用版本：同档 " + compat + "（资源层一致）";
         var shaShort = p.sha256 ? p.sha256.slice(0, 12) : "";
         return (
           '<div class="rel-item">' +
