@@ -609,6 +609,9 @@ pub fn build_u_sh(
         "  if [ -f /data/canopus/manager_icon.bin ]; then",
         "    rm /data/canopus/manager_icon.bin",
         "  fi",
+        "  if [ -f /data/hrv/hrv_daemon.override.wasm ]; then",
+        "    rm /data/hrv/hrv_daemon.override.wasm",
+        "  fi",
         "  if [ -f /data/quickapp/files/com.hrv.o65m/hrv_daemon.override.wasm ]; then",
         "    rm /data/quickapp/files/com.hrv.o65m/hrv_daemon.override.wasm",
         "  fi",
@@ -693,14 +696,23 @@ pub fn build_u_sh(
 
     if has_hrv_daemon {
         lines.extend_from_slice(&[
-            "if [ ! -d /data/quickapp ]; then",
-            "  mkdir /data/quickapp",
+            "if [ ! -d /data/hrv ]; then",
+            "  mkdir /data/hrv",
             "fi",
-            "if [ ! -d /data/quickapp/files ]; then",
-            "  mkdir /data/quickapp/files",
+            "if [ ! -f /data/hrv/hrv_history.jsonl ]; then",
+            "  if [ -f /data/quickapp/files/com.hrv.o65m/hrv_history.jsonl ]; then",
+            "    cp /data/quickapp/files/com.hrv.o65m/hrv_history.jsonl /data/hrv/hrv_history.jsonl",
+            "  fi",
             "fi",
-            "if [ ! -d /data/quickapp/files/com.hrv.o65m ]; then",
-            "  mkdir /data/quickapp/files/com.hrv.o65m",
+            "if [ ! -f /data/hrv/hrv_sync_target.txt ]; then",
+            "  if [ -f /data/quickapp/files/com.hrv.o65m/hrv_sync_target.txt ]; then",
+            "    cp /data/quickapp/files/com.hrv.o65m/hrv_sync_target.txt /data/hrv/hrv_sync_target.txt",
+            "  fi",
+            "fi",
+            "if [ ! -f /data/hrv/hrv_sync_ts.txt ]; then",
+            "  if [ -f /data/quickapp/files/com.hrv.o65m/hrv_sync_ts.txt ]; then",
+            "    cp /data/quickapp/files/com.hrv.o65m/hrv_sync_ts.txt /data/hrv/hrv_sync_ts.txt",
+            "  fi",
             "fi",
             "if [ -f /tmp/.u_hrv_go ]; then",
             "  rm /tmp/.u_hrv_go",
@@ -711,16 +723,16 @@ pub fn build_u_sh(
             "  fi",
             "fi",
             "if [ -f /tmp/.u_hrv_go ]; then",
-            "  if [ -f /data/quickapp/files/com.hrv.o65m/.hrv_loading ]; then",
-            "    rm /data/quickapp/files/com.hrv.o65m/.hrv_loading",
+            "  if [ -f /data/hrv/.hrv_loading ]; then",
+            "    rm /data/hrv/.hrv_loading",
             "    rm /tmp/.u_hrv_go",
             "  fi",
             "fi",
             "if [ -f /tmp/.u_hrv_go ]; then",
-            "  echo 1 > /data/quickapp/files/com.hrv.o65m/.hrv_loading",
+            "  echo 1 > /data/hrv/.hrv_loading",
             "  echo 1 > /tmp/.u_hrv_ran",
-            "  if [ -f /data/quickapp/files/com.hrv.o65m/hrv_daemon.override.wasm ]; then",
-            "    iwasm --interp --heap-size=65536 /data/quickapp/files/com.hrv.o65m/hrv_daemon.override.wasm > /dev/null &",
+            "  if [ -f /data/hrv/hrv_daemon.override.wasm ]; then",
+            "    iwasm --interp --heap-size=65536 /data/hrv/hrv_daemon.override.wasm > /dev/null &",
             "  else",
             "    iwasm --interp --heap-size=65536 /quickapp/hrv_daemon.wasm > /dev/null &",
             "  fi",
@@ -758,8 +770,8 @@ pub fn build_u_sh(
         "  sleep 45",
         "fi",
         "if [ -f /tmp/.u_hrv_ran ]; then",
-        "  if [ -f /data/quickapp/files/com.hrv.o65m/.hrv_loading ]; then",
-        "    rm /data/quickapp/files/com.hrv.o65m/.hrv_loading",
+        "  if [ -f /data/hrv/.hrv_loading ]; then",
+        "    rm /data/hrv/.hrv_loading",
         "  fi",
         "  rm /tmp/.u_hrv_ran",
         "fi",
@@ -1230,7 +1242,7 @@ mod tests {
         let canopus_clean = String::from_utf8(build_u_sh(false, true, true, true, true, true)).unwrap();
         assert!(canopus_clean.contains("echo 1 > /tmp/.hrv_started\n"));
         assert!(canopus_clean.contains("/quickapp/hrv_daemon.wasm"));
-        assert!(canopus_clean.contains("mkdir /data/quickapp/files/com.hrv.o65m"));
+        assert!(canopus_clean.contains("mkdir /data/hrv"));
         assert!(canopus_clean.contains(".hrv_loading"));
         assert!(canopus_clean.contains("/tmp/.u_safe_mode"));
         assert!(canopus_clean.contains("/data/.boot_s4"));

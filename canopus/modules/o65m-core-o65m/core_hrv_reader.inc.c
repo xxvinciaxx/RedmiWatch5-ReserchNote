@@ -11,7 +11,8 @@
  */
 
 #define CORE_HRV_NO_FLAG_PATH   "/data/no_hrv"
-#define CORE_HRV_HISTORY_PATH   "/data/quickapp/files/com.hrv.o65m/hrv_history.jsonl"
+#define CORE_HRV_HISTORY_PATH        "/data/hrv/hrv_history.jsonl"
+#define CORE_HRV_LEGACY_HISTORY_PATH "/data/quickapp/files/com.hrv.o65m/hrv_history.jsonl"
 
 typedef struct {
     uint8_t  disabled_by_flag;
@@ -61,6 +62,7 @@ static void core_hrv_refresh(const struct canopus_context_v1 *ctx)
 
     if (!ctx->fs->read) return;
     fd = ctx->fs->open(ctx, CORE_HRV_HISTORY_PATH, CANOPUS_FS_READ);
+    if (fd < 0) fd = ctx->fs->open(ctx, CORE_HRV_LEGACY_HISTORY_PATH, CANOPUS_FS_READ);
     if (fd < 0) return;
 
     /* Preserve the total count without keeping two line buffers on the UI stack. */

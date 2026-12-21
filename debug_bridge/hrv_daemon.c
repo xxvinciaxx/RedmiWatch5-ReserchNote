@@ -86,12 +86,16 @@ _Static_assert(sizeof(struct nuttx_pollfd) == 24, "NuttX pollfd must be 24 bytes
 #define NUTTX_POLLIN 0x01u
 
 #define KILL_PATH        "/data/no_hrv"
-#define HRV_LOADING_PATH "/data/quickapp/files/com.hrv.o65m/.hrv_loading"
-#define CMD_PATH      "/data/quickapp/files/com.hrv.o65m/hrv_cmd.txt"
-#define LIVE_PATH     "/data/quickapp/files/com.hrv.o65m/hrv_live.json"
-#define HIST_PATH       "/data/quickapp/files/com.hrv.o65m/hrv_history.jsonl"
-#define SYNC_TGT_PATH   "/data/quickapp/files/com.hrv.o65m/hrv_sync_target.txt"
-#define SYNC_TS_PATH    "/data/quickapp/files/com.hrv.o65m/hrv_sync_ts.txt"
+#define HRV_LOADING_PATH "/data/hrv/.hrv_loading"
+#define CMD_PATH         "/data/hrv/hrv_cmd.txt"
+#define LIVE_PATH        "/data/hrv/hrv_live.json"
+#define HIST_PATH        "/data/hrv/hrv_history.jsonl"
+#define SYNC_TGT_PATH    "/data/hrv/hrv_sync_target.txt"
+#define SYNC_TS_PATH     "/data/hrv/hrv_sync_ts.txt"
+
+#define LEGACY_HIST_PATH     "/data/quickapp/files/com.hrv.o65m/hrv_history.jsonl"
+#define LEGACY_SYNC_TGT_PATH "/data/quickapp/files/com.hrv.o65m/hrv_sync_target.txt"
+#define LEGACY_SYNC_TS_PATH  "/data/quickapp/files/com.hrv.o65m/hrv_sync_ts.txt"
 
 #define PPG1_DEV        "/dev/uorb/sensor_ppgd1"
 #define PPG2_DEV        "/dev/uorb/sensor_ppgd2"
@@ -1231,6 +1235,39 @@ static int parse_host_port(const char *txt, char *ip_out, int ip_cap, uint16_t *
     return 1;
 }
 
+static void copy_file_if_missing(const char *dst, const char *src) {
+    int fd_dst = open(dst, O_RDONLY, NULL);
+    if (fd_dst >= 0) {
+        close(fd_dst);
+        return;
+    }
+    int fd_src = open(src, O_RDONLY, NULL);
+    if (fd_src < 0) return;
+    fd_dst = open(dst, O_WRONLY | O_CREAT | O_TRUNC, NULL);
+    if (fd_dst < 0) {
+        close(fd_src);
+        return;
+    }
+    for (;;) {
+        int n = read(fd_src, g_hist_read_buf, sizeof(g_hist_read_buf));
+        if (n <= 0) break;
+        int off = 0;
+        while (off < n) {
+            int w = write(fd_dst, g_hist_read_buf + off, (uint32_t)(n - off));
+            if (w <= 0) break;
+            off += w;
+        }
+    }
+    close(fd_dst);
+    close(fd_src);
+}
+
+static void migrate_legacy_data(void) {
+    copy_file_if_missing(HIST_PATH, LEGACY_HIST_PATH);
+    copy_file_if_missing(SYNC_TGT_PATH, LEGACY_SYNC_TGT_PATH);
+    copy_file_if_missing(SYNC_TS_PATH, LEGACY_SYNC_TS_PATH);
+}
+
 static void load_sync_config(struct daemon_ctx_s *c) {
     char buf[64];
     int fd = open(SYNC_TGT_PATH, O_RDONLY, NULL);
@@ -1551,6 +1588,20 @@ static void check_commands(struct daemon_ctx_s *c, int64_t now) {
         c->sync_pending = 1;
         c->last_sync_try_sec = 0;
         if (!c->running) try_sync_history(c, now);
+    } else if (str_eq_prefix(cmd, "sync:resend")) {
+        c->last_sync_ts = 0;
+        c->sync_ok = 0;
+        write_file_trunc(SYNC_TS_PATH, "0\n", 2);
+        if (cmd[11] == ':' && parse_host_port(cmd + 12, c->sync_ip, sizeof(c->sync_ip), &c->sync_port)) {
+            char tbuf[36];
+            struct sbuf_s tb = { tbuf, 0, (int)sizeof(tbuf) };
+            sb_str(&tb, c->sync_ip); sb_ch(&tb, ':'); sb_u64(&tb, c->sync_port); sb_ch(&tb, '\n');
+            write_file_trunc(SYNC_TGT_PATH, tbuf, tb.pos);
+        }
+        c->sync_pending = 1;
+        c->last_sync_try_sec = 0;
+        write_live_json(c, now, c->running ? "manual_run" : "idle");
+        if (!c->running) try_sync_history(c, now);
     } else if (str_eq_prefix(cmd, "sync:")) {
         if (parse_host_port(cmd + 5, c->sync_ip, sizeof(c->sync_ip), &c->sync_port)) {
             char tbuf[36];
@@ -1625,6 +1676,7 @@ int main(void) {
     ctx.is_wrist = 1;
     ctx.ch_mode = 12;    /* default: coherent dual ppgd1 + ppgd2 fusion */
     ctx.sched_mode = 1;  /* default: smart (20m sleep / 30m awake, 10-min DailyHR grid aligned) */
+    migrate_legacy_data();
     load_sync_config(&ctx);
     ctx.sync_pending = 1; /* check unsynced backlog once after boot */
     poll_event_topics(&ctx); /* hydrate cached native wrist/sleep state on startup */

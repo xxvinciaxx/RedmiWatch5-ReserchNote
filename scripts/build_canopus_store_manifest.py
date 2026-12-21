@@ -73,7 +73,7 @@ MODULE_DISPLAY_META: dict[str, dict[str, object]] = {
     },
     "sleep_h4": {
         "title": "HyperOS 4 睡眠（前端测试）",
-        "description": "【前端测试】HyperOS 4 风格原生睡眠前端与桌面图标，直接读取原厂睡眠分期与 HRV 数据（不修改原厂算法），欢迎实测反馈显示效果与使用状态。",
+        "description": "【前端测试】HyperOS 4 风格睡眠与 HRV 一体化原生应用：直读原厂睡眠分期与睡眠效率、自动切片聚合昨夜睡眠 HRV，内置 60s 手动测 HRV 与本地 Docker 局域网导出（零待机耗电）。",
         "requires_uiboost": False,
         "order": 90,
     },

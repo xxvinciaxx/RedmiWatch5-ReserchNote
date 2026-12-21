@@ -2,13 +2,13 @@ schema = 1
 
 [module]
 id = "sleep_h4"
-version = "1.2.2"
-version_code = 5
+version = "2.0.1"
+version_code = 7
 kind = "target"
 language = "c"
 lifecycle = "removable"
 canopus_abi = "2"
-description = "HyperOS 4 style Sleep frontend with stage breakdown and HRV integration for REDMI Watch 5 eSIM (o65m)"
+description = "HyperOS 4 unified Sleep + Nocturnal HRV slicing + 60s manual HRV + LAN Docker export for REDMI Watch 5 eSIM (o65m)"
 
 [build]
 sources = ["src/sleep_h4.c"]
