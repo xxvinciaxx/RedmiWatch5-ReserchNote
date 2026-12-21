@@ -12,7 +12,7 @@ from pathlib import Path
 from scripts.build_incremental_ota import build_incremental_ota
 from scripts.stage_pages_ota import CF_PAGES_MAX_FILE_BYTES
 
-VARIANTS = ("os4", "os4_private", "os4_lab")
+VARIANTS = ("os4", "os4_private")
 RESOURCES = {"vela_app.bin", "vela_font.bin", "vela_misc.bin", "vela_system.bin"}
 
 

@@ -20,7 +20,8 @@
 | 协作与文档 | 双端文档站 + Coding Agent 全仓上下文指南 | 已完成 | 提供 `/user/`、`/dev/`、`/agent/`、`/roadmap/` 与免登录反馈墙，方便外部开发者直接用 Coding Agent 上手 |
 | 增量分发 | `slim` / `ddelta` 增量 OTA 镜像与 25 MiB 门禁 | 已完成 | 常规 `*_slim.zip` 与 `*_ddelta.zip` 随站托管（`/ota/manifest.json`），构建期自动校验单文件 `< 25 MiB` |
 | OTA 一致性 | `/quickapp/.rom_rev` 首启热覆盖自动清理 | 已完成 | 开机通过 NSH `cmp` 检测新固件，首启自动清理旧 `/data` 热覆盖与图标缓存，避免旧版遮蔽 OTA 更新，同时保留同版本开发热调试 |
-| 固件变体与资产收口 | 3 变体 HyperOS 4 杂交统一命名 + `o65m_dev_runtime.zip` | 已完成 | 退役全部纯 OS 3 固件及冗余 `*_slim` / `*_ddelta`，统一收口为 `os4` / `os4_private` / `os4_lab`（全量 + `*_code_slim.zip` 共 6 包，全线内置 HRV + GNSS 修复 + Canopus + 全量 `q65` 46 个原生 `.res` 资源替换）；8 个底层运行时文件合并为 `o65m_dev_runtime.zip`；下架 `vglite_demo` |
+| 固件变体与资产收口 | 2 变体 HyperOS 4 杂交架构 + OS 4 `breath.res` 合并收口 | 已完成 | 退役纯 OS 3 与独立 `os4_lab`，收口为 `os4`（公开主力版，标配 829 枚零解压热图标 + 255 KB 字体缓存）与 `os4_private`（极客满血版，吸收全部原 Lab 高阶优化）；通过 EGMI 去重与无损裁剪将 `breath.res` 从 `19.25 MiB` 压至 `2.97 MiB` 内置入包，告别 `ext_res` 联网拉取 |
+| 核心引擎与快应用 SDK | `o65m_core v1.4.0` + `o65m_core_sdk.js` + 三款自研快应用分层适配 | 已完成 | 落地超级岛 2.0 声明式交互浮窗（圆角屏 `336px` 适配 + 进度条 + 双操作键）、软墓碑/托管后台/限时租约（视频播放器黑名单）与 6 小时传输残留自动 GC；`canopus_store v1.2.0`、`debug_quickapp v1.3.0`、`hrv_quickapp v1.2.0` 完整跑通三类范式 |
 | CI/CD 基础设施 | GitHub Actions 原生 Node 24 迁移与商店门禁 | 已完成 | 全仓工作流动作全面升级至原生 Node 24 主版本（`checkout@v5` / `setup-python@v6` / `setup-node@v6` / `cache@v5` / `upload-artifact@v6` / `download-artifact@v7` / `wrangler-action@v4` / Docker Actions v4/v6/v7），新增商店清单与模块资源完整性单测 |
 
 ## 二、进行中 / 待真机实测（In Progress）
@@ -33,14 +34,11 @@
 | **P1** | 快应用托管通知与灵动胶囊桥（`notify_bridge v0.1.0` + `notify_client.js`） | 初版代码与开发者协议已合入（含 `quickapp_launch_app` `0x60A49E85` 路由唤醒与 `motion_vg v0.5.0` `show_pill_ex`） | 真机验证定时提醒、实时倒计时胶囊与点击唤醒快应用路由 |
 | **P1** | VelaMotion 硬件矢量 + 弹簧物理动效引擎（`motion_vg v0.5.0` + `svg2vmot.py`） | 真机 60 FPS，已接入 H4 共享动效与 uORB 系统事件灵动药丸（充电/高心率） | 已合入 `o65m_core v1.3.0`：全局 LVGL 弹簧曲线 RAM Hook（`0x61b8da6c`）+ 超级岛 2.0 媒体活态常驻岛（`0x609f9a6d` / `0x609fc239`）+ `list_bg.bin` 系统液态玻璃扩展，待真机终验 |
 | **P1** | HyperOS 4 风格原生睡眠（`sleep_h4 v1.2.2`） | 已接入 60 FPS 液态睡眠动效卡与灵动药丸提示 | 真机实测动效卡交互与 `/data/fitness/view/sleep/` 字段排版微调 |
-| **P1** | HyperOS 4 风格原生压力（`pressure_h4 v1.2.2`） | 已接入 60 FPS 液态压力动效卡与灵动药丸提示 | 真机实测四档分布弹簧动效与趋势卡片显示 |
-| **P1** | HyperOS 4 风格原生呼吸（`breath_h4 v1.2.2`） | 已接入 60 FPS 液态呼吸光环与节律灵动药丸 | 真机实测呼吸光环节奏、可打断暂停与震动引导同步 |
 | **P1** | 全量原厂 App HyperOS 4 纯资源替换（`q65` → `o65m`）+ 资源 `DDELTA50` 增量热更 | 已完成：血氧 `432×200` / 压力 `280×280` / 心率 `368×240` 升级为原生尺寸无损 LZ4→RLE（彻底消除缩放窄条与色带摩尔纹）；`vela_app.bin` 易变 `.res` 固定尾置，打通 `< 25 MiB` 的 `vPrev → vCurr` 代码+资源混合 `code_slim` 热更 | 首次刷入全量包落地新尾置布局后，后续小版本迭代实测 `code_slim` 一键连带更新资源 |
-| **P2** | `os4_lab` 实验项长期观察 | 仅作者自测 | 验证激进遥测裁剪与 `breath.res` 内置精简动画稳定性，成熟后再决定是否合入常规固件 |
 
 ## 三、后续规划（Planned / Backlog）
 
-- **HyperOS 4 原生健康套件 Stage 2（桌面原厂入口接管）**：在 `sleep_h4` / `pressure_h4` / `breath_h4` 真机稳定后，评估通过 Canopus 接管 `com.xiaomi.miwear.{sleep,pressure,breath}` 桌面入口，彻底消除双图标且不改动 `vela_ap.bin` 代码段。
+- **HyperOS 4 原生健康套件 Stage 2（桌面原厂入口接管）**：在 `sleep_h4` 真机稳定后，评估通过 Canopus 接管 `com.xiaomi.miwear.sleep` 桌面入口（压力/呼吸已由固件内置 OS 4 原生资源直接替代，对应独立模块与 `ext_res` 已下架清理），彻底消除双图标且不改动 `vela_ap.bin` 代码段。
 - **HRV 数据开放导出与生态对接（已完成基础导出引擎）**：已落地零依赖 `scripts/hrv_open_export.py` 与看板 `/api/export` 一键导出，支持标准 CSV / JSON、Intervals.icu Wellness CSV、Apple Health XML 与 Android Health Connect JSON（含离线直转手表 `hrv_history.jsonl`）；后续继续推进 CanopusConnect 手机端直连同步。
 - **`o65m` 原生表盘 `MASS` 大资源离线通道**：探索利用原生表盘 `MASS` 高速通道下发大体积资源包，由常驻 Supervisor / Manager 在本地搬运至 `/data/canopus/m.<id>/`。
 - **社区反馈闭环**：通过本站 [反馈与许愿池](/feedback/) 持续收集普通用户的 Bug 报告与高票功能建议，按优先级排入迭代。

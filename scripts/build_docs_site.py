@@ -938,19 +938,14 @@ def render_releases_page(github_repo: str, ver: str) -> str:
     )
     full_items = [
         (
-            "日常首选版（HyperOS 4 杂交 · 最稳最省电）",
+            "公开主力版（HyperOS 4 杂交 · 原厂调频 + 全量热图标零解压）",
             "3.110.078_o65m_os4.zip",
-            "全套 HyperOS 4 视听与原生 App 资源 + 内置 HRV + GNSS 完整修复 + Canopus 商店 + 精简预装 + 原厂调频无调试，最稳最省电。",
+            "全套 HyperOS 4 视听与原生 App 资源（含 829 枚零解压热图标 + 255KB 字体缓存 + 内置精简 OS 4 呼吸）+ 低功耗 HRV + GNSS 完整修复 + Canopus 商店，原厂调频无调试，最稳最省电。",
         ),
         (
-            "极客定制版（HyperOS 4 杂交 · 500MHz 升频 + 调试桥）",
+            "极客满血版（HyperOS 4 杂交 · 500MHz 升频 + 8ms 触控 + 调试桥）",
             "3.110.078_o65m_os4_private.zip",
-            "在日常版基础上加入息屏零唤醒 ui_boost 500MHz 动态升频、调试桥钩子与骑行心率广播，适合极客与开发者。",
-        ),
-        (
-            "高危实验版（Lab · 仅作者自测，主力表勿刷）",
-            "3.110.078_o65m_os4_lab.zip",
-            "8ms 触控轮询、255KB 字体缓存、激进遥测裁剪、内置精简 breath.res 与 829 枚零解压热图标试验项，普通用户切勿刷入。",
+            "在主力版基础上集成全部已验证高阶优化：ui_boost 500MHz 动态升频、8ms 触控轮询、Tileview 零透明混合、激进遥测/RIL 裁剪、调试桥钩子与骑行心率广播（原 Lab 实验版已正式合并至此）。",
         ),
     ]
     full_cards = []
@@ -1025,9 +1020,8 @@ def render_releases_page(github_repo: str, ver: str) -> str:
       return (Number(bytes || 0) / (1024 * 1024)).toFixed(2) + " MiB";
     }}
     function friendlyName(name) {{
-      if (name.indexOf("o65m_os4_lab_code_slim") >= 0) return "高危实验版 Lab 增量包（仅作者自测）";
-      if (name.indexOf("o65m_os4_private_code_slim") >= 0) return "极客定制版 Private 增量包";
-      if (name.indexOf("o65m_os4_code_slim") >= 0) return "日常首选版 OS4 增量包（推荐）";
+      if (name.indexOf("o65m_os4_private_code_slim") >= 0) return "极客满血版 Private 增量包";
+      if (name.indexOf("o65m_os4_code_slim") >= 0) return "公开主力版 OS4 增量包（推荐）";
       if (name.indexOf("mod-hybrid-dangerous_code_slim") >= 0) return "Hybrid-Dangerous 仅代码热更（旧命名）";
       if (name.indexOf("clean_mod-hybrid-os4_code_slim") >= 0) return "稳妥日常 HyperOS 4 杂交仅代码热更（旧命名）";
       if (name.indexOf("mod-hybrid-private_code_slim") >= 0) return "Hybrid-Private 增量包（旧命名）";

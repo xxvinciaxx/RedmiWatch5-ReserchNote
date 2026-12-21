@@ -158,7 +158,7 @@ jobs:
           path: .cache/hyperos4_q65
           key: hyperos4-q65-4.100.125
 
-      - name: Build HyperOS 4 hybrid firmwares (os4, os4_private, os4_lab)
+      - name: Build HyperOS 4 hybrid firmwares (os4, os4_private)
         env:
           HYPEROS4_URL: ${{ inputs.hyperos4_url }}
           Q65_URL: ${{ inputs.q65_url }}
@@ -172,33 +172,25 @@ jobs:
           if [ -n "$Q65_URL" ]; then
             EXTRA_ARGS+=(--q65-url "$Q65_URL")
           fi
-          # 1) Primary public daily driver (stock CPU frequency, no debug hook, built-in HRV + GNSS + Canopus + HyperOS 4)
+          # 1) Primary public daily driver (stock CPU frequency, no debug hook, 255KB FT cache,
+          #    built-in consolidated OS 4 breath.res + 829 uncompressed widget/hot-UI assets)
           python3 scripts/build_hybrid_private.py \
             --private-zip out/3.110.078_o65m_os4-base.zip \
             --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
             --q65 .cache/hyperos4_q65/q65_fw.bin \
             --output out/3.110.078_o65m_os4.zip \
-            --no-externalize-breath \
+            --uncompress-widgets \
             "${EXTRA_ARGS[@]}"
-          # 2) Power-user / author build (HR broadcast, ui_boost, debug boot hook + HyperOS 4)
+          # 2) Power-user / geek full-featured build (HR broadcast, ui_boost 500MHz, debug boot hook,
+          #    8ms touch poll, 255KB FT cache, tileview opa skip, telemetry removal + 829 uncompressed assets)
           python3 scripts/build_hybrid_private.py \
             --private-zip out/3.110.078_o65m_os4_private-base.zip \
             --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
             --q65 .cache/hyperos4_q65/q65_fw.bin \
             --output out/3.110.078_o65m_os4_private.zip \
-            --no-externalize-breath \
-            "${EXTRA_ARGS[@]}"
-          # 3) Experimental lab build (aggressive telemetry removal, 8ms touch, 255KB FT cache,
-          #    tileview opa skip, built-in consolidated OS 4 breath.res + 829 uncompressed widget/hot-UI assets)
-          python3 scripts/build_hybrid_private.py \
-            --private-zip out/3.110.078_o65m_os4_lab-base.zip \
-            --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
-            --q65 .cache/hyperos4_q65/q65_fw.bin \
-            --output out/3.110.078_o65m_os4_lab.zip \
             --uncompress-widgets \
-            --export-external-dir external_res \
             "${EXTRA_ARGS[@]}"
-          rm -f out/3.110.078_o65m_os4-base.zip out/3.110.078_o65m_os4_private-base.zip out/3.110.078_o65m_os4_lab-base.zip
+          rm -f out/3.110.078_o65m_os4-base.zip out/3.110.078_o65m_os4_private-base.zip
           ls -lh out/
 
       - name: Build one incremental OTA per variant against its own published base
@@ -281,18 +273,12 @@ jobs:
           test -f "release_assets/video_player-${VIDEO_PLAYER_VER}.canopus"
           SCROLLBAR_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/scrollbar-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/scrollbar-${SCROLLBAR_VER}.canopus"
-          EXT_RES_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/ext-res-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          test -f "release_assets/ext_res-${EXT_RES_VER}.canopus"
           REC_EXPORT_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/rec-export-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/rec_export-${REC_EXPORT_VER}.canopus"
           O65M_CORE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/o65m-core-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/o65m_core-${O65M_CORE_VER}.canopus"
           SLEEP_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/sleep-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/sleep_h4-${SLEEP_H4_VER}.canopus"
-          PRESSURE_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/pressure-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          test -f "release_assets/pressure_h4-${PRESSURE_H4_VER}.canopus"
-          BREATH_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/breath-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          test -f "release_assets/breath_h4-${BREATH_H4_VER}.canopus"
 
       - name: Build Canopus Store manifest & Cloudflare Pages bundle
         if: env.TAG != ''
@@ -624,10 +610,6 @@ jobs:
           "$CANOPUS_BIN" build --manifest canopus/modules/scrollbar-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/scrollbar-o65m/Canopus.toml \
             --output "out_canopus/scrollbar-${SCROLL_VER}.canopus"
-          EXT_RES_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/ext-res-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          "$CANOPUS_BIN" build --manifest canopus/modules/ext-res-o65m/Canopus.toml
-          "$CANOPUS_BIN" package --manifest canopus/modules/ext-res-o65m/Canopus.toml \
-            --output "out_canopus/ext_res-${EXT_RES_VER}.canopus"
           REC_EXPORT_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/rec-export-o65m/Canopus.toml", "rb"))["module"]["version"])')
           "$CANOPUS_BIN" build --manifest canopus/modules/rec-export-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/rec-export-o65m/Canopus.toml \
@@ -643,14 +625,6 @@ jobs:
           "$CANOPUS_BIN" build --manifest canopus/modules/sleep-h4-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/sleep-h4-o65m/Canopus.toml \
             --output "out_canopus/sleep_h4-${SLEEP_H4_VER}.canopus"
-          PRESSURE_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/pressure-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          "$CANOPUS_BIN" build --manifest canopus/modules/pressure-h4-o65m/Canopus.toml
-          "$CANOPUS_BIN" package --manifest canopus/modules/pressure-h4-o65m/Canopus.toml \
-            --output "out_canopus/pressure_h4-${PRESSURE_H4_VER}.canopus"
-          BREATH_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/breath-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          "$CANOPUS_BIN" build --manifest canopus/modules/breath-h4-o65m/Canopus.toml
-          "$CANOPUS_BIN" package --manifest canopus/modules/breath-h4-o65m/Canopus.toml \
-            --output "out_canopus/breath_h4-${BREATH_H4_VER}.canopus"
           ls -lh out_canopus/
 
       - name: Upload Canopus module artifact

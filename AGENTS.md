@@ -81,7 +81,7 @@
 | Requirement | Pattern | Reference Module |
 |---|---|---|
 | User toggles, radio tiers, status readouts | Declarative Canopus UI (`canopus_ui_entry_v1` + `ctx->ui->set_entry`) | `canopus/modules/cpu-freq-o65m/` |
-| Standalone watch home-screen app (desktop icon + UI) | Managed UI + `ctx->launcher->register_app` (`pages=0, page_count=0`) + `[resources].files` icon | `$CANOPUS_ROOT/modules/breath-h4-o65m/`, `pressure-h4-o65m/`, `sleep-h4-o65m/` |
+| Standalone watch home-screen app (desktop icon + UI) | Managed UI + `ctx->launcher->register_app` (`pages=0, page_count=0`) + `[resources].files` icon | `$CANOPUS_ROOT/modules/sleep-h4-o65m/` |
 | System-wide UI tweak / background watcher (no page needed) | Headless `lv_timer` polling `lv_screen_active()` / `lv_layer_top()` | `scrollbar` (`scrollbar_enhancer.c`) |
 | Hardware VPU / GPU / BSD socket / uORB streaming | Target-bound native module + `symbols/*.json` | `canopus/modules/video-player-o65m/` |
 

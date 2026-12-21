@@ -559,7 +559,6 @@ fn cmd_patch_romfs(args: PatchRomfsArgs) -> Result<()> {
 enum ApKind {
     Os4Clean,
     Os4Private,
-    Os4Lab,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -582,19 +581,16 @@ fn ap_opts_for(kind: ApKind) -> ApPatchOptions {
     match kind {
         ApKind::Os4Clean => {
             // Primary public daily driver: stock CPU frequency, no debug hook,
-            // built-in HRV + full GNSS fix + Canopus + debloat, RIL tracing intact.
+            // 255KB FreeType font cache, built-in HRV + full GNSS fix + Canopus + debloat,
+            // RIL tracing intact.
             o.disable_hr_broadcast();
             o.disable_ril_trace = false;
+            o.ft_cache_255k = true;
         }
         ApKind::Os4Private => {
-            // Power-user / author build: HR broadcast, ui_boost, debug boot hook,
-            // built-in HRV + full GNSS fix + Canopus + debloat.
-            o.enable_boot_hook = true;
-        }
-        ApKind::Os4Lab => {
-            // Experimental lab build (author self-test only):
-            // enables 8ms touch poll, 255KB FreeType cache, tileview opa skip,
-            // telemetry/power_log/log_uploader removal, and OFONO_RIL_TRACE=0.
+            // Power-user / geek full-featured build (absorbs all verified former Lab tweaks):
+            // HR broadcast, ui_boost 500MHz, debug boot hook, 8ms touch poll, 255KB FreeType cache,
+            // tileview opa skip, telemetry/power_log/log_uploader removal, and OFONO_RIL_TRACE=0.
             o.enable_boot_hook = true;
             o.ui_poll_8ms = true;
             o.ft_cache_255k = true;
@@ -632,7 +628,6 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
     let ap_kinds = [
         ApKind::Os4Clean,
         ApKind::Os4Private,
-        ApKind::Os4Lab,
     ];
 
     let romfs_kinds = [
@@ -699,8 +694,9 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
         t_patch.elapsed().as_secs_f64()
     );
 
-    // 3. Assemble & verify the 3 HyperOS 4 hybrid base OTA .zips in parallel
-    //    (all 3 include built-in HRV + full GNSS fix + Canopus + debloat; pure OS 3 builds retired)
+    // 3. Assemble & verify the 2 HyperOS 4 hybrid base OTA .zips in parallel
+    //    (both include built-in HRV + full GNSS fix + Canopus + debloat + 255KB font cache;
+    //     former os4_lab is merged into os4_private)
     let t_pack = Instant::now();
     let variants = [
         VariantSpec {
@@ -711,11 +707,6 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
         VariantSpec {
             filename: "3.110.078_o65m_os4_private-base.zip",
             ap_kind: ApKind::Os4Private,
-            romfs_kind: RomfsKind::DebloatUiBoostCanopusWithHrv,
-        },
-        VariantSpec {
-            filename: "3.110.078_o65m_os4_lab-base.zip",
-            ap_kind: ApKind::Os4Lab,
             romfs_kind: RomfsKind::DebloatUiBoostCanopusWithHrv,
         },
     ];
@@ -778,11 +769,14 @@ mod release_tests {
 
     #[test]
     fn all_variants_include_canopus_and_gnss_fixes() {
-        for kind in [ApKind::Os4Clean, ApKind::Os4Private, ApKind::Os4Lab] {
+        for kind in [ApKind::Os4Clean, ApKind::Os4Private] {
             let opts = ap_opts_for(kind);
             assert!(opts.enable_canopus && opts.fix_gnss_altitude && opts.fix_gnss_epo);
-            assert_eq!(opts.enable_boot_hook, kind != ApKind::Os4Clean);
-            assert_eq!(opts.ui_poll_8ms, kind == ApKind::Os4Lab);
+            assert!(opts.ft_cache_255k);
+            assert_eq!(opts.enable_boot_hook, kind == ApKind::Os4Private);
+            assert_eq!(opts.ui_poll_8ms, kind == ApKind::Os4Private);
+            assert_eq!(opts.disable_tileview_opa, kind == ApKind::Os4Private);
+            assert_eq!(opts.disable_telemetry, kind == ApKind::Os4Private);
         }
     }
 }

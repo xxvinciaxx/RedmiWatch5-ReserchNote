@@ -24,7 +24,7 @@
 目标平台是 REDMI Watch 5 eSIM（o65m，固件 3.110.078，target_id = redmi-watch-5-esim-3.110.078），基于 Canopus ABI 2。
 
 我要开发一个直接出现在手表主屏幕（桌面启动器）的 Canopus 原生应用：
-1. 参考 $CANOPUS_ROOT/modules/breath-h4-o65m/（以及 pressure-h4-o65m / sleep-h4-o65m）的结构实现。
+1. 参考 $CANOPUS_ROOT/modules/sleep-h4-o65m/的结构实现。
 2. 默认采用 Managed UI 模式：先在 activate() 中调用 ctx->ui->set_entry(ctx, &s_ui_entry) 注册声明式 UI，再检查 canopus_services_has(ctx, CANOPUS_SVC_LAUNCHER, 1) 与 ctx->launcher->register_app，传入 canopus_app_entry_v1（pages = NULL, page_count = 0）将其注册到手表主屏幕。
 3. 图标路径使用 [resources].files 打包 LVGL v9 .bin 资源（解包后路径为 /data/canopus/m.<module_id>/<icon>.bin，总长 <= 95 字节），或先传 NULL 使用默认 Canopus 图标。
 4. 严格遵守 AGENTS.md 的全部红线：
@@ -58,7 +58,7 @@
 | 任务类型 | 必读上下文文件 | 核心代码目录 / 参考样本 |
 | :--- | :--- | :--- |
 | **开发 / 修改 Canopus 原生 C 模块** | `AGENTS.md`、`docs/CANOPUS_O65M_MODULE_DEV_GUIDE.md` | `canopus/modules/cpu-freq-o65m/`（声明式 UI）、`canopus/modules/rec-export-o65m/`（后台 `curl` + BLE L2）、`canopus/modules/video-player-o65m/`（VPU/Socket/IPC） |
-| **开发主屏幕独立 Canopus 原生应用（桌面图标）** | `AGENTS.md`、`docs/CANOPUS_O65M_MODULE_DEV_GUIDE.md`、`$CANOPUS_ROOT/docs/canopus-services-specification.md`（§2.13） | `$CANOPUS_ROOT/modules/breath-h4-o65m/`、`$CANOPUS_ROOT/modules/pressure-h4-o65m/`、`$CANOPUS_ROOT/modules/sleep-h4-o65m/` |
+| **开发主屏幕独立 Canopus 原生应用（桌面图标）** | `AGENTS.md`、`docs/CANOPUS_O65M_MODULE_DEV_GUIDE.md`、`$CANOPUS_ROOT/docs/canopus-services-specification.md`（§2.13） | `$CANOPUS_ROOT/modules/sleep-h4-o65m/` |
 | **修改固件二进制补丁 / OTA 打包器** | `docs/DEVELOPER_GUIDE.md`、`analysis/AP-PATCH-ACCEPTANCE-RECOVERY.md` | `tools/o65m-pack/`（Rust 主力引擎）、`scripts/patch_o65m_3110078.py`（Python 参考实现，需与 Rust 保持字节一致）、`scripts/patch_quickapp_romfs.py`、`scripts/build_incremental_ota.py` |
 | **开发表端 Vela 快应用（`.rpk`）** | `canopus/modules/video-player-o65m/README.md`（若需硬解播放） | `canopus_store/`、`hrv_quickapp/`、`debug_quickapp/`、`iptv_quickapp/` |
 | **开发 WAMR 原生守护进程（`.wasm`）** | `analysis/NATIVE-DEBUG-AND-WAMR.md` | `debug_bridge/`（利用固件内置 `iwasm` 导出的 691 个原生 C/POSIX/Socket 符号） |

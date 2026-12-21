@@ -27,8 +27,7 @@ class TestReleaseOta(unittest.TestCase):
         for i, variant in enumerate(release_ota.VARIANTS):
             name = f"3.110.078_o65m_{variant}.zip"
             parts = {key: bytes([65 + i]) * 8192 for key in release_ota.RESOURCES}
-            if variant != "os4_lab":
-                _make_fake_ota_zip(self.prev / name, parts)
+            _make_fake_ota_zip(self.prev / name, parts)
             if variant == "os4":
                 parts["vela_app.bin"] = b"changed" + b"A" * 8185
             _make_fake_ota_zip(self.out / name, {**parts, "vela_ap.bin": b"target"})
@@ -41,15 +40,20 @@ class TestReleaseOta(unittest.TestCase):
     def test_baselines_and_published_metadata(self):
         report = release_ota.build_packages(self.stock, self.out, self.prev, "v2.0.0")
         self.assertEqual(set(report), set(self.names))
-        self.assertEqual([report[n]["resource_mode"] for n in self.names], ["delta", "unchanged", "unverified"])
-        self.assertIsNone(report[self.names[2]]["resource_base_tag"])
+        self.assertEqual([report[n]["resource_mode"] for n in self.names], ["delta", "unchanged"])
         for i, name in enumerate(self.names):
             with zipfile.ZipFile(self.out / name) as z:
                 self.assertEqual("vela_app.patch" in z.namelist(), i == 0)
         manifest = self.stage(report)
         notes = generate_release_notes.resource_notes(manifest, "v2.0.1")
-        for text in ("含资源差分", "沿用同档 v2.0.0", "基线未核实"):
+        for text in ("含资源差分", "沿用同档 v2.0.0"):
             self.assertIn(text, notes)
+        # Missing previous baseline yields unverified mode
+        (self.prev / "3.110.078_o65m_os4_private.zip").unlink()
+        report_unv = release_ota.build_packages(self.stock, self.out, self.prev, "v2.0.0")
+        self.assertEqual(report_unv[self.names[1]]["resource_mode"], "unverified")
+        self.assertIsNone(report_unv[self.names[1]]["resource_base_tag"])
+        self.assertIn("基线未核实", generate_release_notes.resource_notes(self.stage(report_unv), "v2.0.1"))
         with self.assertRaisesRegex(ValueError, "tag mismatch"):
             generate_release_notes.resource_notes(manifest, "v2.0.2")
         (self.out / self.names[1]).write_bytes(b"other package")

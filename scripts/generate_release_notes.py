@@ -82,15 +82,12 @@ PUBLISHED_MODULE_DIRS: list[tuple[str, str]] = [
     ("video-player-o65m", "video_player"),
     ("cpu-freq-o65m", "cpu_freq"),
     ("scrollbar-o65m", "scrollbar"),
-    ("ext-res-o65m", "ext_res"),
     ("rec-export-o65m", "rec_export"),
     ("sleep-h4-o65m", "sleep_h4"),
-    ("pressure-h4-o65m", "pressure_h4"),
-    ("breath-h4-o65m", "breath_h4"),
 ]
 
 SHARED_H4_HEADER = "canopus/modules/h4_health_ui.h"
-H4_MODULE_DIRS = ("sleep-h4-o65m", "pressure-h4-o65m", "breath-h4-o65m")
+H4_MODULE_DIRS = ("sleep-h4-o65m",)
 
 
 def _run_git(repo_root: Path, *args: str) -> str | None:
@@ -448,13 +445,12 @@ def render_release_notes(
 
 {resource_notes(ota_manifest, tag)}
 
-#### 1. 固件包对照表（全线仅 3 款，按需任选其一）
+#### 1. 固件包对照表（全线精简为 2 款，原 `os4_lab` 已全量合入）
 
 | 全量固件包 | 同档增量包（需核对资源基线） | 核心特性与定位 | 适合人群 |
 | :--- | :--- | :--- | :--- |
-| `3.110.078_o65m_os4.zip` | `3.110.078_o65m_os4_code_slim.zip` | 原厂调频 / 无调试后门 / RIL 日志完整保留 | **首选日常版（90% 用户推荐）**：最稳最省电 |
-| `3.110.078_o65m_os4_private.zip` | `3.110.078_o65m_os4_private_code_slim.zip` | `ui_boost` 500MHz 动态升频 + `boot.sh` 调试钩子 + 骑行心率广播 | **极客 / 开发者定制版**：追求更流畅与调试能力 |
-| `3.110.078_o65m_os4_lab.zip` | `3.110.078_o65m_os4_lab_code_slim.zip` | 8ms 触控轮询 + 255KB 字体缓存 + 激进遥测裁剪 + 内置精简 `breath.res` + 829 枚零解压热图标 | **⚠️ 高危实验版（仅作者自测，普通用户切勿刷入！）** |
+| `3.110.078_o65m_os4.zip` | `3.110.078_o65m_os4_code_slim.zip` | 原厂调频 / 无调试后门 / RIL 日志保留 / **829 枚全量零解压热图标 + 255KB 字体缓存 + 内置精简 OS 4 呼吸** | **公开主力版（90% 用户推荐）**：最稳最省电且极致流畅 |
+| `3.110.078_o65m_os4_private.zip` | `3.110.078_o65m_os4_private_code_slim.zip` | 主力版全部特性 + `ui_boost` 500MHz 动态升频 + **8ms 触控轮询 + Tileview 零透明混合 + 激进遥测/RIL 裁剪** + `boot.sh` 调试钩子 + 骑行心率广播 | **极客满血版**：追求极限跟手与调试能力 |
 
 #### 2. Canopus 模块商店（推荐：表端一键下载、校验并安装插件）
 
@@ -466,21 +462,18 @@ def render_release_notes(
 
 #### 3. 本版全部 Canopus 原生插件版本清单
 
-- `o65m_core-{v.get('o65m_core', '?')}.canopus`：**HyperOS 4 核心引擎（四合一）**（实时液态玻璃 + 60 帧灵动胶囊 + 快应用通知桥 + 内置 HRV 摘要，安装时自动清理旧版冲突模块）
+- `o65m_core-{v.get('o65m_core', '?')}.canopus`：**HyperOS 4 核心引擎（四合一）**（实时液态玻璃 + 60 帧超级岛 2.0 声明式交互浮窗 + 软墓碑/分层后台租约 + 6h 传输残留自动 GC + 内置 HRV 摘要）
 - `video_player-{v.get('video_player', '?')}.canopus`：**硬件视频播放器与快应用播放服务**（Hantro x170 硬解 + VG-Lite + File IPC）
 - `cpu_freq-{v.get('cpu_freq', '?')}.canopus`：**CPU 频率控制**（`200 / 250 / 333.3 / 500 MHz` + `动态 / 常驻`）
 - `scrollbar-{v.get('scrollbar', '?')}.canopus`：**原生滚动条增强**
-- `ext_res-{v.get('ext_res', '?')}.canopus`：**外部资源加载器**（仅兼容旧版 `os4_lab` 外置 `breath.res`）
 - `rec_export-{v.get('rec_export', '?')}.canopus`：**录音机高速导出服务**（`bt-net` 100–150 KB/s 直推 `rec_export_server/rec_server.py`）
 - `sleep_h4-{v.get('sleep_h4', '?')}.canopus`：**HyperOS 4 睡眠（前端测试）**
-- `pressure_h4-{v.get('pressure_h4', '?')}.canopus`：**HyperOS 4 压力（前端测试）**
-- `breath_h4-{v.get('breath_h4', '?')}.canopus`：**HyperOS 4 呼吸（前端测试）**
 
 #### 4. 其他配套文件与 Docker 面板
 
 - `com.canopus.store.release.*.rpk` & `canopus_manifest.json`：Canopus 模块商店快应用与清单索引。
 - `com.hrv.o65m.release.*.rpk`：独立 HRV 监测快应用前端（已全线预装于固件中，配合 `hrv_daemon.wasm`）。
-- `com.dbg.o65m.release.*.rpk`：独立「调试桥」快应用（配合 `os4_private` / `os4_lab` 使用）。
+- `com.dbg.o65m.release.*.rpk`：独立「调试桥」快应用（配合 `os4_private` 使用）。
 - `o65m_dev_runtime.zip`：底层开发运行时合集包（内含 `hrv_daemon.wasm`、`ui_boost.wasm`、`cpc_boot_init.wasm`、`canopus_store_bridge.wasm`、`debug_agent.wasm`、`canopus_supervisor.elf`、`manager_icon.bin`、`boot.sh.example`）。
 - `vital_flow_cycling_hr_120917345996.bin` & `SHA256SUMS.txt`：骑行心率表盘与全量文件校验和。
 
@@ -494,22 +487,18 @@ docker pull ghcr.io/xxvinciaxx/redmiwatch5-hrv-server:latest
 
 {en_summary}
 
-### Firmware Variants (3 HyperOS 4 Hybrid Builds)
-All 3 variants include HyperOS 4 hybrid assets, built-in low-power HRV, full GNSS/GPS fixes, Canopus plugin runtime, and debloating (pure OS 3 builds and redundant `_slim`/`_ddelta` zips are retired):
-- `3.110.078_o65m_os4.zip` + `3.110.078_o65m_os4_code_slim.zip` — Primary daily driver (stock CPU frequency, no debug hook, best eSIM/battery stability)
-- `3.110.078_o65m_os4_private.zip` + `3.110.078_o65m_os4_private_code_slim.zip` — Power-user build (`ui_boost` 500MHz, `boot.sh` debug hook, cycling HR broadcast)
-- `3.110.078_o65m_os4_lab.zip` + `3.110.078_o65m_os4_lab_code_slim.zip` — Experimental lab build (8ms touch poll, 255KB FT cache, aggressive telemetry removal, built-in compact `breath.res`; author self-test only)
+### Firmware Variants (2 HyperOS 4 Hybrid Builds — Former Lab Merged)
+Both variants include HyperOS 4 hybrid assets (829 zero-decompression hot-UI/widget icons + 255KB FreeType cache + built-in 2.97 MiB OS 4 `breath.res`), built-in low-power HRV, full GNSS/GPS fixes, Canopus plugin runtime, and debloating:
+- `3.110.078_o65m_os4.zip` + `3.110.078_o65m_os4_code_slim.zip` — Primary daily driver (stock CPU frequency, no debug hook, 255KB FT cache, 829 uncompressed hot icons, best eSIM/battery stability)
+- `3.110.078_o65m_os4_private.zip` + `3.110.078_o65m_os4_private_code_slim.zip` — Power-user full-featured build (absorbs former Lab tweaks: `ui_boost` 500MHz, 8ms touch poll, tileview opa skip, telemetry/RIL removal, `boot.sh` debug hook, cycling HR broadcast)
 
 ### Canopus Modules Included
 - `o65m_core-{v.get('o65m_core', '?')}.canopus` — Unified HyperOS 4 core engine (Q12 frosted glass, VelaMotion 60 FPS, QuickApp notify bridge, HRV reader; `vglite_demo` retired)
 - `video_player-{v.get('video_player', '?')}.canopus` — H.264/AAC hardware video player & QuickApp File IPC service
 - `cpu_freq-{v.get('cpu_freq', '?')}.canopus` — CPU frequency & DVFS policy controller (`200/250/333.3/500 MHz`)
 - `scrollbar-{v.get('scrollbar', '?')}.canopus` — Native LVGL scrollbar enhancer
-- `ext_res-{v.get('ext_res', '?')}.canopus` — Legacy Lab only, external EGMI resource loader (`breath.res`)
 - `rec_export-{v.get('rec_export', '?')}.canopus` — High-speed stock voice recording exporter (`bt-net` HTTP PUT)
 - `sleep_h4-{v.get('sleep_h4', '?')}.canopus` — HyperOS 4 Sleep frontend (preview)
-- `pressure_h4-{v.get('pressure_h4', '?')}.canopus` — HyperOS 4 Pressure frontend (preview)
-- `breath_h4-{v.get('breath_h4', '?')}.canopus` — HyperOS 4 Breath frontend (preview)
 
 ### Companion Assets
 - QuickApps: `com.canopus.store.release.*.rpk`, `com.hrv.o65m.release.*.rpk`, `com.dbg.o65m.release.*.rpk`
