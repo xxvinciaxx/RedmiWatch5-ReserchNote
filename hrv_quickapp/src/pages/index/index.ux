@@ -117,6 +117,10 @@ export default {
   pollTimer: null,
   fastTimer: null,
   wasRunning: false,
+  manualRunning: false,
+  pageVisible: false,
+  viewEpoch: 0,
+  pollSeq: 0,
 
   getCtrl() {
     if (this.$app && this.$app.$def) return this.$app.$def
@@ -124,14 +128,8 @@ export default {
   },
 
   onShow() {
-    o65mCore.consumePendingAction(router).then((act) => {
-      const cmd = act && act.params ? act.params.cmd : ''
-      if (cmd === 'stop' && this.isRunning) {
-        this.toggleMeasure()
-      } else if (cmd === 'retest' && !this.isRunning) {
-        this.toggleMeasure()
-      }
-    })
+    this.pageVisible = true
+    this.viewEpoch++
     o65mCore.restoreTombstone({ consume: false }).then((snap) => {
       if (snap && snap.state && snap.state.rmssdText && this.rmssdText === '--') {
         this.rmssdText = snap.state.rmssdText
@@ -152,11 +150,15 @@ export default {
   },
 
   onHide() {
+    this.pageVisible = false
+    this.viewEpoch++
     this.stopPolling()
     this.setKeepOn(false)
   },
 
   onDestroy() {
+    this.pageVisible = false
+    this.viewEpoch++
     this.stopPolling()
     this.setKeepOn(false)
   },
@@ -187,11 +189,23 @@ export default {
     }, 350)
   },
 
-  pollNow() {
+  async pollNow() {
     const ctrl = this.getCtrl()
-    if (!ctrl || typeof ctrl.readLive !== 'function') return
+    if (!this.pageVisible || !ctrl || typeof ctrl.readLive !== 'function') return
+    const epoch = this.viewEpoch
+    // A tap while already foregrounded need not produce another onShow.
+    const act = await o65mCore.consumePendingAction(router, { routes: ['pages/index', 'pages/history'] })
+    if (!this.pageVisible || epoch !== this.viewEpoch) return
+    const seq = ++this.pollSeq
     ctrl.readLive((live) => {
+      if (!this.pageVisible || epoch !== this.viewEpoch || seq !== this.pollSeq) return
       this.applyLive(live)
+      if (!live || !act || act.action !== 'secondary' || !act.params) return
+      if (act.id === 'hrv_60s' && act.params.cmd === 'stop' && live.run && live.st === 'manual_run') {
+        this.toggleMeasure()
+      } else if (act.id === 'hrv_done' && act.params.cmd === 'retest' && !live.run && this.daemonOnline) {
+        this.toggleMeasure()
+      }
     })
   },
 
@@ -209,6 +223,7 @@ export default {
     }
 
     const prevRun = this.wasRunning
+    const prevManual = this.manualRunning
     const run = Boolean(live.run)
     const sec = Math.max(0, Math.min(DURATION_SEC, Number(live.sec) || 0))
     const st = String(live.st || 'idle')
@@ -220,6 +235,7 @@ export default {
     this.daemonOnline = st !== 'killed'
     this.isRunning = run
     this.wasRunning = run
+    this.manualRunning = run && st === 'manual_run'
     this.elapsedSec = sec
     this.schedMode = mode
     this.isSleeping = slp
@@ -240,7 +256,24 @@ export default {
       this.pnn50Text = `${Math.round(Number(live.pnn50))}%`
     }
 
+    if (prevManual && !this.manualRunning) o65mCore.endLive('hrv_60s')
     if (run) {
+      if (this.manualRunning && !prevManual && sec < 30) {
+        o65mCore.requestBackground({
+          id: 'hrv_60s',
+          mode: 'hosted',
+          ttlSec: DURATION_SEC - sec,
+          reason: 'hrv_countdown',
+          title: 'HRV 静息采集中',
+          body: '倒计时仅供参考，结果以采集状态为准',
+          accentRgb: 0x38BDF8,
+          uri: 'pages/index',
+          primaryLabel: '查看采集',
+          secondaryLabel: '停止采集',
+          stopUri: 'pages/index',
+          stopParams: { cmd: 'stop' }
+        })
+      }
       const rem = Math.max(0, DURATION_SEC - sec)
       const remStr = rem < 10 ? `0${rem}` : String(rem)
       const prefix = st === 'auto_run' ? (slp ? '睡眠采集' : '定时采集') : '测量中'
@@ -253,14 +286,11 @@ export default {
       this.setKeepOn(st === 'manual_run')
     } else {
       this.setKeepOn(false)
-      if (prevRun && (st === 'done' || st === 'done_fast' || st === 'done_low_quality' || st === 'hist_write_err')) {
+      if (prevRun && prevManual && (st === 'done' || st === 'done_fast' || st === 'done_low_quality' || st === 'hist_write_err')) {
         try {
           vibrator.vibrate({ mode: 'short' })
         } catch (e) {}
-        o65mCore.endLive('hrv_60s')
-        if (st === 'done' || st === 'done_fast') {
-          const rmssdVal = parseInt(this.rmssdText, 10)
-          const pct = isNaN(rmssdVal) ? 60 : Math.max(12, Math.min(100, rmssdVal))
+        if ((st === 'done' || st === 'done_fast') && Number.isFinite(live.rmssd) && Number.isFinite(live.bpm)) {
           o65mCore.saveTombstone(
             { rmssdText: this.rmssdText, bpmText: this.bpmText },
             { ttlSec: 7200, pinIsland: false }
@@ -269,11 +299,11 @@ export default {
             id: 'hrv_done',
             title: `HRV ${this.rmssdText} ms`,
             body: `心率 ${this.bpmText} bpm · 静息采集完成`,
-            progress: pct,
+            progress: 100,
             accentRgb: 0x34D399,
             durationMs: 10000,
             persistent: false,
-            expanded: true,
+            expanded: false,
             primaryLabel: '历史趋势',
             primaryUri: 'pages/history',
             secondaryLabel: '再测一次',
@@ -364,24 +394,8 @@ export default {
         this.hintText = '指令写入失败，请重试'
         return
       }
-      if (cmd === 'start') {
-        o65mCore.requestBackground({
-          id: 'hrv_60s',
-          mode: 'hosted',
-          ttlSec: DURATION_SEC,
-          reason: 'hrv_countdown',
-          title: 'HRV 静息采集中',
-          body: '60s 托管倒计时 · 退出零耗电',
-          accentRgb: 0x38BDF8,
-          uri: 'pages/index',
-          primaryLabel: '查看采集',
-          secondaryLabel: '停止采集',
-          stopUri: 'pages/index',
-          stopParams: { cmd: 'stop' }
-        })
-      } else {
-        o65mCore.endLive('hrv_60s')
-      }
+      if (cmd === 'stop') o65mCore.endLive('hrv_60s')
+      if (!this.pageVisible) return
       this.scheduleFastPoll()
     })
   },

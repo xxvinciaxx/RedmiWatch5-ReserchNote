@@ -595,7 +595,6 @@ static int32_t mvg_api_draw_capsule(vg_lite_buffer_t *target,
 #define MVG_ISLAND_COMPACT             1u
 #define MVG_ISLAND_BANNER              2u
 #define MVG_ISLAND_EXPANDED            3u
-#define MVG_PILL_EV_SECONDARY          2u
 
 #define MVG_PILL_LV_EVENT_CLICKED      7u
 
@@ -814,6 +813,9 @@ static void mvg_close_pill(void)
         g_mvg.pill_btn_x       = (void *)0;
         g_mvg.pill_btn_x_lbl   = (void *)0;
     }
+    g_mvg.pill_active_id = 0u;
+    g_mvg.pill_cb = 0;
+    g_mvg.pill_cb_ud = 0;
     g_mvg.pill_state         = MVG_ISLAND_HIDDEN;
     g_mvg.pill_closing       = 0u;
     g_mvg.pill_persistent    = 0u;
@@ -1038,6 +1040,7 @@ static void mvg_island_on_primary_click(void *lv_event)
 static void mvg_island_on_close_click(void *lv_event)
 {
     (void)lv_event;
+    if (!g_mvg.pill_box || g_mvg.pill_closing) return;
     if (g_mvg.pill_is_media_mode) {
         /* Next Track in media mode */
         CALL_FW(fn_media_player_control_t, FW_MEDIA_PLAYER_CONTROL)(MVG_MEDIA_CMD_NEXT, 0u);
@@ -1050,7 +1053,7 @@ static void mvg_island_on_close_click(void *lv_event)
         g_mvg.pill_cb = 0;
         g_mvg.pill_cb_ud = 0;
         mvg_close_pill();
-        cb(pid, MVG_PILL_EV_SECONDARY, ud);
+        cb(pid, O65M_MVG_PILL_EV_SECONDARY, ud);
         return;
     }
     g_mvg.pill_cb = 0;
@@ -1326,6 +1329,9 @@ static void mvg_island_configure_mini_window(const char *pri_label, const char *
         CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_btn_pri_lbl, pri_label);
     }
     if (sec_label && sec_label[0] != '\0') {
+        /* Leave room for the 32px close target on the right. */
+        (void)mvg_utf8_truncate_1line(g_mvg.pill_header_buf, sizeof(g_mvg.pill_header_buf),
+                                       g_mvg.pill_title_buf, 9u);
         g_mvg.pill_has_secondary = 1u;
         if (g_mvg.pill_btn_cls_lbl) {
             CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_btn_cls_lbl, sec_label);
@@ -1923,8 +1929,12 @@ static int32_t mvg_api_update_pill_text(uint32_t pill_id,
         return -1;
     }
     if (title && title[0]) {
-        mvg_str_copy(g_mvg.pill_title_buf, sizeof(g_mvg.pill_title_buf), title);
-        CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_label, g_mvg.pill_title_buf);
+        (void)mvg_utf8_truncate_1line(g_mvg.pill_title_buf, sizeof(g_mvg.pill_title_buf), title, 14u);
+        (void)mvg_utf8_truncate_1line(g_mvg.pill_header_buf, sizeof(g_mvg.pill_header_buf),
+                                       title, g_mvg.pill_has_secondary ? 9u : 11u);
+        if (g_mvg.pill_state != MVG_ISLAND_COMPACT)
+            CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_label,
+                g_mvg.pill_state == MVG_ISLAND_EXPANDED ? g_mvg.pill_header_buf : g_mvg.pill_title_buf);
     }
     if (subtitle && g_mvg.pill_sub_label) {
         mvg_str_copy(g_mvg.pill_sub_buf, sizeof(g_mvg.pill_sub_buf), subtitle);

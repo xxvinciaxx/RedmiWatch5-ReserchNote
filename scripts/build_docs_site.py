@@ -950,7 +950,7 @@ def render_releases_page(github_repo: str, ver: str) -> str:
         (
             "高危实验版（Lab · 仅作者自测，主力表勿刷）",
             "3.110.078_o65m_os4_lab.zip",
-            "8ms 触控轮询、255KB 字体缓存、激进遥测裁剪、外置 breath.res 与 829 枚零解压热图标试验项，普通用户切勿刷入。",
+            "8ms 触控轮询、255KB 字体缓存、激进遥测裁剪、内置精简 breath.res 与 829 枚零解压热图标试验项，普通用户切勿刷入。",
         ),
     ]
     full_cards = []

@@ -486,6 +486,8 @@ def _crop_lvgl_v9_i8_rle_center(pay: bytes, dst_w: int, dst_h: int) -> bytes:
     magic, cf, flags, src_w, src_h, src_stride, _ = struct.unpack_from("<BBHHHHH", pay, 0)
     if magic != LVGL_V9_MAGIC or cf != LV_COLOR_FORMAT_I8:
         raise ValueError(f"Unsupported LVGL image format magic=0x{magic:02x} cf={cf}")
+    if src_stride < src_w or min(dst_w, dst_h) <= 0:
+        raise ValueError("Invalid I8 stride or crop dimensions")
     if dst_w > src_w or dst_h > src_h:
         raise ValueError(f"Cannot crop {src_w}x{src_h} to larger {dst_w}x{dst_h}")
 
@@ -493,13 +495,21 @@ def _crop_lvgl_v9_i8_rle_center(pay: bytes, dst_w: int, dst_h: int) -> bytes:
     if flags == 0:
         body = pay[12 : 12 + raw_len]
     elif flags == LV_IMAGE_FLAGS_COMPRESSED:
-        method_word, comp_sz, _ = struct.unpack_from("<III", pay, 12)
+        if len(pay) < 24:
+            raise ValueError("Truncated RLE header")
+        method_word, comp_sz, decomp_sz = struct.unpack_from("<III", pay, 12)
+        if comp_sz > len(pay) - 24 or decomp_sz not in (raw_len, raw_len + 1):
+            raise ValueError("Invalid RLE frame size")
         if (method_word & 0xF) != LV_IMAGE_COMPRESS_RLE:
             raise ValueError(f"Unsupported compression method {method_word & 0xF}")
-        body = lv_rle_decompress(pay[24 : 24 + comp_sz], blk_size=1)[:raw_len]
+        body = lv_rle_decompress(pay[24 : 24 + comp_sz], blk_size=1)
+        if len(body) != decomp_sz:
+            raise ValueError("Truncated RLE frame")
     else:
         raise ValueError(f"Unsupported LVGL image flags=0x{flags:x}")
 
+    if len(body) < raw_len:
+        raise ValueError("Truncated I8 frame")
     palette = body[:1024]
     pixels = body[1024:]
     x0 = (src_w - dst_w) // 2
@@ -587,8 +597,8 @@ def consolidate_breath_os4_anim(o_root: RomfsDir) -> Tuple[int, int]:
             entries[h] = inhale_frames[src_i]
             replaced += 1
 
-    if replaced == 0:
-        return 0, 0
+    if replaced != sum(count for _, count, _ in sequences):
+        raise ValueError(f"Incomplete breathing animation, found {replaced}/510 frame keys")
 
     rebuilt = build_egmi_res(app_hash, entries)
     o_root.set_file("breath.res", rebuilt, executable=rf.executable)
@@ -717,6 +727,13 @@ def cmd_patch_icons(args: argparse.Namespace) -> int:
     breath_saved = 0
     if args.consolidate_breath_os4:
         breath_cnt, breath_saved = consolidate_breath_os4_anim(o_root)
+        if not breath_cnt:
+            raise ValueError("Requested OS 4 breathing animation could not be built")
+        if args.export_external_dir:
+            # Older Lab installations still fetch this URL. Keep the original
+            # RomFS tree intact and export a compatibility copy only for Pages.
+            compat = RomfsDir("", entries=[o_root.get_file("breath.res")])
+            externalize_res_files(compat, ["breath.res"], export_dir=args.export_external_dir)
 
     uncomp_delta = 0
     if args.uncompress_widgets:

@@ -196,6 +196,7 @@ jobs:
             --q65 .cache/hyperos4_q65/q65_fw.bin \
             --output out/3.110.078_o65m_os4_lab.zip \
             --uncompress-widgets \
+            --export-external-dir external_res \
             "${EXTRA_ARGS[@]}"
           rm -f out/3.110.078_o65m_os4-base.zip out/3.110.078_o65m_os4_private-base.zip out/3.110.078_o65m_os4_lab-base.zip
           ls -lh out/
@@ -305,7 +306,9 @@ jobs:
             --github-repo "${GITHUB_REPOSITORY}" \
             --pages-base-url "$PAGES_BASE_URL" \
             --github-manifest release_assets/canopus_manifest.json \
-            --pages-dir pages_dist
+            --pages-dir pages_dist \
+            --external-res-dir external_res
+          test -s pages_dist/external_res/breath.res
           python3 scripts/build_docs_site.py \
             --repo-root . \
             --out-dir pages_dist \
@@ -478,7 +481,7 @@ jobs:
           node-version: "20"
 
       - name: Test QuickApp notification delivery
-        run: node --test scripts/test_notify_client.mjs
+        run: node --test scripts/test_notify_client.mjs scripts/test_island_lifecycle.mjs
 
       - name: Run unit tests (SHA-256 & store manifest/fallback logic)
         working-directory: canopus_store

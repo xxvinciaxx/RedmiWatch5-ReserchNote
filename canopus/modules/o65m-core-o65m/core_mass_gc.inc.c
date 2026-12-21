@@ -4,8 +4,8 @@
  * Automatically cleans abandoned resumable transfer packages and failed
  * install leftovers older than 6 hours without background polling:
  *   - /data/mass/tmp/<file>                             (abandoned mass resumables)
- *   - /data/mass/<file>                                 (regular files only; skips silent_ota/ and all subdirs)
- *   - /data/quickapp/files/com.canopus.store/stage/<file> (abandoned store downloads)
+ *   - /data/mass/<file>.part or .tmp                    (never final packages)
+ *   - /data/quickapp/files/com.canopus.store/stage/<id>.canopus (no pending install)
  *
  * Safety guards:
  *   - Kill-switch: /data/no_mass_gc disables all scanning/deletion.
@@ -17,7 +17,6 @@
  */
 
 #define MASS_GC_MIN_VALID_EPOCH_S   1767225600u       /* 2026-01-01 00:00:00 UTC */
-#define MASS_GC_MIN_VALID_EPOCH_MS  1767225600000ull
 #define MASS_GC_TTL_MS              21600000ull       /* 6 hours */
 #define MASS_GC_BOOT_DELAY_TICKS    120u              /* 60s @ 500ms tick */
 #define MASS_GC_RETRY_TICKS         600u              /* 5m retry if RTC not synced */
@@ -59,6 +58,24 @@ static int mass_gc_build_path(char *dst, uint32_t cap,
     return 0;
 }
 
+#define MASS_GC_STAGE "/data/quickapp/files/com.canopus.store/stage"
+#define MASS_GC_PENDING "/data/quickapp/files/com.canopus.store/install_cmd.txt"
+
+static int mass_gc_candidate(const char *dir, const char *name)
+{
+    uint32_t n = 0u;
+    if (!name[0] || name[0] == '.') return 0;
+    while (n < 64u && name[n]) {
+        if (name[n] == '/' || name[n] == '\\' || (uint8_t)name[n] < 32u) return 0;
+        n++;
+    }
+    if (n >= 64u) return 0;
+    if (nb_streq(dir, MASS_GC_STAGE)) return n > 8u && nb_streq(name + n - 8u, ".canopus");
+    if (nb_streq(dir, "/data/mass/tmp")) return 1;
+    return (n > 4u && nb_streq(name + n - 4u, ".tmp")) ||
+           (n > 5u && nb_streq(name + n - 5u, ".part"));
+}
+
 static uint32_t mass_gc_sweep_dir(const struct canopus_context_v1 *ctx,
                                   const char *dir_path,
                                   uint64_t now_ms,
@@ -66,6 +83,7 @@ static uint32_t mass_gc_sweep_dir(const struct canopus_context_v1 *ctx,
 {
     static char s_del_names[MASS_GC_MAX_BATCH_DELETE][64];
     static uint32_t s_del_sizes[MASS_GC_MAX_BATCH_DELETE];
+    static uint32_t s_del_mtime[MASS_GC_MAX_BATCH_DELETE];
     static char s_path_buf[CANOPUS_FS_PATH_MAX];
     struct canopus_fs_dirent ent;
     struct canopus_fs_stat st;
@@ -80,6 +98,8 @@ static uint32_t mass_gc_sweep_dir(const struct canopus_context_v1 *ctx,
         return 0u;
     }
 
+    if (!ctx->fs->exists || ctx->fs->exists(ctx, MASS_GC_KILL_SWITCH) != 0) return 0u;
+    if (nb_streq(dir_path, MASS_GC_STAGE) && ctx->fs->exists(ctx, MASS_GC_PENDING) != 0) return 0u;
     dir = ctx->fs->opendir(ctx, dir_path);
     if (!dir) return 0u;
 
@@ -89,12 +109,7 @@ static uint32_t mass_gc_sweep_dir(const struct canopus_context_v1 *ctx,
         if (rc != 0) break;
         scanned++;
 
-        if (ent.is_dir != 0u) continue;
-        if (ent.name[0] == '\0') continue;
-        if (ent.name[0] == '.' &&
-            (ent.name[1] == '\0' || (ent.name[1] == '.' && ent.name[2] == '\0'))) {
-            continue;
-        }
+        if (ent.is_dir || !mass_gc_candidate(dir_path, ent.name)) continue;
         if (mass_gc_build_path(s_path_buf, (uint32_t)sizeof(s_path_buf),
                                dir_path, ent.name) != 0) {
             continue;
@@ -120,10 +135,11 @@ static uint32_t mass_gc_sweep_dir(const struct canopus_context_v1 *ctx,
         }
         s_del_names[del_cnt][i] = '\0';
         s_del_sizes[del_cnt] = st.size;
+        s_del_mtime[del_cnt] = st.mtime;
         del_cnt++;
     }
 
-    (void)ctx->fs->closedir(ctx, dir);
+    if (ctx->fs->closedir(ctx, dir) != CANOPUS_SVC_OK) return 0u;
 
     /* Phase 2: remove collected files after closing directory handle */
     for (i = 0u; i < del_cnt; i++) {
@@ -131,6 +147,11 @@ static uint32_t mass_gc_sweep_dir(const struct canopus_context_v1 *ctx,
                                dir_path, s_del_names[i]) != 0) {
             continue;
         }
+        /* A transfer may have resumed, or the name may now be a new file. */
+        if (ctx->fs->exists(ctx, MASS_GC_KILL_SWITCH) != 0) break;
+        if (nb_streq(dir_path, MASS_GC_STAGE) && ctx->fs->exists(ctx, MASS_GC_PENDING) != 0) break;
+        if (ctx->fs->stat(ctx, s_path_buf, &st) != CANOPUS_SVC_OK || st.is_dir ||
+            st.mtime != s_del_mtime[i] || st.size != s_del_sizes[i]) continue;
         if (ctx->fs->remove(ctx, s_path_buf) == CANOPUS_SVC_OK) {
             removed++;
             if (out_freed_bytes) {
@@ -146,24 +167,25 @@ static int mass_gc_run_once(const struct canopus_context_v1 *ctx)
     static const char *const k_gc_dirs[] = {
         "/data/mass/tmp",
         "/data/mass",
-        "/data/quickapp/files/com.canopus.store/stage",
+        MASS_GC_STAGE,
     };
     uint64_t now_ms;
     uint32_t total_removed = 0u;
     uint32_t total_freed = 0u;
     uint32_t i;
 
-    if (!ctx || !ctx->fs || !ctx->time || !ctx->time->realtime_ms) {
+    if (!ctx || !ctx->fs || !ctx->fs->exists) {
         return 0;
     }
-    if (ctx->fs->exists && ctx->fs->exists(ctx, MASS_GC_KILL_SWITCH) > 0) {
+    if (ctx->fs->exists(ctx, MASS_GC_KILL_SWITCH) != 0) {
         return 1; /* disabled by kill-switch; treat as handled */
     }
 
-    now_ms = ctx->time->realtime_ms(ctx);
-    if (now_ms < MASS_GC_MIN_VALID_EPOCH_MS) {
-        return 0; /* RTC not yet synced to >= 2026-01-01 UTC */
-    }
+    /* Canopus v2 realtime_ms currently returns uptime. Use the same verified
+     * CLOCK_REALTIME source as notification scheduling, never uptime for mtime. */
+    int64_t now_sec = nb_realtime_sec();
+    if (now_sec < MASS_GC_MIN_VALID_EPOCH_S || now_sec > UINT32_MAX) return 0;
+    now_ms = (uint64_t)now_sec * 1000u;
 
     for (i = 0u; i < (uint32_t)(sizeof(k_gc_dirs) / sizeof(k_gc_dirs[0])); i++) {
         total_removed += mass_gc_sweep_dir(ctx, k_gc_dirs[i], now_ms, &total_freed);

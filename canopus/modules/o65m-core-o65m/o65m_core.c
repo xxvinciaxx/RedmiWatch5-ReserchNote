@@ -1,6 +1,6 @@
 /*
  * o65m_core.c — REDMI Watch 5 eSIM (o65m, FW 3.110.078)
- * Unified Out-of-the-Box HyperOS 4 Core Engine (Canopus ABI v2, v1.0.0)
+ * Unified HyperOS 4 Core Engine (Canopus ABI v2)
  *
  * Consolidates three previously separate core Canopus modules into ONE
  * conflict-free module sharing a single 500 ms foreground timer and direct
@@ -45,19 +45,12 @@
 #include "motion_backdrop.h"
 
 #define O65M_CORE_MODULE_ID       "o65m_core"
-#define O65M_CORE_MODULE_VERSION  "1.3.2"
+#define O65M_CORE_MODULE_VERSION  "1.4.0"
 #define O65M_CORE_TICK_MS         500u
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
 #endif
-
-/* Embedded subsystems (single translation unit, zero duplicate descriptors/timers) */
-#include "core_frosted_glass.inc.c"
-#include "core_motion_vg.inc.c"
-#include "core_notify_bridge.inc.c"
-#include "core_hrv_reader.inc.c"
-#include "core_mass_gc.inc.c"
 
 /* --------------------------------------------------------------------------
  * Unified Core State & Single Shared 500 ms Foreground Timer
@@ -85,6 +78,13 @@ static uint8_t core_path_exists(const struct canopus_context_v1 *ctx, const char
 }
 
 static o65m_core_state_t g_core;
+
+/* Embedded subsystems (single translation unit, zero duplicate descriptors/timers) */
+#include "core_frosted_glass.inc.c"
+#include "core_motion_vg.inc.c"
+#include "core_notify_bridge.inc.c"
+#include "core_hrv_reader.inc.c"
+#include "core_mass_gc.inc.c"
 
 static void core_on_shared_tick(const struct canopus_context_v1 *ctx,
                                 int32_t timer_id, void *user_data)
@@ -203,7 +203,7 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_section_props_v1 sec = {
-            sizeof(sec), "四合一核心状态 v1.3", fg_strlen("四合一核心状态 v1.3")
+            sizeof(sec), "四合一核心状态 v1.4", fg_strlen("四合一核心状态 v1.4")
         };
         rc = ctx->ui->section(tree, 10u, &sec);
     }

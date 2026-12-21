@@ -55,7 +55,7 @@ MODULE_DISPLAY_META: dict[str, dict[str, object]] = {
     },
     "ext_res": {
         "title": "外部资源加载器",
-        "description": "自动从 Cloudflare Pages 拉取外置 breath.res 到 /data/res/ 并零重启热挂载，配合混合固件释放 19.66 MB 分区空间用于全量解压缩小部件。",
+        "description": "仅用于旧版 Lab 固件下载外置呼吸动画。新版三档固件均已内置呼吸资源，无需安装。",
         "requires_uiboost": False,
         "order": 50,
     },

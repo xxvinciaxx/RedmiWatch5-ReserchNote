@@ -84,6 +84,9 @@ export default {
   },
 
   onShow() {
+    o65mCore.consumePendingAction(null, { currentUri: 'pages/settings' }).then((act) => {
+      if (act && act.uri === 'pages/index') router.back()
+    })
     o65mCore.probe().then((res) => {
       this.coreOnline = Boolean(res && res.ok)
       if (this.coreOnline) {
@@ -138,7 +141,7 @@ export default {
   onDemoMotion() {
     this.tip = '触发 VelaMotion VG-Lite 动效...'
     o65mCore.triggerMotionDemo('pill').then((res) => {
-      this.tip = (res && res.ok) ? '已触发 60 FPS 矢量形变演示' : '需安装 o65m_core v1.3.2+'
+      this.tip = (res && res.ok) ? '已触发 60 FPS 矢量形变演示' : '需安装 o65m_core v1.4.0+'
     })
   },
 
@@ -151,7 +154,7 @@ export default {
       progress: 82,
       accentRgb: 0x38BDF8,
       durationMs: 12000,
-      persistent: true,
+      persistent: false,
       expanded: true,
       primaryLabel: '返回商店',
       primaryUri: 'pages/index',
