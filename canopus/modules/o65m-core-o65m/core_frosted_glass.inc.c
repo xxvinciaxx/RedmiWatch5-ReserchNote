@@ -613,9 +613,11 @@ static uint8_t fg_match_virtual_path(const char *path)
     if (fg_ends_with(path, "/frosted/light.bin"))  return FG_VAR_LIGHT;
     if (fg_ends_with(path, "/frosted/heavy.bin"))  return FG_VAR_HEAVY;
     if (g_fg.sys_hook_enabled) {
+        /* Only hook full-screen blur backdrops; list_bg.bin is rendered 1:1 centered
+         * inside native list/toggle rows (e.g. Sleep auto-detect settings), where a
+         * 112x128 blurred framebuffer appears as a vertical smudge in the middle of the row. */
         if (fg_ends_with(path, "/common/bg/gaussian_blur_1.bin") ||
-            fg_ends_with(path, "/common/bg/gaussian_blur_2.bin") ||
-            fg_ends_with(path, "/common/bg/list_bg.bin")) {
+            fg_ends_with(path, "/common/bg/gaussian_blur_2.bin")) {
             return FG_VAR_SYS;
         }
     }
