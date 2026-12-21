@@ -1,5 +1,5 @@
 /**
- * o65m_core_sdk.js — Official Unified QuickApp SDK for Canopus o65m_core (v1.3.2+)
+ * o65m_core_sdk.js — Official Unified QuickApp SDK for Canopus o65m_core (v1.4.0+)
  *
  * Reference SDK demonstrating how Vela QuickApps interact with all three
  * HyperOS 4 native engines inside `o65m_core` over a single sandbox-safe
@@ -38,6 +38,16 @@ const ACK_TIMEOUT_MS = 5500
 
 let queue = Promise.resolve()
 let lastSeq = 0
+let consumingAction = false
+let pageGeneration = 0
+let tombstoneQueue = Promise.resolve()
+
+// onHide writes and the next onShow read must run in order even on slow storage.
+function withSnapshot(operation) {
+  const result = tombstoneQueue.then(operation)
+  tombstoneQueue = result.catch(() => {})
+  return result
+}
 
 function writeTextFile(uri, text) {
   return new Promise((resolve, reject) => {
@@ -73,11 +83,11 @@ function deleteFileSilent(uri) {
     try {
       file.delete({
         uri,
-        success: () => resolve(),
-        fail: () => resolve()
+        success: () => resolve(true),
+        fail: () => resolve(false)
       })
     } catch (e) {
-      resolve()
+      resolve(false)
     }
   })
 }
@@ -91,13 +101,23 @@ function safeJsonParse(raw) {
 }
 
 export class O65mCoreClient {
+  /** Cancel page-local effects on hide. Hosted tasks and reminders stay live. */
+  cancelPageEffects() {
+    pageGeneration++
+  }
+
   _sendCmd(payload, timeoutMs = ACK_TIMEOUT_MS) {
-    const result = queue.then(() => this._writeAndWait(payload, timeoutMs))
+    // Never replay transient UI commands after a suspended app or offline bridge resumes.
+    if (['glass_capture', 'motion_demo', 'mini_window', 'send', 'bg_lease'].indexOf(payload.op) >= 0) {
+      payload.validUntil = Math.ceil((Date.now() + timeoutMs) / 1000)
+    }
+    const generation = ['glass_capture', 'motion_demo', 'probe'].indexOf(payload.op) >= 0 ? pageGeneration : null
+    const result = queue.then(() => this._writeAndWait(payload, timeoutMs, generation))
     queue = result.then(() => {}, () => {})
     return result
   }
 
-  async _writeAndWait(payload, timeoutMs) {
+  async _writeAndWait(payload, timeoutMs, generation) {
     try {
       if (!lastSeq) {
         lastSeq = Math.max(1, Math.floor(Date.now() / 1000))
@@ -112,6 +132,12 @@ export class O65mCoreClient {
       if (lastSeq >= 0xffffffff) {
         return { ok: false, code: -1, error: 'seq_exhausted' }
       }
+      if (generation !== null && generation !== pageGeneration) {
+        return { ok: false, code: -1, error: 'hidden' }
+      }
+      if (payload.validUntil && Date.now() >= payload.validUntil * 1000) {
+        return { ok: false, code: -1, error: 'expired' }
+      }
       const seq = ++lastSeq
       const body = Object.assign({ seq }, payload)
       if (body.action && typeof body.action === 'object') {
@@ -122,16 +148,23 @@ export class O65mCoreClient {
         delete body.action
       }
       await writeTextFile(CMD_URI, JSON.stringify(body))
-      return await this._waitForAck(seq, timeoutMs)
+      return await this._waitForAck(seq, timeoutMs, generation)
     } catch (e) {
       return { ok: false, code: -1, error: 'io_error' }
     }
   }
 
-  _waitForAck(targetSeq, timeoutMs) {
+  _waitForAck(targetSeq, timeoutMs, generation) {
     return new Promise((resolve) => {
       const deadline = Date.now() + timeoutMs
-      const check = () => {
+      const check = async () => {
+        if (generation !== null && generation !== pageGeneration) {
+          // The queue still owns the command file. Never remove a newer request.
+          const pending = safeJsonParse(await readTextFile(CMD_URI).catch(() => ''))
+          if (pending && pending.seq === targetSeq) await deleteFileSilent(CMD_URI)
+          resolve({ ok: false, seq: targetSeq, code: -1, error: 'hidden' })
+          return
+        }
         readTextFile(STATUS_URI)
           .then((raw) => {
             const st = safeJsonParse(raw)
@@ -159,7 +192,7 @@ export class O65mCoreClient {
 
   /** Probe whether Canopus o65m_core is active and responding. */
   probe() {
-    return this._sendCmd({ op: 'probe' }, 3000)
+    return this._sendCmd({ op: 'probe' })
   }
 
   /**
@@ -195,7 +228,7 @@ export class O65mCoreClient {
 
   /** Trigger a native 60 FPS VelaMotion VG-Lite vector morph overlay. */
   triggerMotionDemo(mode = 'pill') {
-    return this._sendCmd({ op: 'motion_demo', mode: String(mode || 'pill') }, 3500)
+    return this._sendCmd({ op: 'motion_demo', mode: String(mode || 'pill') })
   }
 
   /** Show an immediate Watch HyperIsland 2.0 notification pill/card. */
@@ -376,11 +409,13 @@ export class O65mCoreClient {
     stopUri = '',
     stopParams = null
   }) {
+    const lifetime = Math.max(30, Math.min(1800, Math.floor(ttlSec || 600)))
     const payload = {
       op: 'bg_lease',
       id,
       mode,
-      ttlSec: Math.max(30, Math.min(1800, Math.floor(ttlSec || 600))),
+      ttlSec: lifetime,
+      endAt: Math.floor(Date.now() / 1000) + lifetime,
       reason,
       title,
       body,
@@ -412,15 +447,17 @@ export class O65mCoreClient {
     const snap = {
       savedAt: nowSec,
       expiresAt: nowSec + Math.max(60, Math.floor(ttlSec || 1800)),
+      pinId: pinIsland && title ? id : '',
       uri,
       state: (state && typeof state === 'object') ? state : {}
     }
     try {
-      await writeTextFile(TOMBSTONE_URI, JSON.stringify(snap))
+      await withSnapshot(() => writeTextFile(TOMBSTONE_URI, JSON.stringify(snap)))
       if (pinIsland && title) {
         await this.requestBackground({
           id,
           mode: 'tombstone',
+          ttlSec: snap.expiresAt - nowSec,
           title,
           body,
           accentRgb,
@@ -435,18 +472,21 @@ export class O65mCoreClient {
   }
 
   /** Restore soft-tombstone state snapshot if present and not expired. */
-  async restoreTombstone({ consume = false } = {}) {
+  restoreTombstone(options = {}) {
+    return withSnapshot(() => this._readSnapshot(options))
+  }
+
+  async _readSnapshot({ consume = false } = {}) {
     try {
       const raw = await readTextFile(TOMBSTONE_URI)
       const snap = safeJsonParse(raw)
       if (!snap || typeof snap !== 'object') return null
       const nowSec = Math.floor(Date.now() / 1000)
-      if (snap.expiresAt && nowSec > Number(snap.expiresAt)) {
-        await deleteFileSilent(TOMBSTONE_URI)
-        return null
-      }
-      if (consume) {
-        await deleteFileSilent(TOMBSTONE_URI)
+      const valid = Number.isInteger(snap.savedAt) && Number.isInteger(snap.expiresAt) &&
+        snap.savedAt <= nowSec && nowSec < snap.expiresAt && snap.state && typeof snap.state === 'object'
+      if (consume || !valid) {
+        if (snap.pinId && snap.pinId !== '*' && typeof snap.pinId === 'string') this.cancelNotify(snap.pinId)
+        if (!(await deleteFileSilent(TOMBSTONE_URI)) || !valid) return null
       }
       return snap
     } catch (e) {
@@ -456,25 +496,27 @@ export class O65mCoreClient {
 
   /** Clear saved soft-tombstone snapshot. */
   async clearTombstone() {
-    await deleteFileSilent(TOMBSTONE_URI)
+    await withSnapshot(() => deleteFileSilent(TOMBSTONE_URI))
   }
 
   /**
    * Call inside onShow() of the entry page.
    * Consumes notify_action.json written by o65m_core when the user taps a pill.
    */
-  async consumePendingAction(router, { maxAgeSec = 15 } = {}) {
+  async consumePendingAction(router, { maxAgeSec = 15, currentUri = 'pages/index', routes = null } = {}) {
+    if (consumingAction) return null
+    consumingAction = true
     try {
       const raw = await readTextFile(ACTION_URI)
       const act = safeJsonParse(raw)
-      if (!act) return null
-      await deleteFileSilent(ACTION_URI)
+      if (!act || !(await deleteFileSilent(ACTION_URI))) return null
 
       const nowSec = Math.floor(Date.now() / 1000)
-      if (act.clickedAt && Math.abs(nowSec - Number(act.clickedAt)) > maxAgeSec) {
+      if (!Number.isInteger(act.clickedAt) || Math.abs(nowSec - act.clickedAt) > maxAgeSec ||
+          (routes && act.uri && routes.indexOf(act.uri) < 0)) {
         return null
       }
-      if (act.uri && router && typeof router.push === 'function') {
+      if (act.uri && act.uri !== currentUri && router && typeof router.push === 'function') {
         router.push({
           uri: String(act.uri),
           params: (act.params && typeof act.params === 'object') ? act.params : {}
@@ -483,6 +525,8 @@ export class O65mCoreClient {
       return act
     } catch (e) {
       return null
+    } finally {
+      consumingAction = false
     }
   }
 }

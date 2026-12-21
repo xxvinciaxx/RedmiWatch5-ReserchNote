@@ -197,6 +197,11 @@ export default {
     cmdCheckTimer: null,
     glassBgUri: '',
     islandLiveActive: false,
+    pageVisible: false,
+    hostEdited: false,
+    sleepPending: false,
+    leaseRequested: false,
+    leaseUntil: 0,
   },
 
   onInit() {
@@ -204,18 +209,15 @@ export default {
   },
 
   onShow() {
-    o65mCore.consumePendingAction(router).then((act) => {
-      if (act && act.params && act.params.cmd === 'sleep') {
-        writeTextFileAsync(CMD_URI, 'sleep\n').catch(() => {})
-        this.islandLiveActive = false
-        o65mCore.endLive('dbg_conn')
-        this.statusMsg = '已通过超级岛浮窗停止后台连接'
-      }
-    })
-    o65mCore.restoreTombstone({ consume: false }).then((snap) => {
-      if (snap && snap.state && typeof snap.state.oct4 === 'number' && !this.isAwake) {
-        this.oct3 = snap.state.oct3
-        this.oct4 = snap.state.oct4
+    this.pageVisible = true
+    o65mCore.restoreTombstone({ consume: true }).then((snap) => {
+      const state = snap && snap.state
+      if (this.pageVisible && state && !this.isAwake && !this.hostEdited &&
+          Number.isInteger(state.oct3) && state.oct3 >= 0 && state.oct3 <= 255 &&
+          Number.isInteger(state.oct4) && state.oct4 >= 1 && state.oct4 <= 254) {
+        this.oct3 = state.oct3
+        this.oct4 = state.oct4
+        this.hostEdited = true
       }
     })
     this.refreshGlassBg()
@@ -223,7 +225,25 @@ export default {
     this.startStatusPolling()
   },
 
+  async handleIslandAction() {
+    const act = await o65mCore.consumePendingAction(router, { routes: ['pages/index'] })
+    if (!act || act.id !== 'dbg_conn' || act.action !== 'secondary' ||
+        !act.params || act.params.cmd !== 'sleep') return
+    try {
+      await writeTextFileAsync(CMD_URI, 'sleep\n')
+      this.sleepPending = true
+      this.islandLiveActive = false
+      this.statusMsg = '已请求休眠，等待调试桥确认'
+      if (this.pageVisible) this.scheduleCmdAckCheck()
+    } catch (e) {
+      this.statusMsg = '休眠指令写入失败，请重试'
+    }
+  },
+
   onHide() {
+    this.pageVisible = false
+    o65mCore.cancelPageEffects()
+    this.stopStatusPolling()
     o65mCore.saveTombstone(
       { oct3: this.oct3, oct4: this.oct4, isAwake: this.isAwake },
       { ttlSec: 1800, pinIsland: false }
@@ -238,11 +258,8 @@ export default {
     })
   },
 
-  onHide() {
-    this.stopStatusPolling()
-  },
-
   onDestroy() {
+    this.pageVisible = false
     this.stopStatusPolling()
   },
 
@@ -268,7 +285,7 @@ export default {
     storage.get({
       key: HOST_KEY,
       success: (val) => {
-        if (!val) return
+        if (!val || this.hostEdited) return
         try {
           const obj = JSON.parse(val)
           if (obj && Number.isInteger(obj.oct3) && obj.oct3 >= 0 && obj.oct3 <= 255) {
@@ -297,6 +314,7 @@ export default {
 
   stepOctet(delta) {
     if (this.isBusy) return
+    this.hostEdited = true
     if (this.editOct === 3) {
       let next = (this.oct3 + delta) % 256
       if (next < 0) next += 256
@@ -322,16 +340,32 @@ export default {
   },
 
   async checkAgentStatus() {
+    if (!this.pageVisible) return
+    await this.handleIslandAction()
     const txt = await readTextFileAsync(STATUS_URI)
+    if (!this.pageVisible) return
     const parsed = parseDebugStatus(txt || '')
     this.agentState = parsed.state
     this.stateLabel = formatDebugStateLabel(parsed.state)
     this.isAwake = parsed.state === 'connecting' || parsed.state === 'connected'
+    if (this.sleepPending && parsed.state !== 'standby') {
+      this.statusMsg = '已请求休眠，等待调试桥确认'
+      return
+    }
+    if (parsed.state !== 'connected' && parsed.state !== 'unknown') {
+      if (this.islandLiveActive) o65mCore.endLive('dbg_conn')
+      this.islandLiveActive = false
+      this.leaseRequested = false
+      this.sleepPending = false
+    }
     if (parsed.state === 'connected') {
       const targetStr = parsed.target || formatDefaultTarget(this.oct3, this.oct4, DEBUG_TCP_PORT)
       this.statusMsg = `已连向 ${targetStr}`
-      if (!this.islandLiveActive) {
-        this.islandLiveActive = true
+      if (Date.now() >= this.leaseUntil) this.islandLiveActive = false
+      if (!this.leaseRequested) {
+        this.leaseRequested = true
+        this.leaseUntil = Date.now() + 600000
+        const until = this.leaseUntil
         o65mCore.requestBackground({
           id: 'dbg_conn',
           mode: 'lease',
@@ -342,9 +376,13 @@ export default {
           accentRgb: 0x34D399,
           uri: 'pages/index',
           primaryLabel: '打开桥接',
-          secondaryLabel: '结束后台',
+          secondaryLabel: '请求休眠',
           stopUri: 'pages/index',
           stopParams: { cmd: 'sleep' }
+        }).then((res) => {
+          if (this.leaseUntil !== until) return
+          this.islandLiveActive = Boolean(res && res.ok && this.leaseRequested && !this.sleepPending)
+          if (res && res.ok && !this.islandLiveActive) o65mCore.endLive('dbg_conn')
         })
       }
     } else if (parsed.state === 'connecting') {
@@ -354,10 +392,6 @@ export default {
           : `正在连接 ${parsed.target || formatDefaultTarget(this.oct3, this.oct4, DEBUG_TCP_PORT)}…`
     } else if (parsed.state === 'standby') {
       this.statusMsg = '休眠待命中（零蓝牙唤醒），点上方按钮随时唤醒'
-      if (this.islandLiveActive) {
-        this.islandLiveActive = false
-        o65mCore.endLive('dbg_conn')
-      }
     }
   },
 
@@ -403,6 +437,7 @@ export default {
       const noAgent = this.agentState === 'unknown'
       if (this.isAwake) {
         await writeTextFileAsync(CMD_URI, 'sleep\n')
+        this.sleepPending = true
         this.statusMsg = '已发送休眠指令（活跃会话断开后生效）'
         if (this.islandLiveActive) {
           this.islandLiveActive = false
@@ -496,6 +531,7 @@ export default {
       await deleteFileAsync('internal://files/debug_target.txt')
       await deleteFileAsync(AUTO_URI)
       this.autoConnect = false
+      this.sleepPending = true
       this.statusMsg = '已停用开机自启并请求休眠'
       if (this.islandLiveActive) {
         this.islandLiveActive = false

@@ -170,9 +170,9 @@ cargo run -p canopus-cli -- package --manifest modules/sleep-h4-o65m/Canopus.tom
 - [port_q65_assets.py](../scripts/port_q65_assets.py) 的 `--patch-egmi` 为 `oxygen.res` 显式映射测量与提醒资源。按循环相位从 50 帧中选择 26 帧，等比缩放至 240×240 黑色画布，保留原有文件键和压缩方式。两张提醒图按原尺寸转码。缺少所需资源或尺寸不符时整组跳过，检查返回的 `spo2_replaced` 是否为 28。动画节奏、读数及上传由原厂应用负责。
 - 设备验收需检查测量页文字是否遮挡波形、循环衔接、压力卡片裁切、呼吸阶段切换、胶囊快速反向与退出重开。绘制统计只包含 GPU 清屏、路径提交和等待完成的时间。屏幕呈现帧率、功耗和稳定性需在手表上另测。
 
-## QuickApp 接入 `o65m_core` 统一 SDK（`v1.3.2+` 参考样例）
+## QuickApp 接入 `o65m_core` 统一 SDK（`v1.4.0+` 参考样例）
 
-自 `o65m_core v1.3.2` 起，快应用可通过单一沙箱通道（`internal://files/notify_cmd.json` → `notify_status.json`）直接调用全部三大原生引擎，无需申请额外权限或触碰 `/tmp`：
+自 `o65m_core v1.4.0` 起，快应用可通过单一沙箱通道（`internal://files/notify_cmd.json` → `notify_status.json`）直接调用全部三大原生引擎，无需申请额外权限或触碰 `/tmp`：
 
 - **统一 SDK 源文件**：`canopus/modules/o65m-core-o65m/quickapp_sdk/o65m_core_sdk.js`（直接复制到快应用 `src/common/` 即可；未安装 `o65m_core` 时所有接口自动优雅降级为 `{ ok: false }`，不抛异常）。
 - **新增原生 IPC 指令**：
@@ -181,9 +181,9 @@ cargo run -p canopus-cli -- package --manifest modules/sleep-h4-o65m/Canopus.tom
   - 超级岛 2.0 & 通知：`showIsland()`、`scheduleNotify()`、`startLiveCountdown()`、`startLiveStopwatch()`、`updateLive()`、`endLive()`、`consumePendingAction(router)`。
 - **三个官方参考样例**：
   - **模块商店**（`canopus_store`）：实时液态玻璃底图 + 安装完成/失败超级岛通知跳回 + 设置页「液态玻璃 / VG 动效 / 超级岛」三合一开发者交互演示。
-  - **调试桥**（`debug_quickapp`）：实时液态玻璃底图 + 调试连接 `startLiveStopwatch` 正计时常驻胶囊（断开/休眠自动 `endLive`）+ 更新完成超级岛通知。
-  - **HRV 监测**（`hrv_quickapp`）：实时液态玻璃底图 + 60 秒静息测量 `startLiveCountdown` 倒计时胶囊 + 测量完成 RMSSD/心率超级岛通知直达 `pages/history`。
-- **超时传输包自动回收（`core_mass_gc.inc.c`）**：开机激活 60 秒后仅清理 `/data/mass/tmp/`、`/data/mass/` 根目录普通文件及商店 `stage/` 中超过 6 小时且时间戳与系统 RTC 均 `>= 2026-01-01 UTC` 的残留文件（跳过 `silent_ota/` 等所有子目录；紧急开关 `/data/no_mass_gc`）。
+  - **调试桥**（`debug_quickapp`）：实时液态玻璃底图 + 调试连接使用 `lease` 展示状态，断开或休眠时撤销+ 更新完成超级岛通知。
+  - **HRV 监测**（`hrv_quickapp`）：实时液态玻璃底图 + 手动静息采集确认启动后申请 `hosted` 倒计时胶囊 + 测量完成 RMSSD/心率超级岛通知直达 `pages/history`。
+- **超时传输包自动回收（`core_mass_gc.inc.c`）**：累计 60 秒前台计时后，按 `CLOCK_REALTIME` 检查至少 6 小时未更新的文件。仅处理 `/data/mass/tmp/` 内普通文件、`/data/mass/` 根目录的 `.tmp` 和 `.part`、无待处理安装指令的商店 `stage/*.canopus`。跳过子目录、隐藏文件和 2026 年前的无效时间戳，删除前复核大小和修改时间。每个 tick 最多扫描一个目录，动效播放期间延后清理。`/data/no_mass_gc` 可禁用清理。
 
 #### 超级岛 2.0 交互浮窗与分层后台资源申请指南（`o65m_core >= 1.4.0`）
 
@@ -191,7 +191,14 @@ cargo run -p canopus-cli -- package --manifest modules/sleep-h4-o65m/Canopus.tom
 
 | 业务场景 | 推荐模式 / SDK 接口 | 功耗与策略 | 参考样例 |
 | --- | --- | --- | --- |
-| 保留浏览进度、退后台零耗电 | **软墓碑** `saveTombstone()` + `restoreTombstone()`（可选 `pinIsland: true`） | **0 后台定时器 / 0 内存占用** | `canopus_store`（`pages/index/index.ux`） |
+| 保留浏览进度、退后台零耗电 | **软墓碑** `saveTombstone()` + `restoreTombstone()`（可选 `pinIsland: true`） | 快照存盘，恢复入口按 TTL 撤销 | `canopus_store`（`pages/index/index.ux`） |
 | 倒计时、提醒、进度追踪 | **托管后台** `requestBackground({ mode: 'hosted', ttlSec })` | 由 `o65m_core` 统一托管（全局 16 槽位 / 单包 4 槽位），快应用可立即退出 | `hrv_quickapp`（60 秒静息测量） |
-| 短时会话、调试桥、传输同步 | **限时租约** `requestBackground({ mode: 'lease', ttlSec: 30..1800 })` | 强制超时自动回收 + 超级岛可见「结束后台」按钮；视频/重度播放器包名硬拦截（`err=6`） | `debug_quickapp`（10 分钟连接租约） |
+| 短时会话、调试桥、传输同步 | **限时租约** `requestBackground({ mode: 'lease', ttlSec: 30..1800 })` | 计时到期仅回收展示槽，视频播放器包名限制（`err=6`） | `debug_quickapp`（10 分钟状态展示） |
 | 不打断当前前台的快捷状态与操作 | **交互浮窗** `showMiniWindow({ progress, primaryLabel, secondaryLabel })` | 渲染于 `lv_layer_top()`，支持进度条、双操作键与右上 `×`，点击回调通过 `notify_action.json` 精准路由 | 三款快应用及商店设置页演示按钮 |
+
+### 交互回归检查
+
+- 单文件 IPC 每 8 个 500 ms 前台 tick 扫描一次。SDK 按序等 ACK，短时展示命令携带过期时间。页面隐藏时调用 `cancelPageEffects()` 取消排队中的玻璃、动效和探测请求，保留托管任务。所有应用的 SDK 副本需与模块目录源文件同步。
+- `bg_lease` 不申请系统保活，也无法强制结束进程。仅 `hosted` 倒计时跨重启恢复，`lease` 随模块退出释放。副按钮取消计时后写入动作文件，由应用处理业务命令。计时结束不能证明业务已完成。
+- 在手表上交叉检查来电、系统通知、媒体切歌替换浮窗，检查 × 与副按钮命中区域、返回栈、熄屏后再次抬腕、安装途中切后台、手动采集冷启动停止与调试桥休眠确认。主机测试不覆盖固件触摸事件与真实功耗。
+- 仅在合并 `breath.res` 动画时启用 `deduplicate=True`。对其他应用全局去重会改变 ROMFS 中后续文件的偏移，放大按位置计算的 OTA 差分。新版 Lab 的 `breath.res` 随 ROM 分发。Pages 仍向旧设备提供同一份资源的兼容下载，不要从新版 ROM 删除该文件。

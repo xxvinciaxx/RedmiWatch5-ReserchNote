@@ -85,6 +85,7 @@ export default {
     releaseTag: '',
     loading: false,
     busyId: '',
+    awaitingResult: false,
     bridgeOnline: false,
     statusMsg: '',
     installedMap: {},
@@ -94,13 +95,19 @@ export default {
     probeTimer: null,
     probedOnce: false,
     glassBgUri: '',
+    pageVisible: false,
   },
 
   onShow() {
-    o65mCore.consumePendingAction(router)
+    this.pageVisible = true
+    o65mCore.consumePendingAction(router, { routes: ['pages/index', 'pages/settings'] })
     o65mCore.restoreTombstone({ consume: true }).then((snap) => {
-      if (snap && snap.state && snap.state.statusMsg && !this.statusMsg) {
-        this.statusMsg = snap.state.statusMsg
+      if (!this.pageVisible || !snap || !snap.state) return
+      if (!this.statusMsg && !this.busyId && snap.state.statusMsg) this.statusMsg = snap.state.statusMsg
+      if (snap.state.busyId && !this.busyId) {
+        this.busyId = snap.state.busyId
+        this.awaitingResult = true
+        if (this.modules.length) readStoreStatus((st) => this.recoverBusyState(st))
       }
     })
     this.refreshGlassBg()
@@ -130,11 +137,8 @@ export default {
     })
   },
 
-  onHide() {
-    this.stopBridgePoll()
-  },
-
   onDestroy() {
+    this.pageVisible = false
     this.stopBridgePoll()
   },
 
@@ -182,11 +186,11 @@ export default {
   },
 
   maybeProbeBridge() {
-    if (!this.bridgeOnline || this.busyId || this.probedOnce || !this.modules.length) return
+    if (!this.pageVisible || !this.bridgeOnline || this.busyId || this.probedOnce || !this.modules.length) return
     this.probedOnce = true
     const ids = this.modules.map((m) => m.id)
     sendProbeInstalled(ids, (ok) => {
-      if (!ok) return
+      if (!ok || !this.pageVisible) return
       if (this.probeTimer) clearTimeout(this.probeTimer)
       this.probeTimer = setTimeout(() => {
         this.probeTimer = null
@@ -210,6 +214,9 @@ export default {
         installedLabel: this.formatInstalledLabel(ver),
       })
     })
+    if (this.awaitingResult && this.busyId && this.pageVisible && !this.pollTimer) {
+      readStoreStatus((st) => this.recoverBusyState(st))
+    }
   },
 
   refreshInstalledFlags() {
@@ -257,9 +264,10 @@ export default {
   },
 
   recoverBusyState(st) {
-    if (!this.busyId) return
+    if (!this.pageVisible || !this.awaitingResult || !this.busyId || this.pollTimer) return
     const item = this.modules.find((m) => m.id === this.busyId)
     if (!item) {
+      this.awaitingResult = false
       this.busyId = ''
       return
     }
@@ -274,6 +282,7 @@ export default {
 
   finishBridgeResult(item, st) {
     this.stopBridgePoll()
+    this.awaitingResult = false
     this.busyId = ''
     this.refreshInstalledFlags()
     if (st.last_ok) {
@@ -295,7 +304,7 @@ export default {
         accentRgb: st.last_rc === 8 ? 0xF59E0B : 0x34D399,
         durationMs: 8000,
         persistent: false,
-        expanded: true,
+        expanded: false,
         primaryLabel: '查看商店',
         primaryUri: 'pages/index',
         secondaryLabel: '设置',
@@ -315,11 +324,14 @@ export default {
   },
 
   waitForBridgeResult(item) {
+    this.awaitingResult = true
     this.stopBridgePoll()
+    if (!this.pageVisible) return
     let tries = 0
-    this.pollTimer = setInterval(() => {
+    const timer = setInterval(() => {
       tries += 1
       readStoreStatus((st) => {
+        if (!this.pageVisible || timer !== this.pollTimer) return
         this.applyStatus(st)
         if (st && st.last_id === item.id && st.last_ver === item.version) {
           this.finishBridgeResult(item, st)
@@ -327,16 +339,19 @@ export default {
         }
         if (tries >= 10) {
           this.stopBridgePoll()
+          this.awaitingResult = false
           this.busyId = ''
           this.statusMsg = `${item.title} 已校验暂存（等待桥接器处理）`
         }
       })
     }, 1000)
+    this.pollTimer = timer
   },
 
   installModule(item) {
     if (!item || this.busyId) return
 
+    this.awaitingResult = false
     this.busyId = item.id
     this.statusMsg = `${item.title}: 准备下载...`
 
@@ -350,7 +365,10 @@ export default {
       (res) => {
         if (res && res.ok) {
           this.stagedIds = Object.assign({}, this.stagedIds, { [item.id]: true })
-          if (this.bridgeOnline) {
+          if (!res.cmdWritten) {
+            this.busyId = ''
+            this.statusMsg = item.title + ' 已校验暂存，但安装指令写入失败，请重试'
+          } else if (this.bridgeOnline) {
             this.statusMsg = `${item.title} 校验通过，正在安装激活...`
             this.waitForBridgeResult(item)
           } else {
@@ -369,14 +387,18 @@ export default {
   },
 
   onHide() {
+    this.pageVisible = false
+    o65mCore.cancelPageEffects()
+    const busyId = this.awaitingResult ? this.busyId : ''
+    this.stopBridgePoll()
     o65mCore.saveTombstone(
-      { statusMsg: this.statusMsg, installingId: this.installingId || '' },
+      { statusMsg: this.statusMsg, busyId },
       {
         ttlSec: 1800,
-        pinIsland: Boolean(this.installingId),
+        pinIsland: Boolean(busyId),
         id: 'store_tombstone',
         title: '模块商店',
-        body: '后台安装中 · 点击恢复现场',
+        body: '点击查看安装结果',
         accentRgb: 0x38BDF8,
         uri: 'pages/index'
       }
@@ -386,7 +408,7 @@ export default {
   refreshGlassBg() {
     o65mCore.captureGlass({ out: 'store_glass.png', w: 108, h: 128, r: 6, tint: '1AFFFFFF' }).then((res) => {
       if (res && res.ok && res.uri) {
-        this.glassBgUri = res.uri
+        if (this.pageVisible) this.glassBgUri = res.uri
       }
     })
   },

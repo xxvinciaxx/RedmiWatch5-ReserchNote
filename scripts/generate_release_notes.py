@@ -454,7 +454,7 @@ def render_release_notes(
 | :--- | :--- | :--- | :--- |
 | `3.110.078_o65m_os4.zip` | `3.110.078_o65m_os4_code_slim.zip` | 原厂调频 / 无调试后门 / RIL 日志完整保留 | **首选日常版（90% 用户推荐）**：最稳最省电 |
 | `3.110.078_o65m_os4_private.zip` | `3.110.078_o65m_os4_private_code_slim.zip` | `ui_boost` 500MHz 动态升频 + `boot.sh` 调试钩子 + 骑行心率广播 | **极客 / 开发者定制版**：追求更流畅与调试能力 |
-| `3.110.078_o65m_os4_lab.zip` | `3.110.078_o65m_os4_lab_code_slim.zip` | 8ms 触控轮询 + 255KB 字体缓存 + 激进遥测裁剪 + 外置 `breath.res` + 829 枚零解压热图标 | **⚠️ 高危实验版（仅作者自测，普通用户切勿刷入！）** |
+| `3.110.078_o65m_os4_lab.zip` | `3.110.078_o65m_os4_lab_code_slim.zip` | 8ms 触控轮询 + 255KB 字体缓存 + 激进遥测裁剪 + 内置精简 `breath.res` + 829 枚零解压热图标 | **⚠️ 高危实验版（仅作者自测，普通用户切勿刷入！）** |
 
 #### 2. Canopus 模块商店（推荐：表端一键下载、校验并安装插件）
 
@@ -470,7 +470,7 @@ def render_release_notes(
 - `video_player-{v.get('video_player', '?')}.canopus`：**硬件视频播放器与快应用播放服务**（Hantro x170 硬解 + VG-Lite + File IPC）
 - `cpu_freq-{v.get('cpu_freq', '?')}.canopus`：**CPU 频率控制**（`200 / 250 / 333.3 / 500 MHz` + `动态 / 常驻`）
 - `scrollbar-{v.get('scrollbar', '?')}.canopus`：**原生滚动条增强**
-- `ext_res-{v.get('ext_res', '?')}.canopus`：**外部资源加载器**（配合 `os4_lab` 外置 `breath.res`）
+- `ext_res-{v.get('ext_res', '?')}.canopus`：**外部资源加载器**（仅兼容旧版 `os4_lab` 外置 `breath.res`）
 - `rec_export-{v.get('rec_export', '?')}.canopus`：**录音机高速导出服务**（`bt-net` 100–150 KB/s 直推 `rec_export_server/rec_server.py`）
 - `sleep_h4-{v.get('sleep_h4', '?')}.canopus`：**HyperOS 4 睡眠（前端测试）**
 - `pressure_h4-{v.get('pressure_h4', '?')}.canopus`：**HyperOS 4 压力（前端测试）**
@@ -498,14 +498,14 @@ docker pull ghcr.io/xxvinciaxx/redmiwatch5-hrv-server:latest
 All 3 variants include HyperOS 4 hybrid assets, built-in low-power HRV, full GNSS/GPS fixes, Canopus plugin runtime, and debloating (pure OS 3 builds and redundant `_slim`/`_ddelta` zips are retired):
 - `3.110.078_o65m_os4.zip` + `3.110.078_o65m_os4_code_slim.zip` — Primary daily driver (stock CPU frequency, no debug hook, best eSIM/battery stability)
 - `3.110.078_o65m_os4_private.zip` + `3.110.078_o65m_os4_private_code_slim.zip` — Power-user build (`ui_boost` 500MHz, `boot.sh` debug hook, cycling HR broadcast)
-- `3.110.078_o65m_os4_lab.zip` + `3.110.078_o65m_os4_lab_code_slim.zip` — Experimental lab build (8ms touch poll, 255KB FT cache, aggressive telemetry removal, externalized `breath.res`; author self-test only)
+- `3.110.078_o65m_os4_lab.zip` + `3.110.078_o65m_os4_lab_code_slim.zip` — Experimental lab build (8ms touch poll, 255KB FT cache, aggressive telemetry removal, built-in compact `breath.res`; author self-test only)
 
 ### Canopus Modules Included
 - `o65m_core-{v.get('o65m_core', '?')}.canopus` — Unified HyperOS 4 core engine (Q12 frosted glass, VelaMotion 60 FPS, QuickApp notify bridge, HRV reader; `vglite_demo` retired)
 - `video_player-{v.get('video_player', '?')}.canopus` — H.264/AAC hardware video player & QuickApp File IPC service
 - `cpu_freq-{v.get('cpu_freq', '?')}.canopus` — CPU frequency & DVFS policy controller (`200/250/333.3/500 MHz`)
 - `scrollbar-{v.get('scrollbar', '?')}.canopus` — Native LVGL scrollbar enhancer
-- `ext_res-{v.get('ext_res', '?')}.canopus` — External EGMI resource loader (`breath.res`)
+- `ext_res-{v.get('ext_res', '?')}.canopus` — Legacy Lab only, external EGMI resource loader (`breath.res`)
 - `rec_export-{v.get('rec_export', '?')}.canopus` — High-speed stock voice recording exporter (`bt-net` HTTP PUT)
 - `sleep_h4-{v.get('sleep_h4', '?')}.canopus` — HyperOS 4 Sleep frontend (preview)
 - `pressure_h4-{v.get('pressure_h4', '?')}.canopus` — HyperOS 4 Pressure frontend (preview)

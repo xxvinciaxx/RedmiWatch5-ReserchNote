@@ -1,6 +1,7 @@
 """Native motion math, generated assets, and resource-only SpO2 migration."""
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -52,6 +53,26 @@ class TestMotion(unittest.TestCase):
                             "-Werror", "-Wno-unused-function", "-I", str(MOTION),
                             str(ROOT / "scripts/test_motion_native.c"), "-lm", "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
+
+
+class TestBreathing(unittest.TestCase):
+    def test_crop_and_dedup(self):
+        from scripts import egmi_res_tool as res
+        header = struct.pack("<BBHHHHH", 25, 10, 0, 4, 4, 5, 0)
+        raw = header + bytes(1024) + bytes(range(20))
+        frame = res._crop_lvgl_v9_i8_rle_center(raw, 2, 2)
+        self.assertEqual(res.lv_rle_decompress(frame[24:])[1024:], bytes([6, 7, 11, 12, 0]))
+        self.assertEqual(res._crop_lvgl_v9_i8_rle_center(frame, 2, 2), frame)
+        for broken in (frame[:-1], raw[:-1], header[:6]):
+            with self.assertRaises(ValueError):
+                res._crop_lvgl_v9_i8_rle_center(broken, 2, 2)
+        entries = {2: frame, 1: raw, 3: frame}
+        original = res.build_egmi_res(101, entries)
+        self.assertEqual(len(original), 16 + 3 * 12 + 2 * len(frame) + len(raw))
+        self.assertEqual(res.parse_egmi_res(original), (101, entries))
+        pack = res.build_egmi_res(101, entries, deduplicate=True)
+        self.assertEqual(len(pack), 16 + 3 * 12 + len(frame) + len(raw))
+        self.assertEqual(res.parse_egmi_res(pack), (101, entries))
 
 
 class TestOxygen(unittest.TestCase):

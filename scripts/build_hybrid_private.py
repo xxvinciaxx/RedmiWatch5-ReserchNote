@@ -222,7 +222,7 @@ def main() -> int:
     parser.add_argument(
         "--export-external-dir",
         type=Path,
-        help="Optional legacy directory if externalizing .res files (unused by default since breath.res is built in)",
+        help="Optional Pages compatibility copy for older Lab builds, keeps breath.res in ROM",
     )
     args = parser.parse_args()
 
@@ -302,6 +302,8 @@ def main() -> int:
             # Preserve q65's Redmi Watch 7 HyperOS 4 activities.res launcher.bin icon
             # and consolidate breath.res into a compact deduplicated ~3 MiB OS 4 animation.
             egmi_cmd.extend(["--skip-app-res", "activities.res", "--consolidate-breath-os4"])
+            if args.export_external_dir:
+                egmi_cmd.extend(["--export-external-dir", str(args.export_external_dir)])
         if args.uncompress_widgets:
             egmi_cmd.append("--uncompress-widgets")
         else:

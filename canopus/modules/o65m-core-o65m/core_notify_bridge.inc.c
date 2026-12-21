@@ -84,7 +84,8 @@ enum {
     NB_KIND_SCHEDULE  = 1u,
     NB_KIND_LIVE_DOWN = 2u,
     NB_KIND_LIVE_UP   = 3u,
-    NB_KIND_LIVE_TEXT = 4u
+    NB_KIND_LIVE_TEXT = 4u,
+    NB_KIND_LEASE     = 5u
 };
 
 enum {
@@ -130,6 +131,9 @@ typedef struct {
     int32_t        active_pill_id;
     int32_t        active_pill_task_idx;
     uint8_t        pill_is_live;
+    uint32_t       pill_open_ms;
+    uint32_t       pill_timeout_ms;
+    uint8_t        persist_dirty;
     nb_task_t      tasks[NB_MAX_TASKS];
     nb_pkg_state_t pkgs[NB_MAX_PKG_TRACK];
     /* Snapshot of last displayed pill target for tap-to-launch */
@@ -409,6 +413,7 @@ static int nb_json_get_i64(const char *json, const char *key, int64_t *out)
     if (*v == '-') { neg = 1; v++; }
     if (*v < '0' || *v > '9') return 0;
     while (*v >= '0' && *v <= '9') {
+        if (acc > INT64_MAX / 10 || (acc == INT64_MAX / 10 && *v > '7')) return 0;
         acc = acc * 10 + (*v - '0');
         v++;
     }
@@ -491,34 +496,53 @@ static int32_t nb_write_file(const char *path, const char *data, uint32_t len)
  * -------------------------------------------------------------------------- */
 static const o65m_mvg_api_v1_t *nb_discover_mvg(void)
 {
-    return &s_mvg_api_v1;
+    return g_core.conflict_mvg ? 0 : &s_mvg_api_v1;
 }
 
 /* --------------------------------------------------------------------------
  * Tap-to-launch QuickApp route handoff (UI thread)
  * -------------------------------------------------------------------------- */
+static int nb_persist_save(void);
+
+static void nb_forget_pill(void)
+{
+    g_nb.active_pill_id = -1;
+    g_nb.active_pill_task_idx = -1;
+    g_nb.pill_is_live = 0u;
+    g_nb.pill_timeout_ms = 0u;
+}
+
+static void nb_dismiss_active(void)
+{
+    const o65m_mvg_api_v1_t *mvg = nb_discover_mvg();
+    if (g_nb.active_pill_id > 0 && o65m_mvg_has_pill_ex(mvg))
+        (void)mvg->dismiss_pill((uint32_t)g_nb.active_pill_id);
+    nb_forget_pill();
+}
+
 static void nb_on_pill_event(uint32_t pill_id, uint32_t event, void *user_data)
 {
     uint32_t pos = 0u;
     (void)user_data;
 
     int32_t prev_task_idx = g_nb.active_pill_task_idx;
-    if ((int32_t)pill_id == g_nb.active_pill_id) {
-        g_nb.active_pill_id = -1;
-        g_nb.active_pill_task_idx = -1;
-        g_nb.pill_is_live = 0u;
-    }
-    if (event != O65M_MVG_PILL_EV_TAP && event != MVG_PILL_EV_SECONDARY) return;
+    if (g_nb.active_pill_id <= 0 || pill_id != (uint32_t)g_nb.active_pill_id) return;
+    nb_forget_pill();
+    if (event != O65M_MVG_PILL_EV_TAP && event != O65M_MVG_PILL_EV_SECONDARY) return;
     if (g_nb.tap_pkg[0] == '\0' || nb_streq(g_nb.tap_pkg, "global")) return;
 
     {
-        const char *use_uri = (event == MVG_PILL_EV_SECONDARY) ? g_nb.tap_sec_uri : g_nb.tap_uri;
-        const char *use_params = (event == MVG_PILL_EV_SECONDARY) ? g_nb.tap_sec_params : g_nb.tap_params;
-        const char *btn_name = (event == MVG_PILL_EV_SECONDARY) ? "secondary" : "primary";
+        const char *use_uri = (event == O65M_MVG_PILL_EV_SECONDARY) ? g_nb.tap_sec_uri : g_nb.tap_uri;
+        const char *use_params = (event == O65M_MVG_PILL_EV_SECONDARY) ? g_nb.tap_sec_params : g_nb.tap_params;
+        const char *btn_name = (event == O65M_MVG_PILL_EV_SECONDARY) ? "secondary" : "primary";
 
-        if (event == MVG_PILL_EV_SECONDARY && g_nb.tap_sec_cancel_task &&
+        if (event == O65M_MVG_PILL_EV_SECONDARY && g_nb.tap_sec_cancel_task &&
             prev_task_idx >= 0 && (uint32_t)prev_task_idx < NB_MAX_TASKS) {
-            g_nb.tasks[prev_task_idx].in_use = 0u;
+            nb_task_t *task = &g_nb.tasks[prev_task_idx];
+            if (!task->in_use || !nb_streq(task->pkg, g_nb.tap_pkg) ||
+                !nb_streq(task->id, g_nb.tap_id)) return;
+            task->in_use = 0u;
+            g_nb.persist_dirty = (nb_persist_save() != NB_ERR_OK);
         }
 
         g_nb.tap_count++;
@@ -546,7 +570,7 @@ static void nb_on_pill_event(uint32_t pill_id, uint32_t event, void *user_data)
         pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), ",\"clickedAt\":");
         pos = nb_append_i64(s_out_buf, pos, sizeof(s_out_buf), nb_realtime_sec());
         pos = nb_append_str(s_out_buf, pos, sizeof(s_out_buf), "}\n");
-        (void)nb_write_file(s_path_buf, s_out_buf, pos);
+        if (nb_write_file(s_path_buf, s_out_buf, pos) != 0) return;
 
         (void)CALL_FW(fn_quickapp_launch_app_t, FW_QUICKAPP_LAUNCH_APP)(g_nb.tap_pkg, 0);
     }
@@ -560,6 +584,7 @@ static void nb_present_pill(const char *pkg, const char *id,
 {
     const o65m_mvg_api_v1_t *mvg = nb_discover_mvg();
 
+    nb_forget_pill();
     nb_strcopy(g_nb.tap_pkg, sizeof(g_nb.tap_pkg), pkg);
     nb_strcopy(g_nb.tap_id, sizeof(g_nb.tap_id), id);
     nb_strcopy(g_nb.tap_uri, sizeof(g_nb.tap_uri), uri);
@@ -647,7 +672,7 @@ static int nb_persist_save(void)
     for (i = 0u; i < NB_MAX_TASKS; i++) {
         const nb_task_t *t = &g_nb.tasks[i];
         uint32_t pos = 0u;
-        if (!t->in_use) continue;
+        if (!t->in_use || t->kind == NB_KIND_LEASE) continue; /* session only */
         pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), "{\"pkg\":\"");
         pos = nb_append_json_escaped(s_persist_buf, pos, sizeof(s_persist_buf), t->pkg);
         pos = nb_append_str(s_persist_buf, pos, sizeof(s_persist_buf), "\",\"id\":\"");
@@ -696,7 +721,7 @@ static void nb_restore_task(const char *line)
     int64_t kind = 0, start_at = 0, fire_at = 0, dur = 6000, accent = 0;
     if (nb_json_get_str(line, "pkg", pkg, sizeof(pkg)) &&
         nb_json_get_str(line, "id", id, sizeof(id)) &&
-        nb_json_get_i64(line, "kind", &kind)) {
+        nb_json_get_i64(line, "kind", &kind) && kind >= NB_KIND_SCHEDULE && kind <= NB_KIND_LIVE_TEXT) {
         int32_t idx = nb_find_or_alloc_task(pkg, id);
         if (idx >= 0) {
             nb_task_t *t = &g_nb.tasks[idx];
@@ -844,6 +869,20 @@ static int nb_consume_dir(const char *dir, const char *pkg)
         return 1;
     }
 
+    /* A QuickApp may already have timed out or closed before the UI pump resumes. */
+    {
+        int64_t expires;
+        if (nb_json_get_i64(s_ipc_buf, "validUntil", &expires) && nb_realtime_sec() >= expires) {
+            nb_write_status(dir, (uint32_t)seq64, NB_ERR_BLOCKED, op);
+            return 1;
+        }
+    }
+    if ((g_core.conflict_fg && nb_streq(op, "glass_capture")) ||
+        (g_core.conflict_mvg && (nb_streq(op, "mini_window") || nb_streq(op, "bg_lease") ||
+                                 nb_streq(op, "motion_demo")))) {
+        nb_write_status(dir, (uint32_t)seq64, NB_ERR_BLOCKED, op);
+        return 1;
+    }
     if (nb_streq(op, "glass_capture")) {
         char out_name[64];
         char tint_hex[16];
@@ -863,7 +902,7 @@ static int nb_consume_dir(const char *dir, const char *pkg)
             if (c == '/' || c == '\\' || (uint8_t)c < 0x20u) valid_name = 0;
             if (c == '.' && out_name[k] == '.') valid_name = 0;
         }
-        if (!valid_name || k > 48u) {
+        if (!valid_name || k > 48u || k <= 4u || !nb_streq(out_name + k - 4u, ".png")) {
             nb_write_status(dir, (uint32_t)seq64, NB_ERR_PARSE, op);
             return 1;
         }
@@ -904,7 +943,8 @@ static int nb_consume_dir(const char *dir, const char *pkg)
             else if (nb_streq(mode_str, "gauge")) dmode = MVG_MODE_GAUGE_VIZ;
         }
         mvg_open_demo(dmode);
-        nb_write_status(dir, (uint32_t)seq64, NB_ERR_OK, op);
+        nb_write_status(dir, (uint32_t)seq64,
+                        g_mvg.overlay_root && !g_mvg.draw_errors ? NB_ERR_OK : NB_ERR_STORAGE, op);
         return 1;
     }
 
@@ -915,24 +955,25 @@ static int nb_consume_dir(const char *dir, const char *pkg)
 
     if (nb_streq(op, "cancel") || nb_streq(op, "live_end")) {
         uint32_t i, removed = 0u;
-        const o65m_mvg_api_v1_t *mvg = nb_discover_mvg();
+        int dismissed = 0;
         for (i = 0u; i < NB_MAX_TASKS; i++) {
             if (!g_nb.tasks[i].in_use) continue;
             if (!nb_streq(g_nb.tasks[i].pkg, pkg)) continue;
             if (nb_streq(id, "*") || nb_streq(g_nb.tasks[i].id, id)) {
                 g_nb.tasks[i].in_use = 0u;
                 removed++;
-                if (g_nb.active_pill_task_idx == (int32_t)i && g_nb.active_pill_id > 0) {
-                    if (o65m_mvg_has_pill_ex(mvg)) {
-                        (void)mvg->dismiss_pill((uint32_t)g_nb.active_pill_id);
-                    }
-                    g_nb.active_pill_id = -1;
-                    g_nb.active_pill_task_idx = -1;
-                    g_nb.pill_is_live = 0u;
-                }
+
             }
         }
-        nb_write_status(dir, (uint32_t)seq64, removed > 0u ? nb_persist_save() : NB_ERR_NOTFOUND, op);
+        /* Tombstones and one-shot mini windows have no task slot. */
+        if (g_nb.active_pill_id > 0 && nb_streq(g_nb.tap_pkg, pkg) &&
+            (nb_streq(id, "*") || nb_streq(g_nb.tap_id, id))) {
+            nb_dismiss_active();
+            dismissed = 1;
+        }
+        int rc = removed ? nb_persist_save() : (dismissed ? NB_ERR_OK : NB_ERR_NOTFOUND);
+        if (rc == NB_ERR_STORAGE) g_nb.persist_dirty = 1u;
+        nb_write_status(dir, (uint32_t)seq64, rc, op);
         return 1;
     }
 
@@ -982,9 +1023,10 @@ static int nb_consume_dir(const char *dir, const char *pkg)
         (void)nb_json_get_str(s_ipc_buf, "secondaryUri", s_sec_uri, sizeof(s_sec_uri));
         (void)nb_json_get_raw_obj(s_ipc_buf, "secondaryParams", s_sec_params, sizeof(s_sec_params));
 
-        if (nb_json_get_i64(s_ipc_buf, "progress", &val)) progress = (int32_t)val;
+        if (nb_json_get_i64(s_ipc_buf, "progress", &val) && val >= 0 && val <= 100) progress = (int32_t)val;
         if (nb_json_get_i64(s_ipc_buf, "accentRgb", &val) && val > 0) accent = (uint32_t)val;
-        if (nb_json_get_i64(s_ipc_buf, "durationMs", &val) && val > 0) dur = (uint32_t)val;
+        if (nb_json_get_i64(s_ipc_buf, "durationMs", &val) && val > 0) dur = val > 15000 ? 15000u : (uint32_t)val;
+        if (dur < 1000u) dur = 1000u;
         persistent = (uint8_t)nb_json_get_bool(s_ipc_buf, "persistent", 1u);
         start_exp  = (uint8_t)nb_json_get_bool(s_ipc_buf, "expanded", 1u);
         wake       = (uint8_t)nb_json_get_bool(s_ipc_buf, "wake", 0u);
@@ -1004,8 +1046,15 @@ static int nb_consume_dir(const char *dir, const char *pkg)
             s_title[0] ? s_title : pkg,
             s_body[0] ? s_body : (const char *)0,
             dur, accent, progress, persistent, nb_on_pill_event, (void *)0);
+        if (g_nb.active_pill_id <= 0) {
+            nb_forget_pill();
+            nb_write_status(dir, (uint32_t)seq64, NB_ERR_STORAGE, op);
+            return 1;
+        }
         g_nb.active_pill_task_idx = -1;
         g_nb.pill_is_live = persistent;
+        g_nb.pill_open_ms = nb_mono_ms();
+        g_nb.pill_timeout_ms = persistent ? 0u : dur;
         mvg_island_configure_mini_window(
             s_pri_lbl[0] ? s_pri_lbl : "打开",
             s_sec_lbl[0] ? s_sec_lbl : (const char *)0,
@@ -1040,6 +1089,18 @@ static int nb_consume_dir(const char *dir, const char *pkg)
         if (ttl > 1800) ttl = 1800;
         if (nb_json_get_i64(s_ipc_buf, "accentRgb", &val) && val > 0) accent = (uint32_t)val;
 
+        if (!nb_streq(mode, "lease") && !nb_streq(mode, "hosted") && !nb_streq(mode, "tombstone")) {
+            nb_write_status(dir, (uint32_t)seq64, NB_ERR_PARSE, op);
+            return 1;
+        }
+        /* Queueing and IPC latency count against the original lifetime. */
+        if (nb_json_get_i64(s_ipc_buf, "endAt", &val)) {
+            if (val <= now_sec) {
+                nb_write_status(dir, (uint32_t)seq64, NB_ERR_BLOCKED, op);
+                return 1;
+            }
+            if (val < now_sec + ttl) ttl = val - now_sec;
+        }
         if (nb_streq(mode, "lease") && nb_pkg_is_bg_blocked(pkg)) {
             nb_write_status(dir, (uint32_t)seq64, NB_ERR_BLOCKED, "video_player_bg_blocked");
             return 1;
@@ -1057,8 +1118,15 @@ static int nb_consume_dir(const char *dir, const char *pkg)
                 s_title[0] ? s_title : pkg,
                 s_body[0] ? s_body : "点击恢复上次进度",
                 4000u, accent, -1, 1u, nb_on_pill_event, (void *)0);
+            if (g_nb.active_pill_id <= 0) {
+                nb_forget_pill();
+                nb_write_status(dir, (uint32_t)seq64, NB_ERR_STORAGE, op);
+                return 1;
+            }
             g_nb.active_pill_task_idx = -1;
             g_nb.pill_is_live = 1u;
+            g_nb.pill_open_ms = nb_mono_ms();
+            g_nb.pill_timeout_ms = (uint32_t)ttl * 1000u;
             mvg_island_configure_mini_window(
                 s_pri_lbl[0] ? s_pri_lbl : "恢复现场",
                 (const char *)0, 0u);
@@ -1074,10 +1142,18 @@ static int nb_consume_dir(const char *dir, const char *pkg)
                 nb_write_status(dir, (uint32_t)seq64, NB_ERR_FULL, op);
                 return 1;
             }
+            nb_format_hms(sub, sizeof(sub), ttl);
+            int32_t pill = mvg_show_island(s_title[0] ? s_title : pkg, s_body[0] ? s_body : sub,
+                                           5000u, accent, -1, 1u, nb_on_pill_event, (void *)0);
+            nb_forget_pill();
+            if (pill <= 0) {
+                nb_write_status(dir, (uint32_t)seq64, NB_ERR_STORAGE, op);
+                return 1;
+            }
             t = &g_nb.tasks[idx];
             t->in_use = 1u;
             t->fired = 0u;
-            t->kind = NB_KIND_LIVE_DOWN;
+            t->kind = nb_streq(mode, "lease") ? NB_KIND_LEASE : NB_KIND_LIVE_DOWN;
             t->start_at = now_sec;
             t->fire_at = now_sec + ttl;
             t->wake = 0u;
@@ -1089,13 +1165,12 @@ static int nb_consume_dir(const char *dir, const char *pkg)
             nb_strcopy(t->title, sizeof(t->title), s_title[0] ? s_title : pkg);
             nb_strcopy(t->body, sizeof(t->body), s_body);
             nb_strcopy(t->finish_title, sizeof(t->finish_title),
-                       nb_streq(mode, "lease") ? "后台租约已到期" : t->title);
+                       nb_streq(mode, "lease") ? "状态展示已到期" : "托管计时结束");
             nb_strcopy(t->finish_body, sizeof(t->finish_body),
-                       nb_streq(mode, "lease") ? "已自动释放后台以节省电量" : "托管任务已完成");
+                       nb_streq(mode, "lease") ? "请在应用内确认连接状态" : "打开应用查看实际结果");
             nb_strcopy(t->action_uri, sizeof(t->action_uri), s_uri);
             nb_strcopy(t->action_params, sizeof(t->action_params), s_params);
 
-            nb_format_hms(sub, sizeof(sub), ttl);
             nb_strcopy(g_nb.tap_pkg, sizeof(g_nb.tap_pkg), pkg);
             nb_strcopy(g_nb.tap_id, sizeof(g_nb.tap_id), t->id);
             nb_strcopy(g_nb.tap_uri, sizeof(g_nb.tap_uri), s_uri);
@@ -1104,17 +1179,19 @@ static int nb_consume_dir(const char *dir, const char *pkg)
             nb_strcopy(g_nb.tap_sec_params, sizeof(g_nb.tap_sec_params), s_sec_params);
             g_nb.tap_sec_cancel_task = 1u;
 
-            g_nb.active_pill_id = mvg_show_island(
-                t->title, s_body[0] ? s_body : sub,
-                5000u, accent, -1, 1u, nb_on_pill_event, (void *)0);
+            g_nb.active_pill_id = pill;
             g_nb.active_pill_task_idx = idx;
             g_nb.pill_is_live = 1u;
             mvg_island_configure_mini_window(
                 s_pri_lbl[0] ? s_pri_lbl : "打开",
                 s_sec_lbl[0] ? s_sec_lbl : (nb_streq(mode, "lease") ? "结束后台" : "取消"),
                 0u);
-            nb_write_status(dir, (uint32_t)seq64, nb_persist_save(),
-                            nb_streq(mode, "lease") ? "lease" : "hosted");
+            int rc = nb_persist_save();
+            if (rc != NB_ERR_OK) {
+                t->in_use = 0u;
+                nb_dismiss_active();
+            }
+            nb_write_status(dir, (uint32_t)seq64, rc, mode);
             return 1;
         }
     }
@@ -1222,6 +1299,9 @@ static void nb_on_poll_tick(const struct canopus_context_v1 *ctx,
     (void)user_data;
 
     g_nb.tick_count++;
+    /* Expanded cards stop the frame timer. Bound their lifetime on the shared tick. */
+    if (g_nb.pill_timeout_ms && nb_mono_ms() - g_nb.pill_open_ms >= g_nb.pill_timeout_ms)
+        nb_dismiss_active();
 
     /* 1) Poll global IPC dir and tracked QuickApp dirs */
     (void)nb_consume_dir(NB_GLOBAL_IPC_DIR, "global");
@@ -1242,7 +1322,7 @@ static void nb_on_poll_tick(const struct canopus_context_v1 *ctx,
                     if (nb_strlen(name) >= NB_PKG_MAX) continue;
                     uint32_t p = nb_append_str(pkg_dir, 0u, sizeof(pkg_dir), NB_QA_FILES_ROOT "/");
                     (void)nb_append_str(pkg_dir, p, sizeof(pkg_dir), name);
-                    if (nb_consume_dir(pkg_dir, name)) break;
+                    (void)nb_consume_dir(pkg_dir, name); /* do not starve later packages */
                 }
             }
             (void)CALL_FW(fn_closedir_t, FW_NUTTX_CLOSEDIR)(d);
@@ -1262,7 +1342,7 @@ static void nb_on_poll_tick(const struct canopus_context_v1 *ctx,
             t->in_use = 0u;
             g_nb.fired_count++;
             dirty = 1u;
-        } else if (t->kind == NB_KIND_LIVE_DOWN && now_sec >= t->fire_at) {
+        } else if ((t->kind == NB_KIND_LIVE_DOWN || t->kind == NB_KIND_LEASE) && now_sec >= t->fire_at) {
             const char *ft = t->finish_title[0] ? t->finish_title : t->title;
             const char *fb = t->finish_body[0] ? t->finish_body : "计时结束";
             nb_present_pill(t->pkg, t->id, ft[0] ? ft : t->pkg, fb,
@@ -1274,17 +1354,18 @@ static void nb_on_poll_tick(const struct canopus_context_v1 *ctx,
         } else if ((g_nb.tick_count % NB_LIVE_REFRESH_DIV) == 0u &&
                    g_nb.active_pill_task_idx == (int32_t)i &&
                    g_nb.active_pill_id > 0 &&
-                   (t->kind == NB_KIND_LIVE_DOWN || t->kind == NB_KIND_LIVE_UP)) {
+                   (t->kind == NB_KIND_LIVE_DOWN || t->kind == NB_KIND_LEASE || t->kind == NB_KIND_LIVE_UP)) {
             const o65m_mvg_api_v1_t *mvg = nb_discover_mvg();
             if (o65m_mvg_has_pill_ex(mvg)) {
                 char sub[32];
-                int64_t val = (t->kind == NB_KIND_LIVE_DOWN) ? (t->fire_at - now_sec) : (now_sec - t->start_at);
+                int64_t val = (t->kind == NB_KIND_LIVE_UP) ? (now_sec - t->start_at) : (t->fire_at - now_sec);
                 nb_format_hms(sub, sizeof(sub), val);
                 (void)mvg->update_pill_text((uint32_t)g_nb.active_pill_id, t->title, sub);
             }
         }
     }
-    if (dirty) nb_persist_save();
+    if (dirty || (g_nb.persist_dirty && g_nb.tick_count % NB_SCAN_DIV == 0u))
+        g_nb.persist_dirty = (nb_persist_save() != NB_ERR_OK);
 }
 
 
@@ -1308,7 +1389,9 @@ static void nb_subsys_activate(const struct canopus_context_v1 *ctx)
 static void nb_subsys_deactivate(const struct canopus_context_v1 *ctx)
 {
     (void)ctx;
+    nb_forget_pill();
     nb_persist_save();
+    for (uint32_t i = 0u; i < NB_MAX_TASKS; i++) g_nb.tasks[i].in_use = 0u;
 }
 
 static void nb_subsys_tick(const struct canopus_context_v1 *ctx)
@@ -1319,6 +1402,7 @@ static void nb_subsys_tick(const struct canopus_context_v1 *ctx)
 static void nb_subsys_clear_all(void)
 {
     uint32_t i;
+    nb_dismiss_active();
     for (i = 0u; i < NB_MAX_TASKS; i++) g_nb.tasks[i].in_use = 0u;
     nb_persist_save();
 }

@@ -340,6 +340,7 @@ enum {
     O65M_MVG_PILL_EV_TAP     = 1u,
     O65M_MVG_PILL_EV_DISMISS = 2u,
     O65M_MVG_PILL_EV_EXPIRED = 3u,
+    O65M_MVG_PILL_EV_SECONDARY = 4u,
 };
 
 typedef void (*o65m_mvg_pill_cb_t)(uint32_t pill_id, uint32_t event, void *user_data);
