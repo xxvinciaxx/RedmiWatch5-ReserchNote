@@ -1,6 +1,6 @@
 <template>
   <stack class="page">
-    <image class="glass-bg" if="{{ glassBgUri }}" src="{{ glassBgUri }}"></image>
+    <image class="glass-bg" if="{{ glassBgUri }}" src="{{ glassBgUri }}" onerror="onGlassBgError"></image>
     <scroll class="scroller" scroll-y="true" bounces="true">
       <div class="header">
         <text class="title">下载源设置</text>
@@ -103,6 +103,10 @@ export default {
         })
       }
     })
+  },
+
+  onGlassBgError() {
+    this.glassBgUri = ''
   },
 
   onInit() {

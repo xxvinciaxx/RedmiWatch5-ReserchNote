@@ -1,6 +1,6 @@
 <template>
   <stack class="root-stack">
-    <image class="glass-bg" if="{{ glassBgUri }}" src="{{ glassBgUri }}"></image>
+    <image class="glass-bg" if="{{ glassBgUri }}" src="{{ glassBgUri }}" onerror="onGlassBgError"></image>
     <div class="root">
     <div class="header">
       <text class="page-title">调试桥</text>
@@ -248,6 +248,10 @@ export default {
       { oct3: this.oct3, oct4: this.oct4, isAwake: this.isAwake },
       { ttlSec: 1800, pinIsland: false }
     )
+  },
+
+  onGlassBgError() {
+    this.glassBgUri = ''
   },
 
   refreshGlassBg() {

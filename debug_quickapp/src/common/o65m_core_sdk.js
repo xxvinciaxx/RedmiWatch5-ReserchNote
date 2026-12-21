@@ -208,9 +208,18 @@ export class O65mCoreClient {
     lift = true,
     tint = '1EFFFFFF'
   } = {}) {
+    // Vela QuickApp treats `internal://files/...` as a literal NuttX path (NOT an HTTP URL),
+    // so appending `?t=...` causes ENOENT and renders a broken-image `!` icon in <image>.
+    // Alternate between two real ping-pong filenames (`*_0.png` / `*_1.png`) to bust LVGL cache safely.
+    const slot = (this._glassSlot || 0) ^ 1
+    this._glassSlot = slot
+    const cleanOut = String(out || 'glass_bg.png')
+    const slotOut = cleanOut.endsWith('.png')
+      ? `${cleanOut.slice(0, -4)}_${slot}.png`
+      : `${cleanOut}_${slot}.png`
     const res = await this._sendCmd({
       op: 'glass_capture',
-      out,
+      out: slotOut,
       w,
       h,
       r,
@@ -220,7 +229,7 @@ export class O65mCoreClient {
     })
     if (res && res.ok) {
       return Object.assign({}, res, {
-        uri: `internal://files/${out}?t=${res.seq || Date.now()}`
+        uri: `internal://files/${slotOut}`
       })
     }
     return Object.assign({ ok: false, uri: '' }, res || {})

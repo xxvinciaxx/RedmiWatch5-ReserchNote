@@ -1,6 +1,6 @@
 <template>
   <stack class="root-stack">
-    <image class="glass-bg" if="{{ glassBgUri }}" src="{{ glassBgUri }}"></image>
+    <image class="glass-bg" if="{{ glassBgUri }}" src="{{ glassBgUri }}" onerror="onGlassBgError"></image>
     <div class="root">
     <!-- Top Header -->
     <div class="header">
@@ -139,6 +139,10 @@ export default {
     this.refreshGlassBg()
     this.pollNow()
     this.startPolling()
+  },
+
+  onGlassBgError() {
+    this.glassBgUri = ''
   },
 
   refreshGlassBg() {

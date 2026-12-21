@@ -162,3 +162,15 @@ test('manual stop on cold launch reads live state first, ignores auto runs and l
   assert.deepEqual(sent, ['stop'])
   assert.equal(keep.at(-1), false)
 })
+
+test('captureGlass returns clean internal://files URI without query string and alternates ping-pong slots', async () => {
+  const { core, commands } = client()
+  const a = await core.captureGlass({ out: 'store_glass.png' })
+  const b = await core.captureGlass({ out: 'store_glass.png' })
+  assert.ok(a.ok && b.ok)
+  assert.equal(a.uri.includes('?'), false)
+  assert.equal(b.uri.includes('?'), false)
+  assert.notEqual(a.uri, b.uri)
+  assert.equal(a.uri, `internal://files/${commands[0].out}`)
+  assert.equal(b.uri, `internal://files/${commands[1].out}`)
+})
