@@ -592,14 +592,9 @@ static int32_t add_progress(const struct canopus_context_v1 *ctx,
                             uint32_t fg_rgb)
 {
     struct canopus_ui_component_props_v1 p = {
-        sizeof(p),
-        0, 0u,
-        0, 0u,
-        0, 0u,
-        0u,
-        val, 0, max_val,
+        sizeof(p), "", 0u, "", 0u, 0u,
         CANOPUS_UI_NODE_FLAG_VISIBLE,
-        0u
+        val, 0, max_val, 0, 0u
     };
     int32_t rc = ctx->ui->component(tree, key, CANOPUS_UI_NODE_PROGRESS, &p);
     if (rc == CANOPUS_UI_OK && ctx->ui->node_set_visual != 0) {
@@ -617,14 +612,9 @@ static int32_t add_hero_image(const struct canopus_context_v1 *ctx,
                               int16_t w, int16_t h)
 {
     struct canopus_ui_component_props_v1 p = {
-        sizeof(p),
-        0, 0u,
-        0, 0u,
-        path, str_len(path),
-        0u,
-        0, 0, 0,
+        sizeof(p), path, str_len(path), "", 0u, 0u,
         CANOPUS_UI_NODE_FLAG_VISIBLE,
-        0u
+        0, 0, 0, 0, 1u
     };
     struct canopus_ui_layout_v1 lay = CANOPUS_UI_LAYOUT_DEFAULT;
     int32_t rc = ctx->ui->component(tree, key, CANOPUS_UI_NODE_IMAGE, &p);
