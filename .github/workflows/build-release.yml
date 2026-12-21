@@ -32,7 +32,7 @@ on:
 
 jobs:
   build-firmware:
-    name: Build 3 HyperOS 4 variants and publish release
+    name: Build 2 HyperOS 4 variants and publish release
     needs: [build-rpk, build-store-rpk, build-debug-rpk, build-canopus-module]
     env:
       TAG: ${{ needs.build-rpk.outputs.release_tag }}
@@ -128,7 +128,7 @@ jobs:
           PY
           ls -lh out/*.wasm
 
-      - name: Patch & repack 3 HyperOS 4 base firmware variants in parallel + cycling watchface
+      - name: Patch & repack 2 HyperOS 4 base firmware variants in parallel + cycling watchface
         run: |
           RPK_FILE=$(ls in_rpk/*.rpk | head -n 1)
           tools/o65m-pack/target/release/o65m-pack build-all \
@@ -292,9 +292,7 @@ jobs:
             --github-repo "${GITHUB_REPOSITORY}" \
             --pages-base-url "$PAGES_BASE_URL" \
             --github-manifest release_assets/canopus_manifest.json \
-            --pages-dir pages_dist \
-            --external-res-dir external_res
-          test -s pages_dist/external_res/breath.res
+            --pages-dir pages_dist
           python3 scripts/build_docs_site.py \
             --repo-root . \
             --out-dir pages_dist \
