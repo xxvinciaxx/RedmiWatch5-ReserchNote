@@ -45,7 +45,7 @@
 #include "motion_backdrop.h"
 
 #define O65M_CORE_MODULE_ID       "o65m_core"
-#define O65M_CORE_MODULE_VERSION  "1.4.0"
+#define O65M_CORE_MODULE_VERSION  "1.4.1"
 #define O65M_CORE_TICK_MS         500u
 
 #ifndef CANOPUS_TARGET_ID
@@ -115,14 +115,46 @@ enum {
     CORE_EV_TEST_MEDIA_ISLAND  = 112u,
 };
 
+static int32_t core_add_switch(const struct canopus_context_v1 *ctx,
+                               struct canopus_ui_tree_v1 *tree,
+                               uint32_t key, const char *label, const char *detail,
+                               uint32_t event_id, uint8_t checked)
+{
+    struct canopus_ui_switch_row_props_v1 sw = {
+        sizeof(sw),
+        label, fg_strlen(label),
+        detail, fg_strlen(detail),
+        event_id,
+        checked ? 1u : 0u,
+        1u
+    };
+    return ctx->ui->switch_row(tree, key, &sw);
+}
+
+static int32_t core_add_action(const struct canopus_context_v1 *ctx,
+                               struct canopus_ui_tree_v1 *tree,
+                               uint32_t key, const char *label, const char *detail,
+                               uint32_t event_id)
+{
+    struct canopus_ui_action_row_props_v1 act = {
+        sizeof(act),
+        label, fg_strlen(label),
+        detail, fg_strlen(detail),
+        event_id,
+        1u
+    };
+    return ctx->ui->action_row(tree, key, &act);
+}
+
 static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
                               struct canopus_ui_context_v1 *ui)
 {
     struct canopus_ui_tree_v1 *tree = (struct canopus_ui_tree_v1 *)0;
-    static char glass_buf[128];
-    static char motion_buf[128];
-    static char notify_buf[128];
-    static char hrv_buf[128];
+    static char glass_buf[96];
+    static char motion_buf[96];
+    static char notify_buf[64];
+    static char hrv_buf[64];
+    const char *radius_detail;
     uint32_t pos = 0u;
     int32_t rc;
 
@@ -132,68 +164,49 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
 
     /* 1) Liquid Glass status */
     if (g_core.conflict_fg) {
-        (void)fg_append_str(glass_buf, 0u, sizeof(glass_buf), "已自动退让 · 检测到旧版 frosted_glass");
+        (void)fg_append_str(glass_buf, 0u, sizeof(glass_buf), "已退让 (检测到旧版)");
     } else {
         pos = fg_append_str(glass_buf, 0u, sizeof(glass_buf),
-                            g_fg.hook_installed ? "运行中 · " : "未挂载 · ");
-        pos = fg_append_str(glass_buf, pos, sizeof(glass_buf),
-                            g_fg.sys_hook_enabled ? "系统拦截:开(" : "系统拦截:关(");
-        pos = fg_append_u32(glass_buf, pos, sizeof(glass_buf), g_fg.sys_intercept_count);
-        pos = fg_append_str(glass_buf, pos, sizeof(glass_buf), "次) · r=");
+                            g_fg.hook_installed ? "运行中 · r=" : "待挂载 · r=");
         pos = fg_append_u32(glass_buf, pos, sizeof(glass_buf), g_fg.radius);
         pos = fg_append_str(glass_buf, pos, sizeof(glass_buf), " · ");
         pos = fg_append_u32(glass_buf, pos, sizeof(glass_buf), g_fg.last_cost_ms);
-        (void)fg_append_str(glass_buf, pos, sizeof(glass_buf), " ms");
+        (void)fg_append_str(glass_buf, pos, sizeof(glass_buf), "ms");
     }
 
-    /* 2) VelaMotion / Watch HyperIsland status */
+    /* 2) VelaMotion / HyperIsland status */
     if (g_core.conflict_mvg) {
-        (void)mvg_append_str(motion_buf, 0u, sizeof(motion_buf), "已自动退让 · 检测到旧版 motion_vg");
+        (void)mvg_append_str(motion_buf, 0u, sizeof(motion_buf), "已退让 (检测到旧版)");
     } else {
-        pos = mvg_append_str(motion_buf, 0u, sizeof(motion_buf), "通知接管:");
-        if (g_mvg.sys_notify_island_enabled) {
-            pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf),
-                                 g_mvg.notify_hook_installed ? "开(" : "等待挂载(");
-            pos = mvg_append_u32(motion_buf, pos, sizeof(motion_buf), g_mvg.sys_notify_intercepted);
-            pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), "条)");
-        } else {
-            pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), "关");
-        }
-        pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), " · 弹簧:");
-        if (g_mvg.spring_anim_enabled) {
-            pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf),
-                                 g_mvg.spring_hook_installed ? "开(" : "待挂(");
-            pos = mvg_append_u32(motion_buf, pos, sizeof(motion_buf), g_mvg.spring_upgraded_count);
-            pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), ")");
-        } else {
-            pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), "关");
-        }
-        pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), " · 媒体岛:");
-        (void)mvg_append_str(motion_buf, pos, sizeof(motion_buf),
-                             g_mvg.media_island_enabled ? "开" : "关");
+        pos = mvg_append_str(motion_buf, 0u, sizeof(motion_buf), "通知 ");
+        pos = mvg_append_u32(motion_buf, pos, sizeof(motion_buf), g_mvg.sys_notify_intercepted);
+        pos = mvg_append_str(motion_buf, pos, sizeof(motion_buf), " · 弹簧 ");
+        (void)mvg_append_u32(motion_buf, pos, sizeof(motion_buf), g_mvg.spring_upgraded_count);
     }
 
     /* 3) NotifyBridge status */
-    pos = nb_append_str(notify_buf, 0u, sizeof(notify_buf), "待触发:");
+    pos = nb_append_str(notify_buf, 0u, sizeof(notify_buf), "队列 ");
     pos = nb_append_i64(notify_buf, pos, sizeof(notify_buf),
                         (int64_t)nb_count_active_tasks((const char *)0));
-    pos = nb_append_str(notify_buf, pos, sizeof(notify_buf), " · 已推送:");
-    pos = nb_append_i64(notify_buf, pos, sizeof(notify_buf), (int64_t)g_nb.fired_count);
-    pos = nb_append_str(notify_buf, pos, sizeof(notify_buf), " · 跳回:");
-    (void)nb_append_i64(notify_buf, pos, sizeof(notify_buf), (int64_t)g_nb.tap_count);
+    pos = nb_append_str(notify_buf, pos, sizeof(notify_buf), " · 推送 ");
+    (void)nb_append_i64(notify_buf, pos, sizeof(notify_buf), (int64_t)g_nb.fired_count);
 
     /* 4) Built-in HRV status */
     if (g_core_hrv.disabled_by_flag) {
-        (void)fg_append_str(hrv_buf, 0u, sizeof(hrv_buf), "已通过 /data/no_hrv 暂停");
+        (void)fg_append_str(hrv_buf, 0u, sizeof(hrv_buf), "已暂停");
     } else if (g_core_hrv.has_record) {
-        pos = fg_append_str(hrv_buf, 0u, sizeof(hrv_buf), "内置运行中 · 最近 RMSSD ");
+        pos = fg_append_str(hrv_buf, 0u, sizeof(hrv_buf), "RMSSD ");
         pos = fg_append_u32(hrv_buf, pos, sizeof(hrv_buf), g_core_hrv.latest_rmssd);
-        pos = fg_append_str(hrv_buf, pos, sizeof(hrv_buf), " ms (");
+        pos = fg_append_str(hrv_buf, pos, sizeof(hrv_buf), "ms (");
         pos = fg_append_u32(hrv_buf, pos, sizeof(hrv_buf), g_core_hrv.record_count);
-        (void)fg_append_str(hrv_buf, pos, sizeof(hrv_buf), " 条)");
+        (void)fg_append_str(hrv_buf, pos, sizeof(hrv_buf), "条)");
     } else {
-        (void)fg_append_str(hrv_buf, 0u, sizeof(hrv_buf), "内置运行中 · 暂无夜间记录");
+        (void)fg_append_str(hrv_buf, 0u, sizeof(hrv_buf), "运行中 · 暂无记录");
     }
+
+    if (g_fg.radius <= 3u) radius_detail = "当前: 轻 (r=3)";
+    else if (g_fg.radius <= 6u) radius_detail = "当前: 中 (r=6)";
+    else radius_detail = "当前: 强 (r=10)";
 
     {
         struct canopus_ui_navigation_page_props_v1 page = {
@@ -201,9 +214,11 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
         };
         rc = ctx->ui->navigation_page(tree, 1u, &page);
     }
+
+    /* Section 1: Core Status */
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_section_props_v1 sec = {
-            sizeof(sec), "四合一核心状态 v1.4", fg_strlen("四合一核心状态 v1.4")
+            sizeof(sec), "运行状态 v1.4.1", fg_strlen("运行状态 v1.4.1")
         };
         rc = ctx->ui->section(tree, 10u, &sec);
     }
@@ -216,148 +231,106 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_status_row_props_v1 st2 = {
-            sizeof(st2), "超级岛 2.0 / 弹簧", fg_strlen("超级岛 2.0 / 弹簧"),
+            sizeof(st2), "超级岛 2.0", fg_strlen("超级岛 2.0"),
             motion_buf, fg_strlen(motion_buf)
         };
         rc = ctx->ui->status_row(tree, 12u, &st2);
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_status_row_props_v1 st3 = {
-            sizeof(st3), "快应用通知桥", fg_strlen("快应用通知桥"),
+            sizeof(st3), "通知桥", fg_strlen("通知桥"),
             notify_buf, fg_strlen(notify_buf)
         };
         rc = ctx->ui->status_row(tree, 13u, &st3);
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_status_row_props_v1 st4 = {
-            sizeof(st4), "内置 HRV 数据", fg_strlen("内置 HRV 数据"),
+            sizeof(st4), "内置 HRV", fg_strlen("内置 HRV"),
             hrv_buf, fg_strlen(hrv_buf)
         };
         rc = ctx->ui->status_row(tree, 14u, &st4);
     }
-    if (rc == CANOPUS_UI_OK) {
-        struct canopus_ui_action_row_props_v1 a_sp = {
-            sizeof(a_sp),
-            "切换全局弹簧动效曲线", fg_strlen("切换全局弹簧动效曲线"),
-            "纯内存接管 LVGL 系统过渡曲线，升级 HyperOS 4 阻尼手感（默认开启）",
-            fg_strlen("纯内存接管 LVGL 系统过渡曲线，升级 HyperOS 4 阻尼手感（默认开启）"),
-            CORE_EV_TOGGLE_SPRING_ANIM, 1u
-        };
-        rc = ctx->ui->action_row(tree, 18u, &a_sp);
-    }
-    if (rc == CANOPUS_UI_OK) {
-        struct canopus_ui_action_row_props_v1 a_md = {
-            sizeof(a_md),
-            "切换媒体活态常驻岛", fg_strlen("切换媒体活态常驻岛"),
-            "播放手机/本地音乐时顶部迷你药丸常驻，点开直接切歌暂停（默认开启）",
-            fg_strlen("播放手机/本地音乐时顶部迷你药丸常驻，点开直接切歌暂停（默认开启）"),
-            CORE_EV_TOGGLE_MEDIA_ISLAND, 1u
-        };
-        rc = ctx->ui->action_row(tree, 19u, &a_md);
-    }
-    if (rc == CANOPUS_UI_OK) {
-        struct canopus_ui_action_row_props_v1 a0 = {
-            sizeof(a0),
-            "切换系统通知转超级岛", fg_strlen("切换系统通知转超级岛"),
-            "纯内存拦截系统通知弹窗，支持摘要截断与点击展开全文（默认开启）",
-            fg_strlen("纯内存拦截系统通知弹窗，支持摘要截断与点击展开全文（默认开启）"),
-            CORE_EV_TOGGLE_SYS_NOTIFY, 1u
-        };
-        rc = ctx->ui->action_row(tree, 20u, &a0);
-    }
-    if (rc == CANOPUS_UI_OK) {
-        struct canopus_ui_action_row_props_v1 a_tm = {
-            sizeof(a_tm),
-            "测试超级岛 2.0 媒体播控", fg_strlen("测试超级岛 2.0 媒体播控"),
-            "弹出带上一首/暂停/下一首实机控制按钮的媒体超级岛大卡片",
-            fg_strlen("弹出带上一首/暂停/下一首实机控制按钮的媒体超级岛大卡片"),
-            CORE_EV_TEST_MEDIA_ISLAND, 1u
-        };
-        rc = ctx->ui->action_row(tree, 29u, &a_tm);
-    }
-    if (rc == CANOPUS_UI_OK) {
-        struct canopus_ui_action_row_props_v1 a1 = {
-            sizeof(a1),
-            "测试超级岛长文通知", fg_strlen("测试超级岛长文通知"),
-            "模拟长微信消息：先显示截断摘要，点开卡片滚动阅读全文",
-            fg_strlen("模拟长微信消息：先显示截断摘要，点开卡片滚动阅读全文"),
-            CORE_EV_TEST_PILL, 1u
-        };
-        rc = ctx->ui->action_row(tree, 21u, &a1);
-    }
-    if (rc == CANOPUS_UI_OK) {
-        struct canopus_ui_action_row_props_v1 a2 = {
-            sizeof(a2),
-            "实时液态玻璃卡片预览", fg_strlen("实时液态玻璃卡片预览"),
-            "抓取当前屏幕并弹出 Q12 实时模糊卡片",
-            fg_strlen("抓取当前屏幕并弹出 Q12 实时模糊卡片"),
-            CORE_EV_PREVIEW_GLASS, 1u
-        };
-        rc = ctx->ui->action_row(tree, 22u, &a2);
-    }
-    if (rc == CANOPUS_UI_OK) {
-        struct canopus_ui_action_row_props_v1 a3 = {
-            sizeof(a3),
-            "切换系统浮层液态玻璃", fg_strlen("切换系统浮层液态玻璃"),
-            "拦截 gaussian_blur_1/2 与 list_bg 系统浮层（默认开启）",
-            fg_strlen("拦截 gaussian_blur_1/2 与 list_bg 系统浮层（默认开启）"),
-            CORE_EV_TOGGLE_SYS_HOOK, 1u
-        };
-        rc = ctx->ui->action_row(tree, 23u, &a3);
-    }
-    if (rc == CANOPUS_UI_OK) {
-        struct canopus_ui_action_row_props_v1 a4 = {
-            sizeof(a4),
-            "切换模糊强度 (r=3/6/10)", fg_strlen("切换模糊强度 (r=3/6/10)"),
-            "轻 / 中 / 强三档循环切换",
-            fg_strlen("轻 / 中 / 强三档循环切换"),
-            CORE_EV_CYCLE_RADIUS, 1u
-        };
-        rc = ctx->ui->action_row(tree, 24u, &a4);
-    }
-    if (rc == CANOPUS_UI_OK) {
-        struct canopus_ui_action_row_props_v1 a5 = {
-            sizeof(a5),
-            "切换充电/心率胶囊监听", fg_strlen("切换充电/心率胶囊监听"),
-            "默认关闭以保续航；开启后自动订阅系统 uORB",
-            fg_strlen("默认关闭以保续航；开启后自动订阅系统 uORB"),
-            CORE_EV_TOGGLE_SYS_EV, 1u
-        };
-        rc = ctx->ui->action_row(tree, 25u, &a5);
-    }
-    if (rc == CANOPUS_UI_OK) {
-        struct canopus_ui_action_row_props_v1 a6 = {
-            sizeof(a6),
-            "VG-Lite 矢量形变演示", fg_strlen("VG-Lite 矢量形变演示"),
-            "60 FPS 阻尼弹簧 + 硬件贝塞尔演示",
-            fg_strlen("60 FPS 阻尼弹簧 + 硬件贝塞尔演示"),
-            CORE_EV_DEMO_MORPH, 1u
-        };
-        rc = ctx->ui->action_row(tree, 26u, &a6);
-    }
-    if (rc == CANOPUS_UI_OK) {
-        struct canopus_ui_action_row_props_v1 a7 = {
-            sizeof(a7),
-            "清空通知桥定时队列", fg_strlen("清空通知桥定时队列"),
-            "移除所有待触发的快应用提醒与倒计时任务",
-            fg_strlen("移除所有待触发的快应用提醒与倒计时任务"),
-            CORE_EV_CLEAR_NOTIFY, 1u
-        };
-        rc = ctx->ui->action_row(tree, 27u, &a7);
-    }
-    if (rc == CANOPUS_UI_OK) {
-        struct canopus_ui_action_row_props_v1 a8 = {
-            sizeof(a8),
-            "刷新内置 HRV 记录", fg_strlen("刷新内置 HRV 记录"),
-            "按需读取最近一条 RMSSD，后台零轮询",
-            fg_strlen("按需读取最近一条 RMSSD，后台零轮询"),
-            CORE_EV_REFRESH_HRV, 1u
-        };
-        rc = ctx->ui->action_row(tree, 28u, &a8);
-    }
+    if (rc == CANOPUS_UI_OK) rc = ctx->ui->end(tree);
 
+    /* Section 2: Native Toggle Switches */
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_section_props_v1 sec = {
+            sizeof(sec), "功能开关", fg_strlen("功能开关")
+        };
+        rc = ctx->ui->section(tree, 15u, &sec);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        rc = core_add_switch(ctx, tree, 18u,
+                             "全局弹簧动效", "HyperOS 4 阻尼手感",
+                             CORE_EV_TOGGLE_SPRING_ANIM, g_mvg.spring_anim_enabled);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        rc = core_add_switch(ctx, tree, 19u,
+                             "媒体常驻岛", "顶部药丸切歌暂停",
+                             CORE_EV_TOGGLE_MEDIA_ISLAND, g_mvg.media_island_enabled);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        rc = core_add_switch(ctx, tree, 20u,
+                             "系统通知转超级岛", "摘要截断，点开全文",
+                             CORE_EV_TOGGLE_SYS_NOTIFY, g_mvg.sys_notify_island_enabled);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        rc = core_add_switch(ctx, tree, 23u,
+                             "系统浮层液态玻璃", "实时高斯模糊浮层",
+                             CORE_EV_TOGGLE_SYS_HOOK, g_fg.sys_hook_enabled);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        rc = core_add_switch(ctx, tree, 25u,
+                             "充电 / 心率胶囊", "开启增加后台唤醒",
+                             CORE_EV_TOGGLE_SYS_EV, g_mvg.sys_events_enabled);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        rc = core_add_action(ctx, tree, 24u,
+                             "模糊强度", radius_detail,
+                             CORE_EV_CYCLE_RADIUS);
+    }
+    if (rc == CANOPUS_UI_OK) rc = ctx->ui->end(tree);
+
+    /* Section 3: Demos & Tools */
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_section_props_v1 sec = {
+            sizeof(sec), "预览与工具", fg_strlen("预览与工具")
+        };
+        rc = ctx->ui->section(tree, 16u, &sec);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        rc = core_add_action(ctx, tree, 29u,
+                             "媒体超级岛演示", "上一首 / 暂停 / 下一首",
+                             CORE_EV_TEST_MEDIA_ISLAND);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        rc = core_add_action(ctx, tree, 21u,
+                             "长文通知演示", "截断摘要与展开全文",
+                             CORE_EV_TEST_PILL);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        rc = core_add_action(ctx, tree, 22u,
+                             "液态玻璃预览", "抓屏实时模糊卡片",
+                             CORE_EV_PREVIEW_GLASS);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        rc = core_add_action(ctx, tree, 26u,
+                             "矢量形变演示", "60fps 硬件弹簧动画",
+                             CORE_EV_DEMO_MORPH);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        rc = core_add_action(ctx, tree, 27u,
+                             "清空通知队列", "清除待触发提醒",
+                             CORE_EV_CLEAR_NOTIFY);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        rc = core_add_action(ctx, tree, 28u,
+                             "刷新 HRV 状态", "读取最近 RMSSD",
+                             CORE_EV_REFRESH_HRV);
+    }
     if (rc == CANOPUS_UI_OK) rc = ctx->ui->end(tree);
     if (rc == CANOPUS_UI_OK) rc = ctx->ui->end(tree);
+
     if (rc == CANOPUS_UI_OK) return ctx->ui->tree_commit(tree);
     ctx->ui->tree_abort(tree);
     return rc;
