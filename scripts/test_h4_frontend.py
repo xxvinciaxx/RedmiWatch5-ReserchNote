@@ -67,7 +67,10 @@ class TestBreathing(unittest.TestCase):
             with self.assertRaises(ValueError):
                 res._crop_lvgl_v9_i8_rle_center(broken, 2, 2)
         entries = {2: frame, 1: raw, 3: frame}
-        pack = res.build_egmi_res(101, entries)
+        original = res.build_egmi_res(101, entries)
+        self.assertEqual(len(original), 16 + 3 * 12 + 2 * len(frame) + len(raw))
+        self.assertEqual(res.parse_egmi_res(original), (101, entries))
+        pack = res.build_egmi_res(101, entries, deduplicate=True)
         self.assertEqual(len(pack), 16 + 3 * 12 + len(frame) + len(raw))
         self.assertEqual(res.parse_egmi_res(pack), (101, entries))
 

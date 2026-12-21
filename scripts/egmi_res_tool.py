@@ -184,11 +184,12 @@ def parse_egmi_res(data: bytes) -> Tuple[int, Dict[int, bytes]]:
     return app_hash, entries
 
 
-def build_egmi_res(app_hash: int, entries: Dict[int, bytes]) -> bytes:
+def build_egmi_res(app_hash: int, entries: Dict[int, bytes], *, deduplicate: bool = False) -> bytes:
     """Serialize {img_hash: payload_bytes} into an EGMI .res file (sorted by hash).
 
-    Identical payload blobs are deduplicated so multiple hash entries safely
-    share the same read-only `(offset, size)` slice in RomFS.
+    Only consolidated animations opt into shared payload slices. Keep all
+    other packs byte-compatible with v1.6.4 to avoid shifting later RomFS
+    files and inflating the position-based OTA delta.
     """
     sorted_items = sorted(entries.items(), key=lambda kv: kv[0])
     count = len(sorted_items)
@@ -198,10 +199,11 @@ def build_egmi_res(app_hash: int, entries: Dict[int, bytes]) -> bytes:
     unique_payloads: List[bytes] = []
     payload_offsets: Dict[bytes, int] = {}
     for img_hash, payload in sorted_items:
-        off = payload_offsets.get(payload)
+        off = payload_offsets.get(payload) if deduplicate else None
         if off is None:
             off = cur_off
-            payload_offsets[payload] = off
+            if deduplicate:
+                payload_offsets[payload] = off
             unique_payloads.append(payload)
             cur_off += len(payload)
         index_rows.append((img_hash & 0xFFFFFFFF, off, len(payload)))
@@ -600,7 +602,7 @@ def consolidate_breath_os4_anim(o_root: RomfsDir) -> Tuple[int, int]:
     if replaced != sum(count for _, count, _ in sequences):
         raise ValueError(f"Incomplete breathing animation, found {replaced}/510 frame keys")
 
-    rebuilt = build_egmi_res(app_hash, entries)
+    rebuilt = build_egmi_res(app_hash, entries, deduplicate=True)
     o_root.set_file("breath.res", rebuilt, executable=rf.executable)
     return replaced, old_size - len(rebuilt)
 

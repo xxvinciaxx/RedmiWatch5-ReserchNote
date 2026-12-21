@@ -201,4 +201,4 @@ cargo run -p canopus-cli -- package --manifest modules/sleep-h4-o65m/Canopus.tom
 - 单文件 IPC 每 8 个 500 ms 前台 tick 扫描一次。SDK 按序等 ACK，短时展示命令携带过期时间。页面隐藏时调用 `cancelPageEffects()` 取消排队中的玻璃、动效和探测请求，保留托管任务。所有应用的 SDK 副本需与模块目录源文件同步。
 - `bg_lease` 不申请系统保活，也无法强制结束进程。仅 `hosted` 倒计时跨重启恢复，`lease` 随模块退出释放。副按钮取消计时后写入动作文件，由应用处理业务命令。计时结束不能证明业务已完成。
 - 在手表上交叉检查来电、系统通知、媒体切歌替换浮窗，检查 × 与副按钮命中区域、返回栈、熄屏后再次抬腕、安装途中切后台、手动采集冷启动停止与调试桥休眠确认。主机测试不覆盖固件触摸事件与真实功耗。
-- 新版 Lab 的 `breath.res` 随 ROM 分发。Pages 仍向旧设备提供同一份资源的兼容下载，不要从新版 ROM 删除该文件。
+- 仅在合并 `breath.res` 动画时启用 `deduplicate=True`。对其他应用全局去重会改变 ROMFS 中后续文件的偏移，放大按位置计算的 OTA 差分。新版 Lab 的 `breath.res` 随 ROM 分发。Pages 仍向旧设备提供同一份资源的兼容下载，不要从新版 ROM 删除该文件。
