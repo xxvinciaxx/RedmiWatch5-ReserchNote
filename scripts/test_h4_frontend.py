@@ -202,3 +202,56 @@ class TestFullQ65Porting(unittest.TestCase):
             ("control_center.res", "raise_close.bin", "app/control_center/icon/raise_bright_close.bin"),
             q65.Q65_RENAMED_APP_ASSETS,
         )
+
+    def test_control_center_grasslte_airmode_upgrade(self):
+        try:
+            from PIL import Image, ImageDraw
+        except ImportError:
+            self.skipTest("Pillow required for resource conversion")
+
+        # Synthetic q65 raise_bright_{close,open}.bin 128x128 references
+        q_close = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+        ImageDraw.Draw(q_close).ellipse((2, 2, 125, 125), fill=(48, 50, 56, 235))
+        q_open = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+        ImageDraw.Draw(q_open).ellipse((2, 2, 125, 125), fill=(232, 235, 243, 255))
+        ImageDraw.Draw(q_open).rectangle((48, 48, 80, 80), fill=(71, 136, 255, 255))
+        q_files = {
+            "app/control_center/icon/raise_bright_close.bin": q65.encode_lvgl_v9_i8(q_close, compress=True),
+            "app/control_center/icon/raise_bright_open.bin": q65.encode_lvgl_v9_i8(q_open, compress=True),
+        }
+
+        # Synthetic grasslte 116x116 ice-white + blue swept-wing jet + 30x36 bar icon
+        g_open = Image.new("RGBA", (116, 116), (0, 0, 0, 0))
+        ImageDraw.Draw(g_open).ellipse((2, 2, 113, 113), fill=(241, 241, 241, 255))
+        ImageDraw.Draw(g_open).polygon([(58, 30), (80, 74), (58, 66), (36, 74)], fill=(71, 136, 255, 255))
+        g_bar = Image.new("RGBA", (30, 36), (0, 0, 0, 0))
+        ImageDraw.Draw(g_bar).polygon([(15, 2), (26, 28), (15, 22), (4, 28)], fill=(71, 136, 255, 255))
+        grasslte_air = {
+            "control_center/icon/air_mode_open.bin": q65.encode_lvgl_v9_i8(g_open, compress=True),
+            "control_center/bar/air.bin": q65.encode_lvgl_v9_i8(g_bar, compress=True),
+        }
+
+        entries = {
+            q65.bkdr1313("air_mode_close.bin"): self._asset((128, 128)),
+            q65.bkdr1313("air_mode_open.bin"): self._asset((128, 128)),
+            q65.bkdr1313("air_mode_forbid.bin"): self._asset((128, 128)),
+            q65.bkdr1313("air_mode_conn.bin"): self._asset((48, 48)),
+        }
+        staged = q65.port_control_center_os4_tiles(q_files, entries, grasslte_air=grasslte_air)
+        self.assertEqual(set(staged.keys()), set(entries.keys()))
+        for name, expected_size in (
+            ("air_mode_close.bin", (128, 128)),
+            ("air_mode_open.bin", (128, 128)),
+            ("air_mode_forbid.bin", (128, 128)),
+            ("air_mode_conn.bin", (48, 48)),
+        ):
+            w, h, _, flags = q65.decode_lvgl_v9_i8_any(staged[q65.bkdr1313(name)])
+            self.assertEqual((w, h, flags), (*expected_size, q65.LV_IMAGE_FLAGS_COMPRESSED))
+        open_img = q65.decode_lvgl_v9_i8_to_pil(staged[q65.bkdr1313("air_mode_open.bin")])
+        # Center of swept-wing jet must be HyperOS 4 blue, while upper-circle background stays ice-white
+        cr, cg, cb, ca = open_img.getpixel((64, 60))
+        self.assertGreater(cb - cr, 100)
+        self.assertEqual(ca, 255)
+        br, bg, bb, ba = open_img.getpixel((64, 15))
+        self.assertGreater(br, 210)
+        self.assertEqual(ba, 255)

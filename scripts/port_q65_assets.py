@@ -724,13 +724,82 @@ def port_pressure_anim(q_files: Dict[str, bytes], entries: Dict[int, bytes]) -> 
 
 
 
-def port_control_center_os4_tiles(q_files: Dict[str, bytes], entries: Dict[int, bytes]) -> Dict[int, bytes]:
+def load_grasslte_control_center_air_assets(grasslte_source: Path) -> Dict[str, bytes]:
+    """Load Xiaomi Watch 5 eSIM (`grasslte`) HyperOS 4 Airplane Mode assets from `vela_app.bin`."""
+    raw = load_bin_from_dir_or_zip(grasslte_source, "vela_app.bin")
+    _, root, _ = parse_romfs(raw, verify_checksums=False)
+    files = walk_romfs_files(root)
+    out: Dict[str, bytes] = {}
+    for rel in ("control_center/icon/air_mode_open.bin", "control_center/bar/air.bin"):
+        if rel in files:
+            out[rel] = files[rel]
+    return out
+
+
+def _extract_blue_glyph_mask(src_img, target_size: Tuple[int, int] = (128, 128)):
+    """Extract an anti-aliased L-mode glyph coverage mask from a HyperOS 4 blue-on-white icon."""
+    from PIL import Image
+
+    w, h = src_img.size
+    cx, cy = w / 2.0, h / 2.0
+    max_r = min(w, h) * 0.38
+    max_r2 = max_r * max_r
+    bg_r, bg_g, bg_b, _ = src_img.getpixel((int(round(cx)), max(1, int(round(h * 0.14)))))
+    px = src_img.load()
+
+    best_delta = 0.0
+    for y in range(h):
+        dy2 = (y - cy) ** 2
+        if dy2 > max_r2:
+            continue
+        for x in range(w):
+            if (x - cx) ** 2 + dy2 > max_r2:
+                continue
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            delta = (bg_r - r) * 0.6 + (bg_g - g) * 0.4
+            if b > r + 15 and delta > best_delta:
+                best_delta = delta
+
+    if best_delta < 20.0:
+        return None
+
+    mask = Image.new("L", (w, h), 0)
+    mpx = mask.load()
+    for y in range(h):
+        dy2 = (y - cy) ** 2
+        if dy2 > max_r2:
+            continue
+        for x in range(w):
+            if (x - cx) ** 2 + dy2 > max_r2:
+                continue
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            delta = (bg_r - r) * 0.6 + (bg_g - g) * 0.4
+            t = max(0.0, min(1.0, delta / best_delta))
+            if t > 0.02:
+                mpx[x, y] = int(round(t * 255.0))
+
+    if (w, h) != target_size:
+        mask = mask.resize(target_size, Image.Resampling.LANCZOS)
+    return mask
+
+
+def port_control_center_os4_tiles(
+    q_files: Dict[str, bytes],
+    entries: Dict[int, bytes],
+    grasslte_air: Optional[Dict[str, bytes]] = None,
+) -> Dict[int, bytes]:
     """Restyle o65m-exclusive Control Center tiles to match HyperOS 4 frosted-glass & ice-white aesthetics.
 
     Covers Keep-Screen-On (`bright_{close,open}_OS2.bin`), eSIM Cellular
-    (`mobile_network_{close,open,forbid}.bin`), and Airplane Mode (`air_mode_{open,forbid}.bin`),
+    (`mobile_network_{close,open,forbid}.bin`), and Airplane Mode (`air_mode_{close,open,forbid}.bin`),
     sampling exact circle alpha, frosted-glass background, ice-white open circle, and accent blue
-    directly from q65's `raise_bright_{close,open}.bin`.
+    directly from q65's `raise_bright_{close,open}.bin`. When `grasslte_air` is supplied, Airplane Mode
+    uses Xiaomi Watch 5 eSIM (`grasslte`) HyperOS 4's sleek swept-back jet glyph (for both the 128x128
+    Control Center toggle and the 48x48 `air_mode_conn.bin` status-bar icon).
     """
     from PIL import Image
 
@@ -751,6 +820,22 @@ def port_control_center_os4_tiles(q_files: Dict[str, bytes], entries: Dict[int, 
     )
     qopx = q_open_ref.load()
 
+    def _compose_pixel(qa: int, t: float, mode: str) -> Tuple[int, int, int, int]:
+        if mode == "close":
+            ca = int(round((close_bg_a * (1.0 - t) + 255.0 * t) * (qa / 255.0)))
+            cr = int(round(close_bg_r * (1.0 - t) + 255.0 * t))
+            cg = int(round(close_bg_g * (1.0 - t) + 255.0 * t))
+            cb = int(round(close_bg_b * (1.0 - t) + 255.0 * t))
+            return (cr, cg, cb, ca)
+        if mode == "forbid":
+            ca = int(round((close_bg_a * (1.0 - t) + 115.0 * t) * (qa / 255.0)))
+            return (255, 255, 255, ca)
+        # "open"
+        nr = int(round(open_bg_r * (1.0 - t) + accent_r * t))
+        ng = int(round(open_bg_g * (1.0 - t) + accent_g * t))
+        nb = int(round(open_bg_b * (1.0 - t) + accent_b * t))
+        return (nr, ng, nb, qa)
+
     def restyle(src_img, mode: str):
         w, h = src_img.size
         bg_r, bg_g, bg_b, bg_a = src_img.getpixel((64, 15))
@@ -770,21 +855,29 @@ def port_control_center_os4_tiles(q_files: Dict[str, bytes], entries: Dict[int, 
                 else:
                     l_cur = (r + g + b) / 3.0
                     t = max(0.0, min(1.0, (l_cur - l_bg) / max(1.0, 255.0 - l_bg)))
-                if mode == "close":
-                    ca = int(round((close_bg_a * (1.0 - t) + 255.0 * t) * (qa / 255.0)))
-                    cr = int(round(close_bg_r * (1.0 - t) + 255.0 * t))
-                    cg = int(round(close_bg_g * (1.0 - t) + 255.0 * t))
-                    cb = int(round(close_bg_b * (1.0 - t) + 255.0 * t))
-                    npx[x, y] = (cr, cg, cb, ca)
-                elif mode == "forbid":
-                    ca = int(round((close_bg_a * (1.0 - t) + 115.0 * t) * (qa / 255.0)))
-                    npx[x, y] = (255, 255, 255, ca)
-                else:  # "open"
-                    nr = int(round(open_bg_r * (1.0 - t) + accent_r * t))
-                    ng = int(round(open_bg_g * (1.0 - t) + accent_g * t))
-                    nb = int(round(open_bg_b * (1.0 - t) + accent_b * t))
-                    npx[x, y] = (nr, ng, nb, qa)
+                npx[x, y] = _compose_pixel(qa, t, mode)
         return out
+
+    def restyle_from_mask(mask_img, mode: str):
+        w, h = mask_img.size
+        out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        mpx = mask_img.load()
+        npx = out.load()
+        for y in range(h):
+            for x in range(w):
+                qa = qopx[x, y][3]
+                if qa == 0:
+                    continue
+                npx[x, y] = _compose_pixel(qa, mpx[x, y] / 255.0, mode)
+        return out
+
+    grasslte_air_mask = None
+    if grasslte_air:
+        g_open_raw = grasslte_air.get("control_center/icon/air_mode_open.bin")
+        if g_open_raw is not None:
+            g_open_img = decode_lvgl_v9_i8_to_pil(g_open_raw)
+            if g_open_img is not None:
+                grasslte_air_mask = _extract_blue_glyph_mask(g_open_img, (128, 128))
 
     # (target_entry, glyph_source_entry, mode)
     specs = (
@@ -802,23 +895,40 @@ def port_control_center_os4_tiles(q_files: Dict[str, bytes], entries: Dict[int, 
     for target_name, glyph_src_name, mode in specs:
         t_hash = bkdr1313(target_name)
         s_hash = bkdr1313(glyph_src_name)
-        if t_hash not in entries or s_hash not in entries:
+        if t_hash not in entries:
             continue
         t_dec = decode_lvgl_v9_i8_body(entries[t_hash])
         if t_dec is None or t_dec[:2] != (128, 128):
             continue
-        if glyph_src_name not in src_cache:
-            src_img = decode_lvgl_v9_i8_to_pil(entries[s_hash])
-            if src_img is None or src_img.size != (128, 128):
+        if glyph_src_name == "air_mode_close.bin" and grasslte_air_mask is not None:
+            styled = restyle_from_mask(grasslte_air_mask, mode)
+        else:
+            if s_hash not in entries:
                 continue
-            src_cache[glyph_src_name] = src_img
-        styled = restyle(src_cache[glyph_src_name], mode)
+            if glyph_src_name not in src_cache:
+                src_img = decode_lvgl_v9_i8_to_pil(entries[s_hash])
+                if src_img is None or src_img.size != (128, 128):
+                    continue
+                src_cache[glyph_src_name] = src_img
+            styled = restyle(src_cache[glyph_src_name], mode)
         compress = t_dec[3] == LV_IMAGE_FLAGS_COMPRESSED
         payload = encode_lvgl_v9_i8(styled, compress=compress)
         rw, rh, _, rflags = decode_lvgl_v9_i8_any(payload)
         if (rw, rh) != (128, 128) or rflags != (LV_IMAGE_FLAGS_COMPRESSED if compress else 0):
             raise ValueError(f"Invalid restyled Control Center tile {target_name}")
         staged[t_hash] = payload
+
+    # Upgrade top status-bar airplane icon (`air_mode_conn.bin`) to grasslte's swept-back jet as well
+    if grasslte_air and "control_center/bar/air.bin" in grasslte_air:
+        conn_hash = bkdr1313("air_mode_conn.bin")
+        if conn_hash in entries:
+            conn_pay = transcode_q65_to_o65m_entry(
+                grasslte_air["control_center/bar/air.bin"],
+                entries[conn_hash],
+            )
+            if conn_pay is not None:
+                staged[conn_hash] = conn_pay
+
     return staged
 
 
@@ -826,6 +936,7 @@ def patch_egmi(
     q_files: Dict[str, bytes],
     o65m_source: Path,
     out_path: Path,
+    grasslte_air: Optional[Dict[str, bytes]] = None,
 ) -> Dict[str, object]:
     """Patch exact-dimension, aspect-safe cross-dimension, and renamed/animation HyperOS 4 assets in `vela_app.bin`."""
     q_mod_map = build_q65_module_hash_map(q_files)
@@ -954,7 +1065,7 @@ def patch_egmi(
     cc_rf = o_root.get_file("control_center.res")
     if cc_rf is not None:
         cc_app_hash, cc_entries = parse_egmi_res(cc_rf.data)
-        cc_staged = port_control_center_os4_tiles(q_files, cc_entries)
+        cc_staged = port_control_center_os4_tiles(q_files, cc_entries, grasslte_air=grasslte_air)
         if cc_staged:
             payload_delta += sum(len(v) - len(cc_entries[k]) for k, v in cc_staged.items())
             cc_entries.update(cc_staged)
@@ -1322,6 +1433,12 @@ def main() -> int:
         help="Input o65m OTA .zip or directory of vela_*.bin files (required for --patch-*)",
     )
     parser.add_argument(
+        "--grasslte",
+        type=Path,
+        default=None,
+        help="Optional Xiaomi Watch 5 eSIM (grasslte) mcu_res_ota.zip or dir for HyperOS 4 Airplane Mode icons",
+    )
+    parser.add_argument(
         "--out-dir",
         type=Path,
         help="Output directory for patched vela_*.bin files (default: writes into --out-dir/patched_bins)",
@@ -1359,7 +1476,12 @@ def main() -> int:
             src = bins_dir / "vela_app.bin" if (bins_dir / "vela_app.bin").is_file() else args.o65m
             if src is None:
                 parser.error("--o65m is required when vela_app.bin is not in --in-place-bins-dir")
-            patch_egmi(q_files, src, bins_dir / "vela_app.bin")
+            grasslte_air = (
+                load_grasslte_control_center_air_assets(args.grasslte)
+                if args.grasslte is not None and args.grasslte.exists()
+                else None
+            )
+            patch_egmi(q_files, src, bins_dir / "vela_app.bin", grasslte_air=grasslte_air)
 
         if args.patch_whatsapp:
             src = bins_dir / "vela_system.bin" if (bins_dir / "vela_system.bin").is_file() else args.o65m

@@ -275,6 +275,8 @@ def main() -> int:
                     args.q65_url,
                     "--o65m",
                     str(args.private_zip),
+                    "--grasslte",
+                    str(args.grasslte),
                     "--in-place-bins-dir",
                     str(patched_dir),
                     "--patch-egmi",
