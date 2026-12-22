@@ -1,15 +1,16 @@
-"""End-to-end release tests with deliberately distinct resource partitions."""
-
+"""Release tests cover both the code and resource baseline."""
+import io
 import json
+import random
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts import generate_release_notes, release_ota
+from scripts import check_ota_base, generate_release_notes, release_ota as ota
 from scripts.stage_pages_ota import stage_ota_for_pages
-from scripts.test_build_incremental_ota import _make_fake_ota_zip
+from scripts.test_build_incremental_ota import _make_fake_ota_zip as write
 
 
 class TestReleaseOta(unittest.TestCase):
@@ -22,110 +23,160 @@ class TestReleaseOta(unittest.TestCase):
         self.prev = self.root / "previous"
         self.out.mkdir()
         self.prev.mkdir()
-        _make_fake_ota_zip(self.stock, {"vela_ap.bin": b"stock"})
+        self.parts = {key: b"A" * 8192 for key in ota.TRACKED}
+        self.parts["vela_quickapp.bin"] = random.Random(1).randbytes(16384)
+        write(self.stock, {k: b"stock" for k in self.parts})
         self.names = []
-        for i, variant in enumerate(release_ota.VARIANTS):
+        for i, variant in enumerate(ota.VARIANTS):
             name = f"3.110.078_o65m_{variant}.zip"
-            parts = {key: bytes([65 + i]) * 8192 for key in release_ota.RESOURCES}
-            _make_fake_ota_zip(self.prev / name, parts)
-            if variant == "os4":
+            parts = dict(self.parts, **{"vela_ap.bin": bytes([65 + i]) * 8192})
+            write(self.prev / name, parts)
+            parts["vela_quickapp.bin"] = b"!" + parts["vela_quickapp.bin"][1:]
+            if i == 0:
                 parts["vela_app.bin"] = b"changed" + b"A" * 8185
-            _make_fake_ota_zip(self.out / name, {**parts, "vela_ap.bin": b"target"})
+            write(self.out / name, parts)
             self.names.append(name.replace(".zip", "_code_slim.zip"))
+        self.full = self.names[0].replace("_code_slim.zip", ".zip")
+
+    def build(self, **kwargs):
+        return ota.build_packages(self.stock, self.out, self.prev, "v2.0.4", **kwargs)
 
     def stage(self, report):
-        return stage_ota_for_pages(self.out, self.root / "pages", "v2.0.1", "owner/repo",
+        return stage_ota_for_pages(self.out, self.root / "pages", "v2.0.5", "owner/repo",
                                    "https://example.com", resource_report=report)
 
     def test_baselines_and_published_metadata(self):
-        report = release_ota.build_packages(self.stock, self.out, self.prev, "v2.0.0")
-        self.assertEqual(set(report), set(self.names))
+        report = self.build()
         self.assertEqual([report[n]["resource_mode"] for n in self.names], ["delta", "unchanged"])
-        for i, name in enumerate(self.names):
-            with zipfile.ZipFile(self.out / name) as z:
+        for i, n in enumerate(self.names):
+            with zipfile.ZipFile(self.out / n) as z:
                 self.assertEqual("vela_app.patch" in z.namelist(), i == 0)
+                self.assertIn("vela_quickapp.patch", z.namelist())
+                self.assertFalse(set(z.namelist()) & ota.CODE)
+                self.assertNotIn(b"dd if=", z.read("ota.sh"))
+            self.assertEqual(report[n]["code_mode"], "delta")
         manifest = self.stage(report)
-        notes = generate_release_notes.resource_notes(manifest, "v2.0.1")
-        for text in ("含资源差分", "沿用同档 v2.0.0"):
+        notes = generate_release_notes.resource_notes(manifest, "v2.0.5")
+        for text in ("含资源差分", "仅代码更新", "v2.0.4"):
             self.assertIn(text, notes)
-        # Missing previous baseline yields unverified mode
-        (self.prev / "3.110.078_o65m_os4_private.zip").unlink()
-        report_unv = release_ota.build_packages(self.stock, self.out, self.prev, "v2.0.0")
-        self.assertEqual(report_unv[self.names[1]]["resource_mode"], "unverified")
-        self.assertIsNone(report_unv[self.names[1]]["resource_base_tag"])
-        self.assertIn("基线未核实", generate_release_notes.resource_notes(self.stage(report_unv), "v2.0.1"))
         with self.assertRaisesRegex(ValueError, "tag mismatch"):
             generate_release_notes.resource_notes(manifest, "v2.0.2")
         (self.out / self.names[1]).write_bytes(b"other package")
         with self.assertRaisesRegex(ValueError, "Stale OTA"):
             self.stage(report)
 
-    def test_oversize_fallback_is_visible(self):
-        report = release_ota.build_packages(self.stock, self.out, self.prev, "v2.0.0")
+    def test_noop_missing_base_and_oversize_never_ship_partial_updates(self):
+        self.build()
         size = (self.out / self.names[0]).stat().st_size
-        with patch.object(release_ota, "CF_PAGES_MAX_FILE_BYTES", size):
-            report = release_ota.build_packages(self.stock, self.out, self.prev, "v2.0.0")
-        self.assertEqual(report[self.names[0]]["resource_mode"], "omitted")
-        self.assertIn("差分超限", generate_release_notes.resource_notes(self.stage(report), "v2.0.1"))
+        with patch.object(ota, "CF_PAGES_MAX_FILE_BYTES", size):
+            report = self.build()
+        self.assertEqual(report[self.names[0]]["status"], "oversize")
+        self.assertFalse((self.out / self.names[0]).exists())
+        self.assertIn("差分超限", generate_release_notes.resource_notes(self.stage(report), "v2.0.5"))
+        (self.prev / self.full).unlink()
+        for file in self.prev.glob("*.zip"):
+            (self.out / file.name).write_bytes(file.read_bytes())
+        manifest = self.stage(self.build())
+        self.assertEqual(manifest["packages"], [])
+        self.assertEqual([e["status"] for e in manifest["skipped"]], ["no_base", "unchanged"])
+        self.assertFalse(list(self.out.glob("*slim*")))
+        notes = generate_release_notes.render_release_notes("v2.0.5", prev_tag="v2.0.4",
+            changed_files=[], commits=[], ota_manifest=manifest)
+        self.assertIn("基线未核实", notes)
+        self.assertIn("无需刷机", notes)
+        self.assertNotIn(self.names[1], notes)
 
-    def test_incomplete_previous_zip_cannot_claim_unchanged(self):
-        _make_fake_ota_zip(self.prev / "3.110.078_o65m_os4.zip", {"vela_app.bin": b"A"})
-        with self.assertRaisesRegex(RuntimeError, "missing from base or target"):
-            release_ota.build_packages(self.stock, self.out, self.prev, "v2.0.0")
+    def test_unchanged_release_does_not_offer_nonexistent_packages(self):
+        for previous in self.prev.glob("*.zip"):
+            (self.out / previous.name).write_bytes(previous.read_bytes())
+        manifest = self.stage(self.build())
+        notes = generate_release_notes.render_release_notes(
+            "v2.0.5", prev_tag="v2.0.4", changed_files=["scripts/release_ota.py"],
+            commits=[], ota_manifest=manifest)
+        self.assertIn("无固件改动", notes)
+        self.assertNotIn("_code_slim.zip", notes)
+        self.assertEqual(manifest["hosted_count"], 0)
+
+    def test_incomplete_or_unmanaged_partitions_fail_closed(self):
+        write(self.prev / self.full, {"vela_app.bin": b"A"})
+        with self.assertRaisesRegex(ValueError, "missing partition"):
+            self.build()
+        write(self.prev / self.full, dict(self.parts, **{"vela_sbl.bin": b"A"}))
+        write(self.out / self.full, dict(self.parts, **{"vela_sbl.bin": b"B"}))
+        with self.assertRaisesRegex(ValueError, "Unmanaged"):
+            self.build()
+
+    def test_code_revert_to_stock_and_smaller_raw_quickapp(self):
+        write(self.out / self.full, {**self.parts, "vela_ap.bin": b"stock",
+              "vela_sensor.bin": b"new sensor", "vela_quickapp.bin": bytes(16384)})
+        result = self.build()[self.names[0]]
+        self.assertEqual(result["partitions"], dict.fromkeys(ota.CODE, "slim"))
+        with zipfile.ZipFile(self.out / self.names[0]) as z:
+            self.assertEqual(z.read("vela_ap.bin"), b"stock")
+            self.assertNotIn("vela_app.patch", z.namelist())
+
+    def test_resource_only_and_partial_writes_order(self):
+        write(self.out / self.full, dict(self.parts, **{"vela_font.bin": b"new font"}))
+        self.assertEqual(self.build()[self.names[0]]["code_mode"], "unchanged")
+        write(self.out / self.full, {**self.parts, "vela_ap.bin": b"new AP",
+              "vela_quickapp.bin": self.parts["vela_quickapp.bin"] + b"!", "vela_app.bin": b"res"})
+        self.build()
+        with zipfile.ZipFile(self.out / self.names[0]) as z:
+            script = z.read("ota.sh")
+            self.assertLess(script.rindex(b"time \"ddelta_apply"), script.index(b"dd if="))
+
+    def test_intersection_and_preflight_reject_wrong_or_modified_source(self):
+        def probe(tag, name):
+            with zipfile.ZipFile(self.prev / name) as z:
+                fp = {i.filename: (i.file_size, i.CRC) for i in z.infolist()}
+            if tag == "v2.0.1":
+                return None
+            if tag == "v2.0.2":
+                fp["vela_app.bin" if "private" in name else "vela_ap.bin"] = (1, 42)
+            return fp
+        report = self.build(prior_tags=["v2.0.3", "v2.0.2", "v2.0.1", "v2.0.0"], fingerprint_fn=probe)
+        manifest = self.stage(report)
+        for n in self.names:
+            self.assertEqual(report[n]["compatible_from_tags"], ["v2.0.3", "v2.0.4"])
+            longer = "code" if "private" in n else "resource"
+            self.assertEqual(report[n][longer + "_compatible_from_tags"][0], "v2.0.2")
+        slim = self.out / self.names[0]
+        source = self.prev / self.full
+        check_ota_base.verify(manifest, slim, source, "v2.0.3", "os4")
+        with self.assertRaisesRegex(ValueError, "not verified"):
+            check_ota_base.verify(manifest, slim, source, "v2.0.2", "os4")
+        with self.assertRaisesRegex(ValueError, "vela_ap.bin"):
+            check_ota_base.verify(manifest, slim, self.prev / self.names[1].replace("_code_slim", ""),
+                                  "v2.0.4", "os4")
+        for name, data in self.parts.items():
+            (self.root / name).write_bytes(data + b"trailing flash bytes")
+        check_ota_base.verify(manifest, slim, self.root, "v2.0.4", "os4")
+        (self.root / "vela_font.bin").write_bytes(b"damaged")
+        with self.assertRaisesRegex(ValueError, "vela_font.bin"):
+            check_ota_base.verify(manifest, slim, self.root, "v2.0.4", "os4")
+        report[self.names[0]]["compatible_from_tags"].insert(0, "v2.0.2")
+        with self.assertRaisesRegex(ValueError, "Inconsistent"):
+            self.stage(report)
+
+    def test_explicit_range_and_invalid_responses(self):
+        path = self.prev / self.full
+        raw = path.read_bytes()
+        url = "https://example.org/full.zip"
+        asset = {"size": len(raw), "name": path.name, "url": url}
+        with patch.object(ota, "github_assets", return_value=[asset]):
+            with patch.object(ota.urllib.request, "urlopen") as get:
+                for status, size, body, expected in [
+                    (206, len(raw), raw, True), (200, len(raw), raw, False),
+                    (206, len(raw)+1, raw, False), (206, len(raw), raw[:-2], False)
+                ]:
+                    resp = io.BytesIO(body)
+                    resp.status = status
+                    resp.headers = {"Content-Range": f"bytes 0-{len(raw)-1}/{size}"}
+                    get.return_value = resp
+                    self.assertEqual(bool(ota.remote_fingerprint("v2.0.3", path.name)), expected)
+                    self.assertEqual(get.call_args.args[0].get_header("Range"), f"bytes=0-{len(raw)-1}")
 
     def test_published_and_reachable_only(self):
         published = [{"tagName": tag} for tag in ["stock-3.110.078", "v3.0.0", "v2.0.1", "v1.9.9"]]
         with patch("subprocess.check_output", side_effect=["v2.0.1\nv2.0.0\nv1.9.9\n", json.dumps(published)]):
-            self.assertEqual(release_ota.previous_release("v2.0.1"), "v1.9.9")
-
-    def test_multi_version_v2_compatible_range_and_stops_at_mismatch(self):
-        base_zip = self.prev / "3.110.078_o65m_os4.zip"
-        base_fp = release_ota.zip_resource_fingerprint(base_zip)
-        self.assertIsNotNone(base_fp)
-        # Also verify pure-Python Central Directory parser matches ZipFile metadata
-        raw_zip = base_zip.read_bytes()
-        eocd = raw_zip.rfind(b"PK\x05\x06")
-        import struct
-        cd_size, cd_off = struct.unpack_from("<II", raw_zip, eocd + 12)
-        self.assertEqual(
-            release_ota.parse_zip_cd_resource_fingerprint(raw_zip[cd_off : cd_off + cd_size]),
-            base_fp,
-        )
-
-        # Simulate v2.0.4 (base), v2.0.3 & v2.0.2 & v2.0.1 identical to v2.0.4, v2.0.0 different, v1.6.3 ignored
-        diff_fp = {**base_fp, "vela_app.bin": (base_fp["vela_app.bin"][0], base_fp["vela_app.bin"][1] ^ 1)}
-        fp_map = {
-            ("v2.0.3", "3.110.078_o65m_os4.zip"): base_fp,
-            ("v2.0.2", "3.110.078_o65m_os4.zip"): base_fp,
-            ("v2.0.1", "3.110.078_o65m_os4.zip"): base_fp,
-            ("v2.0.0", "3.110.078_o65m_os4.zip"): diff_fp,
-            ("v1.6.3", "3.110.078_o65m_os4.zip"): base_fp,
-        }
-        priv_fp = release_ota.zip_resource_fingerprint(self.prev / "3.110.078_o65m_os4_private.zip")
-        for t in ("v2.0.3", "v2.0.2", "v2.0.1", "v2.0.0", "v1.6.3"):
-            fp_map[(t, "3.110.078_o65m_os4_private.zip")] = priv_fp
-
-        report = release_ota.build_packages(
-            self.stock,
-            self.out,
-            self.prev,
-            "v2.0.4",
-            prior_tags=["v2.0.3", "v2.0.2", "v2.0.1", "v2.0.0", "v1.6.3"],
-            fingerprint_fn=lambda tag, asset: fp_map.get((tag, asset)),
-        )
-        self.assertEqual(
-            report["3.110.078_o65m_os4_code_slim.zip"]["compatible_from_tags"],
-            ["v2.0.1", "v2.0.2", "v2.0.3", "v2.0.4"],
-        )
-        # Private matches all the way back to v2.0.0, and stops before v1.6.3 (< v2.0.0)
-        self.assertEqual(
-            report["3.110.078_o65m_os4_private_code_slim.zip"]["compatible_from_tags"],
-            ["v2.0.0", "v2.0.1", "v2.0.2", "v2.0.3", "v2.0.4"],
-        )
-        manifest = stage_ota_for_pages(
-            self.out, self.root / "pages_multi", "v2.0.5", "owner/repo",
-            "https://example.com", resource_report=report,
-        )
-        notes = generate_release_notes.resource_notes(manifest, "v2.0.5")
-        self.assertIn("v2.0.1 ~ v2.0.4", notes)
-        self.assertIn("v2.0.0 ~ v2.0.4", notes)
+            self.assertEqual(ota.previous_release("v2.0.1"), "v1.9.9")

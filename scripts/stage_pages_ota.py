@@ -75,6 +75,15 @@ def stage_ota_for_pages(
         if p.is_file() and (p.name.endswith("_slim.zip") or p.name.endswith("_ddelta.zip"))
     )
 
+    skipped = []
+    if resource_report is not None:
+        if any(e.get("status", "ready") not in {"no_base", "oversize", "unchanged", "ready"}
+               for e in resource_report.values()):
+            raise ValueError("Unknown OTA report status")
+        skipped = [entry for entry in resource_report.values()
+                   if entry.get("status") in ("no_base", "oversize", "unchanged")]
+        resource_report = {name: entry for name, entry in resource_report.items()
+                           if entry.get("status", "ready") == "ready"}
     if resource_report is not None and set(resource_report) != {p.name for p in candidates}:
         raise ValueError("OTA report does not match the release package list")
     for src in candidates:
@@ -88,9 +97,16 @@ def stage_ota_for_pages(
             entry = resource_report[src.name]
             if entry["sha256"] != digest:
                 raise ValueError(f"Stale OTA report for {src.name}")
-            info = {key: entry[key] for key in ("resource_mode", "resource_base_tag")}
-            if "compatible_from_tags" in entry:
-                info["compatible_from_tags"] = entry["compatible_from_tags"]
+            if entry.get("status") == "ready":
+                code = entry["code_compatible_from_tags"]
+                resources = entry["resource_compatible_from_tags"]
+                allowed = [v for v in code if v in resources]
+                if (not allowed or allowed != entry["compatible_from_tags"]
+                        or allowed[-1] != entry["code_base_tag"]
+                        or allowed[-1] != entry["resource_base_tag"]
+                        or src.name != f"3.110.078_o65m_{entry['variant']}_code_slim.zip"):
+                    raise ValueError(f"Inconsistent code/resource baselines for {src.name}")
+            info = dict(entry)
 
         if size < max_bytes:
             dst = ota_out / src.name
@@ -124,6 +140,7 @@ def stage_ota_for_pages(
         "hosted_count": len(hosted),
         "fallback_only_count": len(fallback_only),
         "packages": hosted,
+        "skipped": skipped,
         "github_only": fallback_only,
     }
     (ota_out / "manifest.json").write_text(

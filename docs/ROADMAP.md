@@ -18,7 +18,7 @@
 | 待机续航 | `debug_agent.wasm` + `com.dbg.o65m v1.1.0` 按需唤醒 & `hrv_daemon` 低功耗 | 已完成 | 修复调试桥常驻 5s 重连导致夜间/摘表 `m1_pm_bt` 占锁与 `1.8%–4.9%/h` 异常掉电：改为开机默认待命休眠（息屏 `poll(-1)` 零唤醒）、快应用一键唤醒/休眠 + 可选开机自连 + `5s→60s` 退避与 5 分钟自动休眠兜底，并拉长 `hrv_daemon` 息屏轮询周期 |
 | 安装器架构 | Canopus 安装器通用 `[resources]` 流式落盘 | 已合入 `feat/o65m` | 8 KB 分块流式拷贝与回读校验，移除慢速联网 `ReFetch` |
 | 协作与文档 | 双端文档站 + Coding Agent 全仓上下文指南 | 已完成 | 提供 `/user/`、`/dev/`、`/agent/`、`/roadmap/` 与免登录反馈墙，方便外部开发者直接用 Coding Agent 上手 |
-| 增量分发 | `slim` / `ddelta` 增量 OTA 镜像与 25 MiB 门禁 | 已完成 | 常规 `*_slim.zip` 与 `*_ddelta.zip` 随站托管（`/ota/manifest.json`），构建期自动校验单文件 `< 25 MiB` |
+| 增量分发 | 同档代码与资源差分 | 已完成 | 按分区跳过未变化内容，QuickApp 压缩择小，按代码和资源的共同来源版本发布，完整增量达到 25 MiB 时仅提供全量包 |
 | OTA 一致性 | `/quickapp/.rom_rev` 首启热覆盖自动清理 | 已完成 | 开机通过 NSH `cmp` 检测新固件，首启自动清理旧 `/data` 热覆盖与图标缓存，避免旧版遮蔽 OTA 更新，同时保留同版本开发热调试 |
 | 固件变体与资产收口 | 2 变体 HyperOS 4 杂交架构 + OS 4 `breath.res` 合并收口 | 已完成 | 退役纯 OS 3 与独立 `os4_lab`，收口为 `os4`（公开主力版，标配 829 枚零解压热图标 + 255 KB 字体缓存）与 `os4_private`（极客满血版，吸收全部原 Lab 高阶优化）；通过 EGMI 去重与无损裁剪将 `breath.res` 从 `19.25 MiB` 压至 `2.97 MiB` 内置入包，告别 `ext_res` 联网拉取 |
 | 核心引擎与快应用 SDK | `o65m_core v1.4.0` + `o65m_core_sdk.js` + 三款自研快应用分层适配 | 已完成 | 落地超级岛 2.0 声明式交互浮窗（圆角屏 `336px` 适配 + 进度条 + 双操作键）、软墓碑/托管后台/限时租约（视频播放器黑名单）与 6 小时传输残留自动 GC；`canopus_store v1.2.0`、`debug_quickapp v1.3.0`、`hrv_quickapp v1.2.0` 完整跑通三类范式 |

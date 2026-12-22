@@ -971,7 +971,7 @@ def render_releases_page(github_repo: str, ver: str) -> str:
         <div>
           <h1 style="margin:0 0 6px;font-size:25px;">固件与增量包下载（{html.escape(ver)}）</h1>
           <p style="margin:0;color:var(--muted);font-size:14.5px;">
-            三档均内置 HRV、GNSS 修复和 Canopus 商店。<strong>首次安装、切换档位、跳版或不确定当前资源版本</strong>时，请选对应的<strong>全量包</strong>。同档升级前，请核对下方标出的资源基线。
+            两档均内置 HRV、GNSS 修复和 Canopus 商店。<strong>首次安装、切换档位、版本不在名单中或不确定代码与资源是否完整</strong>时，请选对应的<strong>全量包</strong>。
           </p>
         </div>
         <a class="rel-btn-sec" href="{gh_latest}" target="_blank" rel="noopener">前往 GitHub Releases 全部资产 →</a>
@@ -980,7 +980,7 @@ def render_releases_page(github_repo: str, ver: str) -> str:
 
     <section class="rel-card">
       <h2 style="margin:0 0 6px;font-size:20px;">一、全量固件包（GitHub Releases）</h2>
-      <p style="margin:0;color:var(--muted);font-size:14px;">完整固件包约 170+ MB，包含全部分区，托管于 GitHub Releases（另有其余变体、RPK 快应用与 <code>SHA256SUMS.txt</code>）。</p>
+      <p style="margin:0;color:var(--muted);font-size:14px;">完整固件包约 160 MB，包含全部分区，托管于 GitHub Releases（另有其余变体、RPK 快应用与 <code>SHA256SUMS.txt</code>）。</p>
       <div class="rel-grid">
         {full_cards_html}
       </div>
@@ -990,7 +990,7 @@ def render_releases_page(github_repo: str, ver: str) -> str:
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
         <div>
           <h2 style="margin:0 0 4px;font-size:20px;">二、Code Slim 增量包（本站直连下载）</h2>
-          <p style="margin:0;color:var(--muted);font-size:14px;">每包小于 25 MiB。只有标为「含资源差分」的包会更新资源。若从 v1.6.0 起只装过 Slim，请先使用同档全量包补齐 v1.6.1 的资源变化。</p>
+          <p style="margin:0;color:var(--muted);font-size:14px;">每包小于 25 MiB。请核对代码和资源的共同适用版本。仅代码更新也需要完整资源。</p>
         </div>
         <div class="tab-group" id="ota-mode-tabs">
           <button class="tab-btn active" data-mode="" type="button">全部</button>
@@ -1021,7 +1021,7 @@ def render_releases_page(github_repo: str, ver: str) -> str:
     }}
     function friendlyName(name) {{
       if (name.indexOf("o65m_os4_private_code_slim") >= 0) return "极客满血版 Private 增量包";
-      if (name.indexOf("o65m_os4_code_slim") >= 0) return "公开主力版 OS4 增量包（推荐）";
+      if (name.indexOf("o65m_os4_code_slim") >= 0) return "公开主力版 OS4 增量包";
       if (name.indexOf("mod-hybrid-dangerous_code_slim") >= 0) return "Hybrid-Dangerous 仅代码热更（旧命名）";
       if (name.indexOf("clean_mod-hybrid-os4_code_slim") >= 0) return "稳妥日常 HyperOS 4 杂交仅代码热更（旧命名）";
       if (name.indexOf("mod-hybrid-private_code_slim") >= 0) return "Hybrid-Private 增量包（旧命名）";
@@ -1036,12 +1036,24 @@ def render_releases_page(github_repo: str, ver: str) -> str:
       listEl.innerHTML = items.map(function (p) {{
         var badge = p.mode === "slim" ? "Slim · 本站直连" : "DDelta · 本站直连";
         var base = p.resource_base_tag;
+        var exact = !!p.code_base_tag;
         var ctags = Array.isArray(p.compatible_from_tags) ? p.compatible_from_tags.filter(Boolean) : [];
-        var compat = ctags.length >= 2 ? (ctags[0] + " ~ " + ctags[ctags.length - 1]) : (ctags[0] || base || "");
+        if (exact) {{
+          var code = p.code_compatible_from_tags || [];
+          var resources = p.resource_compatible_from_tags || [];
+          ctags = ctags.filter(function(t) {{ return code.includes(t) && resources.includes(t); }});
+          if (!ctags.length) return '<p>代码和资源没有共同适用版本，请使用全量包。</p>';
+        }}
+        var compat = ctags.join("、") || base || "";
         var hint = "资源基线未核实，请使用全量包";
         if (p.resource_mode === "omitted") hint = "资源差分超限，获取新版资源请使用全量包";
         if (compat && p.resource_mode === "delta") hint = "含资源差分 · 适用版本：同档 " + compat;
         if (compat && p.resource_mode === "unchanged") hint = "仅代码更新 · 适用版本：同档 " + compat + "（资源层一致）";
+        if (exact) {{
+          var kind = p.code_mode === "unchanged" ? "仅资源更新" :
+            (p.resource_mode === "delta" ? "代码与资源更新" : "仅代码更新");
+          hint = kind + " · 仅限同档完整基线 " + compat + "，无法确认请用全量包";
+        }}
         var shaShort = p.sha256 ? p.sha256.slice(0, 12) : "";
         return (
           '<div class="rel-item">' +
@@ -1082,6 +1094,11 @@ def render_releases_page(github_repo: str, ver: str) -> str:
       .then(function (data) {{
         allPkgs = Array.isArray(data.packages) ? data.packages : [];
         render();
+        if (Array.isArray(data.skipped) && data.skipped.length) {{
+          fbEl.textContent = data.skipped.map(function (p) {{
+            return p.variant + (p.status === "unchanged" ? " 与同档 " + p.code_base_tag + " 的固件一致，无需重刷" : " 请使用全量包");
+          }}).join(" · ");
+        }}
         var ghOnly = Array.isArray(data.github_only) ? data.github_only : [];
         if (ghOnly.length) {{
           fbEl.innerHTML =
