@@ -1673,17 +1673,15 @@ static void mvg_format_media_buffers(const char *song_title, const char *artist,
                                      char *out_hdr, uint32_t hdr_cap,
                                      char *out_sub, uint32_t sub_cap)
 {
-    uint32_t pos;
     if (!song_title || !song_title[0]) song_title = "正在播放音乐";
 
-    pos = mvg_append_str(out_banner, 0u, banner_cap, is_playing ? "♪ " : "‖ ");
-    (void)mvg_utf8_truncate_1line(out_banner + pos, banner_cap - pos, song_title, 9u);
-
-    pos = mvg_append_str(out_hdr, 0u, hdr_cap, "♪ ");
-    (void)mvg_utf8_truncate_1line(out_hdr + pos, hdr_cap - pos, song_title, 9u);
+    /* Watch MiSans font lacks U+266A ('♪') / U+2016 ('‖'), which render as tofu boxes;
+     * the native purple pill_dot already indicates media mode. */
+    (void)mvg_utf8_truncate_1line(out_banner, banner_cap, song_title, 10u);
+    (void)mvg_utf8_truncate_1line(out_hdr, hdr_cap, song_title, 10u);
 
     if (artist && artist[0]) {
-        pos = mvg_utf8_truncate_1line(out_sub, sub_cap, artist, 12u);
+        uint32_t pos = mvg_utf8_truncate_1line(out_sub, sub_cap, artist, 12u);
         (void)mvg_append_str(out_sub, pos, sub_cap, is_playing ? " · 正在播放" : " · 已暂停");
     } else {
         mvg_str_copy(out_sub, sub_cap, is_playing ? "媒体活态岛 · 点击顶部收起" : "媒体已暂停 · 点击播放");
