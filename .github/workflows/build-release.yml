@@ -164,7 +164,7 @@ jobs:
           Q65_URL: ${{ inputs.q65_url }}
         run: |
           python3 -m pip install --quiet pillow
-          python3 -m unittest scripts.test_hrv_open_export scripts.test_build_canopus_store_manifest scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site scripts.test_generate_release_notes scripts.test_stage_pages_ota scripts.test_build_incremental_ota scripts.test_release_ota -v
+          python3 -m unittest scripts.test_hrv_open_export scripts.test_build_canopus_store_manifest scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site scripts.test_generate_release_notes scripts.test_stage_pages_ota scripts.test_build_incremental_ota scripts.test_release_ota scripts.test_reuse_hrv_rpk -v
           EXTRA_ARGS=()
           if [ -n "$HYPEROS4_URL" ]; then
             EXTRA_ARGS+=(--grasslte-url "$HYPEROS4_URL")
@@ -390,7 +390,15 @@ jobs:
         working-directory: hrv_quickapp
         run: npm test
 
+      - name: Reuse the signed HRV release if app inputs match
+        id: hrv
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: python3 -m scripts.reuse_hrv_rpk --tag "$TAG"
+
       - name: Install aiot-toolkit & prepare signing keys
+        if: steps.hrv.outputs.reused != 'true'
         working-directory: hrv_quickapp
         env:
           RPK_PRIVATE_KEY: ${{ secrets.RPK_PRIVATE_KEY }}
@@ -409,35 +417,8 @@ jobs:
               -out sign/release/certificate.pem
           fi
 
-      - name: Sync HRV QuickApp version from release tag
-        if: steps.release.outputs.tag != ''
-        working-directory: hrv_quickapp
-        env:
-          TAG_NAME: ${{ steps.release.outputs.tag }}
-        run: |
-          python3 - << 'PYEOF'
-          import json, os, re
-          tag = os.environ.get("TAG_NAME", "")
-          m = re.match(r"^v(\d+)\.(\d+)\.(\d+)", tag)
-          if not m:
-              print(f"Skipping version sync for non-semver tag: {tag}")
-              raise SystemExit(0)
-          major, minor, patch = map(int, m.groups())
-          ver_name = f"{major}.{minor}.{patch}"
-          ver_code = major * 10000 + minor * 100 + patch
-          path = "src/manifest.json"
-          with open(path, "r", encoding="utf-8") as f:
-              data = json.load(f)
-          old_name, old_code = data.get("versionName"), data.get("versionCode")
-          data["versionName"] = ver_name
-          data["versionCode"] = ver_code
-          with open(path, "w", encoding="utf-8") as f:
-              json.dump(data, f, ensure_ascii=False, indent=2)
-              f.write("\n")
-          print(f"Synced {path}: {old_name} ({old_code}) -> {ver_name} ({ver_code})")
-          PYEOF
-
       - name: Build release RPK
+        if: steps.hrv.outputs.reused != 'true'
         working-directory: hrv_quickapp
         run: |
           npm run release

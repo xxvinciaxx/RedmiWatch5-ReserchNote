@@ -31,7 +31,7 @@ FIRMWARE_PATH_LABELS: list[tuple[str, str, str]] = [
     ("scripts/port_hyperos4_assets.py", "HyperOS 4 资源移植脚本", "HyperOS 4 asset porting script"),
     ("scripts/port_q65_assets.py", "红米手表 7 (q65) 资源移植脚本", "Redmi Watch 7 (q65) asset porting script"),
     ("scripts/egmi_res_tool.py", "EGMI 资源打包工具", "EGMI resource packer"),
-    ("scripts/release_ota.py", "三档资源基线选择", "OTA resource baseline selection"),
+    ("scripts/release_ota.py", "代码与资源基线选择", "OTA resource baseline selection"),
     ("scripts/build_incremental_ota.py", "增量 OTA 打包工具", "Incremental OTA builder"),
     ("assets/", "固件内置视听/图标资源 (assets/)", "Firmware-baked visual/audio assets (assets/)"),
     ("canopus/canopus_supervisor.elf", "Canopus Supervisor 核心", "Canopus Supervisor core"),
@@ -314,12 +314,12 @@ def _build_summary_zh(summary: dict[str, Any], prev_tag: str | None, commits: li
         fw_list = "、".join(summary["firmware_zh"])
         lines.append(
             f"> **本次更新说明（含固件改动）**：本次发布包含固件 / 预装组件更新（{fw_list}），"
-            "请按下方资源基线选择同档增量包或全量包。"
+            "请按下方代码和资源基线选择同档增量包或全量包。"
         )
     else:
         lines.append(
             "> **本次更新说明（无固件改动）**：本次发布不包含任何固件镜像改动，"
-            "**所有固件包与上一版完全一致，已刷写旧版魔改固件的用户无需重新刷机**。"
+            "**已经运行同档上一版完整固件的用户无需重新刷机**。"
         )
 
     parts: list[str] = []
@@ -361,12 +361,12 @@ def _build_summary_en(summary: dict[str, Any], prev_tag: str | None, commits: li
         fw_list = ", ".join(summary["firmware_en"])
         lines.append(
             f"> **Firmware Changes Included**: This release updates firmware / pre-baked components ({fw_list}). "
-            "Check the resource baseline below before selecting an incremental package."
+            "Check both code and resource baselines below before selecting an incremental package."
         )
     else:
         lines.append(
             "> **No Firmware Changes in This Release**: This release contains no firmware image changes — "
-            "**all firmware archives are identical to the previous release, and existing modded firmware users do not need to re-flash**."
+            "**users on the complete previous release of the same variant do not need to re-flash**."
         )
 
     parts: list[str] = []
@@ -409,6 +409,14 @@ def resource_notes(manifest: dict | None, tag: str) -> str:
         base = entry.get("resource_base_tag")
         mode = entry.get("resource_mode")
         compat = _format_compat_range(entry.get("compatible_from_tags"), base)
+        if entry.get("code_base_tag"):
+            tags = entry.get("compatible_from_tags") or []
+            if not tags:
+                raise ValueError("Empty compatibility intersection")
+            change = "仅资源更新" if entry["code_mode"] == "unchanged" else (
+                "含资源差分" if mode == "delta" else "仅代码更新")
+            lines.append(f"- `{entry['name']}` — {change}，仅限同档完整基线 / Same variant only **{', '.join(tags)}**")
+            continue
         hint = "基线未核实，请用全量包 / Unknown base, use full ZIP"
         if mode == "omitted":
             hint = "资源差分超限，请用全量包获取新版资源 / Code only, use full ZIP for new assets"
@@ -423,6 +431,13 @@ def resource_notes(manifest: dict | None, tag: str) -> str:
                 f"Code only (unchanged assets); directly compatible with same-variant **{compat}**"
             )
         lines.append(f"- `{entry['name']}` — {hint}")
+    for entry in manifest.get("skipped", []):
+        reason = {
+            "oversize": "完整差分超限，请使用全量包 / Use the full ZIP",
+            "no_base": "基线未核实，请使用全量包 / Use the full ZIP",
+            "unchanged": f"与同档 {entry.get('code_base_tag')} 固件一致，无需刷机 / No firmware update needed",
+        }[entry["status"]]
+        lines.append(f"- `{entry['variant']}` — {reason}")
     return "\n".join(lines)
 
 
@@ -443,6 +458,20 @@ def render_release_notes(
 
     v = read_module_versions(repo_root)
     summary = classify_changes(repo_root, changed_files, prev_tag, v)
+    unavailable = {entry["variant"] for entry in (ota_manifest or {}).get("skipped", [])}
+    if ota_manifest and "skipped" in ota_manifest:
+        if not ota_manifest["packages"] and all(e["status"] == "unchanged" for e in ota_manifest["skipped"]):
+            summary["firmware_changed"] = False
+        elif not summary["firmware_changed"]:
+            summary["firmware_changed"] = True
+            summary["firmware_zh"] = ["请查看各档固件对比"]
+            summary["firmware_en"] = ["check per-variant results"]
+
+    def slim_label(variant: str, prefix: str = "") -> str:
+        if variant in unavailable:
+            return "" if prefix else "—"
+        return f"{prefix}`3.110.078_o65m_{variant}_code_slim.zip`"
+
     zh_summary = _build_summary_zh(summary, prev_tag, commits)
     en_summary = _build_summary_en(summary, prev_tag, commits)
 
@@ -450,25 +479,25 @@ def render_release_notes(
 
 {zh_summary}
 
-### 中文下载指南（精简为 3 款 HyperOS 4 杂交固件）
+### 中文下载指南（精简为 2 款 HyperOS 4 杂交固件）
 
-- **全线统一基线（告别繁杂选包）**：已正式停止打包纯 OS 3 固件及冗余的 `*_slim.zip` / `*_ddelta.zip`；以下全部 3 款固件均默认内置 **HyperOS 4 全套视听与原生 App 资源 + 低功耗 HRV（`hrv_daemon.wasm` + `HRV监测` 快应用）+ 完整 GNSS/GPS 修复（零值过滤 + 海拔刷新 + EPO 修复）+ Canopus 插件商店 + 精简预装**。
+- **全线统一基线** 两款固件均默认内置 **HyperOS 4 全套视听与原生 App 资源 + 低功耗 HRV（`hrv_daemon.wasm` + `HRV监测` 快应用）+ 完整 GNSS/GPS 修复（零值过滤 + 海拔刷新 + EPO 修复）+ Canopus 插件商店 + 精简预装**。
 - **绝大多数用户直接选**：`3.110.078_o65m_os4.zip`（100% 原厂调频、无调试后门，eSIM 与续航最稳）。
 - **首次安装、跨档、跳版或资源版本不确定**时，请选完整 `.zip` 包。同档升级前请核对资源基线。仅刷过 v1.6.0 及后续 Slim 的用户需用同档全量包补齐 v1.6.1 的资源变化。
 - **商店精简与资产收口**：`vglite_demo` 已正式下架（由 `o65m_core` 内置矢量动效演示替代）；原 8 个底层开发运行时文件已合并为单个 **`o65m_dev_runtime.zip`**。
 
 #### 增量包适用版本说明 / Incremental OTA Compatibility
 
-> 自 `v2.0.0` 起，CI 自动校验历代同档完整包的 4 个资源分区（`vela_app/font/misc/system.bin`）指纹；若多个前代版本未改动固件资源层（仅更新 Canopus 插件或快应用），当前增量包可直接覆盖这些全部前代版本。
+> Slim 仅适用于下列代码和资源都匹配的完整同档基线。改过分区、缺少资源或不确定时请使用全量包。 / Use the full ZIP if either baseline is uncertain.
 
 {resource_notes(ota_manifest, tag)}
 
 #### 1. 固件包对照表（全线精简为 2 款，原 `os4_lab` 已全量合入）
 
-| 全量固件包 | 同档增量包（需核对资源基线） | 核心特性与定位 | 适合人群 |
+| 全量固件包 | 同档增量包（需核对代码和资源基线） | 核心特性与定位 | 适合人群 |
 | :--- | :--- | :--- | :--- |
-| `3.110.078_o65m_os4.zip` | `3.110.078_o65m_os4_code_slim.zip` | 原厂调频 / 无调试后门 / RIL 日志保留 / **829 枚全量零解压热图标 + 255KB 字体缓存 + 内置精简 OS 4 呼吸** | **公开主力版（90% 用户推荐）**：最稳最省电且极致流畅 |
-| `3.110.078_o65m_os4_private.zip` | `3.110.078_o65m_os4_private_code_slim.zip` | 主力版全部特性 + `ui_boost` 500MHz 动态升频 + **8ms 触控轮询 + Tileview 零透明混合 + 激进遥测/RIL 裁剪** + `boot.sh` 调试钩子 + 骑行心率广播 | **极客满血版**：追求极限跟手与调试能力 |
+| `3.110.078_o65m_os4.zip` | {slim_label('os4')} | 原厂调频 / 无调试后门 / RIL 日志保留 / **829 枚全量零解压热图标 + 255KB 字体缓存 + 内置精简 OS 4 呼吸** | **公开主力版（90% 用户推荐）**：最稳最省电且极致流畅 |
+| `3.110.078_o65m_os4_private.zip` | {slim_label('os4_private')} | 主力版全部特性 + `ui_boost` 500MHz 动态升频 + **8ms 触控轮询 + Tileview 零透明混合 + 激进遥测/RIL 裁剪** + `boot.sh` 调试钩子 + 骑行心率广播 | **极客满血版**：追求极限跟手与调试能力 |
 
 #### 2. Canopus 模块商店（推荐：表端一键下载、校验并安装插件）
 
@@ -507,8 +536,8 @@ docker pull ghcr.io/xxvinciaxx/redmiwatch5-hrv-server:latest
 
 ### Firmware Variants (2 HyperOS 4 Hybrid Builds — Former Lab Merged)
 Both variants include HyperOS 4 hybrid assets (829 zero-decompression hot-UI/widget icons + 255KB FreeType cache + built-in 2.97 MiB OS 4 `breath.res`), built-in low-power HRV, full GNSS/GPS fixes, Canopus plugin runtime, and debloating:
-- `3.110.078_o65m_os4.zip` + `3.110.078_o65m_os4_code_slim.zip` — Primary daily driver (stock CPU frequency, no debug hook, 255KB FT cache, 829 uncompressed hot icons, best eSIM/battery stability)
-- `3.110.078_o65m_os4_private.zip` + `3.110.078_o65m_os4_private_code_slim.zip` — Power-user full-featured build (absorbs former Lab tweaks: `ui_boost` 500MHz, 8ms touch poll, tileview opa skip, telemetry/RIL removal, `boot.sh` debug hook, cycling HR broadcast)
+- `3.110.078_o65m_os4.zip`{slim_label('os4', ' + ')} — Primary daily driver (stock CPU frequency, no debug hook, 255KB FT cache, 829 uncompressed hot icons, best eSIM/battery stability)
+- `3.110.078_o65m_os4_private.zip`{slim_label('os4_private', ' + ')} — Power-user full-featured build (absorbs former Lab tweaks: `ui_boost` 500MHz, 8ms touch poll, tileview opa skip, telemetry/RIL removal, `boot.sh` debug hook, cycling HR broadcast)
 
 ### Canopus Modules Included
 - `o65m_core-{v.get('o65m_core', '?')}.canopus` — Unified HyperOS 4 core engine (Q12 frosted glass, VelaMotion 60 FPS, QuickApp notify bridge, HRV reader; `vglite_demo` retired)

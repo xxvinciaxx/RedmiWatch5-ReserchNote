@@ -1037,11 +1037,16 @@ def render_releases_page(github_repo: str, ver: str) -> str:
         var badge = p.mode === "slim" ? "Slim · 本站直连" : "DDelta · 本站直连";
         var base = p.resource_base_tag;
         var ctags = Array.isArray(p.compatible_from_tags) ? p.compatible_from_tags.filter(Boolean) : [];
-        var compat = ctags.length >= 2 ? (ctags[0] + " ~ " + ctags[ctags.length - 1]) : (ctags[0] || base || "");
+        var compat = ctags.join("、") || (p.code_base_tag ? "" : base || "");
         var hint = "资源基线未核实，请使用全量包";
         if (p.resource_mode === "omitted") hint = "资源差分超限，获取新版资源请使用全量包";
         if (compat && p.resource_mode === "delta") hint = "含资源差分 · 适用版本：同档 " + compat;
         if (compat && p.resource_mode === "unchanged") hint = "仅代码更新 · 适用版本：同档 " + compat + "（资源层一致）";
+        if (p.code_base_tag) {{
+          var kind = p.code_mode === "unchanged" ? "仅资源更新" :
+            (p.resource_mode === "delta" ? "代码与资源更新" : "仅代码更新");
+          hint = compat ? kind + " · 仅限同档完整基线 " + compat + "，无法确认请用全量包" : "基线未知，请用全量包";
+        }}
         var shaShort = p.sha256 ? p.sha256.slice(0, 12) : "";
         return (
           '<div class="rel-item">' +
@@ -1082,6 +1087,11 @@ def render_releases_page(github_repo: str, ver: str) -> str:
       .then(function (data) {{
         allPkgs = Array.isArray(data.packages) ? data.packages : [];
         render();
+        if (Array.isArray(data.skipped) && data.skipped.length) {{
+          fbEl.textContent = data.skipped.map(function (p) {{
+            return p.variant + (p.status === "unchanged" ? " 与同档 " + p.code_base_tag + " 的固件一致，无需重刷" : " 请使用全量包");
+          }}).join(" · ");
+        }}
         var ghOnly = Array.isArray(data.github_only) ? data.github_only : [];
         if (ghOnly.length) {{
           fbEl.innerHTML =

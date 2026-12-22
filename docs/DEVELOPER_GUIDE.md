@@ -17,7 +17,7 @@
 
 - **CI 主力打包器**：[`tools/o65m-pack/`](../tools/o65m-pack/) 基于 `rayon` 并行修补 `vela_ap.bin` / `vela_sensor.bin` / `vela_quickapp.bin`，零拷贝重组全部 OTA `.zip` 变体，内建 `genromfs -a 512` 校验与两级防变砖 `u.sh` 脚本生成。
 - **Python 参考补丁**：[`scripts/patch_o65m_3110078.py`](../scripts/patch_o65m_3110078.py) 与 [`scripts/patch_quickapp_romfs.py`](../scripts/patch_quickapp_romfs.py) 与 Rust 引擎保持字节级一致。
-- **2 变体 HyperOS 4 杂交发布架构（原 `os4_lab` 已退役合入）**：`o65m-pack build-all` 与 [`scripts/build_hybrid_private.py`](../scripts/build_hybrid_private.py) 统一只产出 2 款内置 HRV + GNSS 完整修复 + Canopus + 精简预装 + **255 KB FreeType 字体缓存 + 829 枚全量零解压热图标 + 内置 2.97 MiB 精简 OS 4 `breath.res`** 的 HyperOS 4 杂交固件（`3.110.078_o65m_os4.zip` 公开主力版、`3.110.078_o65m_os4_private.zip` 极客满血版）及其对应的 `< 25 MiB` 增量包（`*_code_slim.zip`），已退役全部纯 OS 3 固件及冗余 `*_slim.zip` / `*_ddelta.zip`；`build_hybrid_private.py` 无损保留 `vela_ap.bin` / `vela_sensor.bin` / `vela_quickapp.bin`，替换 4 个资源分区（含红米手表 7 `q65` 全量 46 个原生 `.res` 包共 1,130 项素材，其中血氧 `432×200` / 压力 `280×280` / 心率 `368×240` 测量动画采用原生尺寸无损 LZ4→RLE 转码 + 249 帧排水动画 + `grasslte` 49 枚 OS4 桌面图标与热图标零解压）；`egmi_res_tool.py` 在打包 `vela_app.bin` 时将高频迭代的健康 `.res` 包（`breath/sleep/heartrate/oxygen/pressure.res`）固定尾置，确保前置稳定资源偏移不变，配合 `build_incremental_ota.py --res-delta-base --max-bytes` 在 `< 25 MiB` 预算内支持 `vPrev → vCurr` 的代码 `slim` + 资源 `DDELTA50` 混合热更（超限时自动回退为纯代码 `code_slim`）。底层 8 个开发运行时文件（5 个 WASM 守护进程 + `canopus_supervisor.elf` + `manager_icon.bin` + `boot.sh.example`）统一打包为单个 `o65m_dev_runtime.zip` 分发。
+- **2 变体 HyperOS 4 杂交发布架构（原 `os4_lab` 已退役合入）**：`o65m-pack build-all` 与 [`scripts/build_hybrid_private.py`](../scripts/build_hybrid_private.py) 统一只产出 2 款内置 HRV + GNSS 完整修复 + Canopus + 精简预装 + **255 KB FreeType 字体缓存 + 829 枚全量零解压热图标 + 内置 2.97 MiB 精简 OS 4 `breath.res`** 的 HyperOS 4 杂交固件（`3.110.078_o65m_os4.zip` 公开主力版、`3.110.078_o65m_os4_private.zip` 极客满血版）及符合条件的 `< 25 MiB` 增量包（`*_code_slim.zip`），已退役全部纯 OS 3 固件及冗余 `*_slim.zip` / `*_ddelta.zip`；`build_hybrid_private.py` 无损保留 `vela_ap.bin` / `vela_sensor.bin` / `vela_quickapp.bin`，替换 4 个资源分区（含红米手表 7 `q65` 全量 46 个原生 `.res` 包共 1,130 项素材，其中血氧 `432×200` / 压力 `280×280` / 心率 `368×240` 测量动画采用原生尺寸无损 LZ4→RLE 转码 + 249 帧排水动画 + `grasslte` 49 枚 OS4 桌面图标与热图标零解压）；`egmi_res_tool.py` 在打包 `vela_app.bin` 时将高频迭代的健康 `.res` 包（`breath/sleep/heartrate/oxygen/pressure.res`）固定尾置，确保前置稳定资源偏移不变。底层 8 个开发运行时文件（5 个 WASM 守护进程 + `canopus_supervisor.elf` + `manager_icon.bin` + `boot.sh.example`）统一打包为单个 `o65m_dev_runtime.zip` 分发。
 - **发布与基线**　推送固件标签或从该标签运行发布流程。从分支手动发布时填写独立的 `release_tag`，例如 `v1.6.3`。工作流拒绝覆盖其他提交的标签。手动运行且未勾选 `publish_release` 时，仅构建和测试，不发布固件、Pages 或容器镜像。`python3 -m scripts.release_ota` 只使用历史中已有正式 Release 的同名档位全量包。构建报告与 ZIP 的 SHA-256 一同校验，Pages 和 Release 共享 `resource_base_tag` 与 `resource_mode`。四种状态为 `delta`（含差分）、`unchanged`（沿用基线资源）、`omitted`（超限省略）、`unverified`（未取得基线）。后两种情况请用全量包更新资源。
 - **商店安装状态**　桥接器核对 `/data/canopus/inbox/` 内同一代的 `.ko` 和 `.cmi`（无后缀、`.b` 或 `.c`）。临时文件不计入安装记录。替换模块时先确认 INSTALL，再请求 REMOVE。若旧模块需要重启才能移除，则仅设置新模块的启用意图，返回重启提示。
 - **OTA 首启覆盖自洁（`/quickapp/.rom_rev` + NSH `cmp`）**：打包器在 `/quickapp/.rom_rev` 写入本次内置 ELF/WASM/图标的 16 位 SHA-256 指纹。每次开机 `u.sh` 通过 NuttX NSH 内置 `cmp /quickapp/.rom_rev /data/.rom_rev` 检测固件版本变化：仅在刷入新固件的首次开机自动清除 `/data/canopus/{supervisor.elf,cpc_boot_init.wasm,canopus_store_bridge.wasm,manager_icon.bin}` 与 `/data/quickapp/files/com.hrv.o65m/hrv_daemon.override.wasm` 并更新 `/data/.rom_rev`；同版本常规重启不动 `/data`，从而同时保证 OTA 更新不被旧残留遮蔽且保留开发期热覆盖调试能力。
@@ -30,6 +30,17 @@
 | 快应用 GPS 零值过滤修复 | `vela_ap.bin` (`sensor_gps_topic_cb @ 0x60D699A0`) | NOP 4 处 `< FLT_MIN` 分支（12 B），保留经纬度零值与 6 项 `NaN/Inf` 检查 |
 | 海拔刷新 & EPO 修复 | `vela_ap.bin` (`0x60D69AE0`) / `vela_sensor.bin` | 解除静态海拔缓存锁死；修复 `gnss_epo_6h_aiding` 重复打开与 FD 泄漏 |
 | `/quickapp` ROMFS 精简 | `vela_quickapp.bin` | 清理 17 个冗余轻应用与 3 个重复包（省约 `6.49 MB`），禁用 `onetrack` 遥测 |
+
+#### 同档增量与 HRV 版本
+
+- 发布入口为 `python3 -m scripts.release_ota`。先核对同档上一个正式全量包的 GitHub SHA-256，再比较七个分区。未变化的分区跳过。QuickApp 在压缩补丁较小时用 DDELTA50，AP、Sensor 有变化才整分区写入。四个资源分区用差分。无变化、缺少基线、达到 25 MiB 时都不发布 Slim。下载损坏、出现未支持的分区变化时停止构建。
+- CI 按发布附件大小发送明确起止位置的 HTTP Range 请求，读取历史 ZIP 目录的长度和 CRC32。沿同档版本向前回溯，读取失败或指纹不连续就停止。`code_compatible_from_tags` 与 `resource_compatible_from_tags` 分别用于排查兼容性，只有交集 `compatible_from_tags` 可用于选包。完整版本的兼容性无法证明某块手表的实际分区状态。
+- 下载站 `/ota/manifest.json` 中的 `base_partitions` 包含源镜像长度和 SHA-256。用下面的命令检查同档来源全量包或一份本机导出的分区文件目录。目录应含 `vela_ap.bin`、`vela_sensor.bin`、`vela_quickapp.bin`、`vela_app.bin`、`vela_font.bin`、`vela_misc.bin` 和 `vela_system.bin`。对分区快照仅校验有效镜像长度。此命令不连接手表，无法替代实际设备的基线确认。设备端按块写入，不提供跨分区回滚。
+- HRV 的版本由 `hrv_quickapp/src/manifest.json` 独立管理。修改应用源码或依赖时更新 `versionName` 并递增 `versionCode`。相同版本且输入匹配时复用上一版已签名 RPK 并验证摘要。需要轮换签名或升级构建环境时也请提升应用版本。
+
+```bash
+python3 -m scripts.check_ota_base manifest.json 3.110.078_o65m_os4_code_slim.zip previous/3.110.078_o65m_os4.zip --from-tag v2.0.9 --variant os4
+```
 
 ### 2. WAMR 原生守护进程与调试桥
 

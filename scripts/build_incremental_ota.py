@@ -2,7 +2,8 @@
 """
 build_incremental_ota.py — Incremental & Slim OTA Packer for REDMI Watch 5 eSIM (o65m 3.110.078)
 
-Supports two verified modes grounded directly in stock o65m 3.110.078
+The release pipeline uses adaptive mode with the previous same-variant full ZIP.
+The standalone CLI also offers two modes grounded directly in stock o65m 3.110.078
 vela_sbl/ota_recovery.sh + vela_ota/init.d/rcS + vela_ota/ddelta_apply:
 
   1. --mode slim   (Partition-level slim OTA zip, ~11-21 MB vs 174 MB full)
@@ -11,7 +12,7 @@ vela_sbl/ota_recovery.sh + vela_ota/init.d/rcS + vela_ota/ddelta_apply:
      - Includes ONLY partitions whose bytes differ from stock_zip.
      - Generates a minimal ota.sh that checks & dd's only those partitions,
        then sets ota.progress.current=90 so vela_ota/rcS completes cleanly.
-     - Safe for switching between ANY mod variants already on 3.110.078.
+     - Not a compatibility guarantee for published Slim packages.
 
   2. --mode ddelta (Byte-level DDELTA50 differential OTA zip, ~1-3 MB vs 174 MB full)
      - Uses the exact DDELTA50 format verified from vela_ota.bin's builtin
@@ -441,6 +442,11 @@ def build_incremental_ota(
     res_delta_base: Path | None = None,
     max_bytes: int = 0,
 ) -> dict:
+    # Release builds compare BOTH classes against the same published image.
+    adaptive = mode == "adaptive"
+    if adaptive:
+        if not verify or res_delta_base != base_zip:
+            raise ValueError("Adaptive builds require one verified code and resource base")
     excluded = set(exclude_partitions or ())
     with zipfile.ZipFile(base_zip, "r") as zbase, zipfile.ZipFile(target_zip, "r") as ztgt:
         if "vela_ota.bin" not in zbase.namelist():
@@ -462,7 +468,7 @@ def build_incremental_ota(
                 changed.append((name, b_old, b_new))
 
         res_changed: List[Tuple[str, bytes, bytes]] = []
-        if res_delta_base is not None and excluded and mode == "slim":
+        if res_delta_base is not None and excluded and mode in ("slim", "adaptive"):
             with zipfile.ZipFile(res_delta_base, "r") as zprev:
                 for name in sorted(excluded):
                     if name not in PARTITION_DEV_MAP:
@@ -477,6 +483,8 @@ def build_incremental_ota(
                         res_changed.append((name, b_prev, b_new))
 
     if not changed and not res_changed:
+        if adaptive:
+            return {"mode": "unchanged", "partitions": []}
         raise RuntimeError("No changed partitions found between base_zip and target_zip")
 
     code_entries: List[Tuple[str, str, str, str]] = []
@@ -485,27 +493,24 @@ def build_incremental_ota(
 
     for name, b_old, b_new in changed:
         dev_node = PARTITION_DEV_MAP[name]
-        if mode == "slim":
-            code_entries.append((name, dev_node, name, "slim"))
-            code_payloads[name] = b_new
-            code_stats.append({
-                "partition": name,
-                "dev": dev_node,
-                "part_mode": "slim",
-                "raw_bytes": len(b_new),
-            })
-        elif mode == "ddelta":
-            patch_name = name[:-4] + ".patch" if name.endswith(".bin") else name + ".patch"
+        # Keep AP and Sensor as full images when changed. Patching them in
+        # place would require separate boot/recovery testing.
+        if mode == "ddelta" or (adaptive and name == "vela_quickapp.bin"):
+            patch_name = name.removesuffix(".bin") + ".patch"
             patch_bytes, st = _encode_and_verify_ddelta(name, b_old, b_new, block_size, verify)
-            code_entries.append((name, dev_node, patch_name, "ddelta"))
-            code_payloads[patch_name] = patch_bytes
-            st["partition"] = name
-            st["dev"] = dev_node
-            st["part_mode"] = "ddelta"
-            st["patch_member"] = patch_name
-            code_stats.append(st)
-        else:
+            # DEFLATE wrapper overhead cancels. Member names occur twice in ZIP.
+            if not adaptive or len(zlib.compress(patch_bytes, 9)) + 4 < len(zlib.compress(b_new, 9)):
+                code_entries.append((name, dev_node, patch_name, "ddelta"))
+                code_payloads[patch_name] = patch_bytes
+                code_stats.append(dict(st, partition=name, dev=dev_node,
+                                       part_mode="ddelta", patch_member=patch_name))
+                continue
+        if mode not in ("slim", "adaptive"):
             raise ValueError(f"Unknown mode: {mode}")
+        code_entries.append((name, dev_node, name, "slim"))
+        code_payloads[name] = b_new
+        code_stats.append({"partition": name, "dev": dev_node,
+                           "part_mode": "slim", "raw_bytes": len(b_new)})
 
     res_entries: List[Tuple[str, str, str, str]] = []
     res_payloads: Dict[str, bytes] = {}
@@ -524,6 +529,7 @@ def build_incremental_ota(
 
     # Put resource ddelta_apply steps BEFORE code dd steps so an old-version watch
     # fails fast on CRC check without half-flashing code partitions.
+    code_entries.sort(key=lambda e: e[3] != "ddelta")
     entries = res_entries + code_entries
     payloads = {**res_payloads, **code_payloads}
     part_stats = res_stats + code_stats
@@ -533,7 +539,7 @@ def build_incremental_ota(
     out_size = _write_ota_zip(output_zip, ota_bin, version_txt, ota_sh, payloads)
 
     res_delta_dropped = False
-    if res_entries and max_bytes > 0 and out_size >= max_bytes and code_entries:
+    if not adaptive and res_entries and max_bytes > 0 and out_size >= max_bytes and code_entries:
         print(
             f"[WARN] Combined slim+res_ddelta zip ({out_size / 1048576:.2f} MiB) exceeds "
             f"--max-bytes ({max_bytes / 1048576:.2f} MiB); falling back to code-only slim "
