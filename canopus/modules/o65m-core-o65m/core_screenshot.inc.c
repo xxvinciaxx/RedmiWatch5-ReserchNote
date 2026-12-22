@@ -300,9 +300,10 @@ static void shot_accel_close(void)
 
 static void shot_check_tap_enable_flag(const struct canopus_context_v1 *ctx)
 {
+    int32_t fd;
     if (g_shot.tap_checked || !ctx || !ctx->fs || !ctx->fs->open || !ctx->fs->close) return;
     g_shot.tap_checked = 1u;
-    int32_t fd = ctx->fs->open(ctx, SHOT_TAP_ENABLE_PATH, CANOPUS_FS_READ);
+    fd = ctx->fs->open(ctx, SHOT_TAP_ENABLE_PATH, CANOPUS_FS_READ);
     if (fd >= 0) {
         (void)ctx->fs->close(ctx, fd);
         g_shot.tap_enabled = 1u;
@@ -336,7 +337,11 @@ static void shot_poll_accel_tap(const struct canopus_context_v1 *ctx)
         if (nr < (int)sizeof(shot_accel_sample_t)) break;
         k = nr / (int)sizeof(shot_accel_sample_t);
         for (i = 0; i < k && drained < SHOT_MAX_DRAIN_SAMPLES; i++) {
-            uint32_t ts_ms = (uint32_t)(buf[i].timestamp / 1000ULL);
+            /* Pure 32-bit-register /1000 via nb_u64_div10 (zero __aeabi_uldivmod) */
+            uint64_t ts_u = nb_u64_div10(buf[i].timestamp, (uint32_t *)0);
+            uint32_t ts_ms;
+            ts_u = nb_u64_div10(ts_u, (uint32_t *)0);
+            ts_ms = (uint32_t)nb_u64_div10(ts_u, (uint32_t *)0);
             drained++;
             if (shot_tap_feed(&g_shot.tap, buf[i].x, buf[i].y, buf[i].z, ts_ms)) {
                 (void)shot_capture_to_file(ctx, SHOT_OUT_PATH, 1u);
