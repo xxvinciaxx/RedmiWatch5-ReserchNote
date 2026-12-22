@@ -295,6 +295,11 @@ typedef struct {
     uint32_t                         pill_active_id;
     uint32_t                         pill_accent_rgb;
     int32_t                          pill_progress;   /* -1:none, 0..100:% */
+    int32_t                          pill_last_w;
+    int32_t                          pill_last_h;
+    int32_t                          pill_last_y;
+    int32_t                          pill_last_prog;
+    int8_t                           pill_last_exp;
     uint8_t                          pill_persistent;
     uint8_t                          pill_is_long_text;
     uint8_t                          pill_has_secondary;
@@ -823,6 +828,11 @@ static void mvg_close_pill(void)
     g_mvg.pill_has_secondary = 0u;
     g_mvg.pill_is_media_mode = 0u;
     g_mvg.pill_progress      = -1;
+    g_mvg.pill_last_w        = -1;
+    g_mvg.pill_last_h        = -1;
+    g_mvg.pill_last_y        = -9999;
+    g_mvg.pill_last_prog     = -2;
+    g_mvg.pill_last_exp      = -1;
 }
 
 static void mvg_pill_tick(void *timer);
@@ -844,6 +854,16 @@ static void mvg_island_apply_layout(int32_t w, int32_t h, int32_t y)
 
     if (w < 88) w = 88;
     if (h < 32) h = 32;
+    if (w == g_mvg.pill_last_w && h == g_mvg.pill_last_h &&
+        y == g_mvg.pill_last_y && (int8_t)expanded == g_mvg.pill_last_exp &&
+        g_mvg.pill_progress == g_mvg.pill_last_prog) {
+        return;
+    }
+    g_mvg.pill_last_w    = w;
+    g_mvg.pill_last_h    = h;
+    g_mvg.pill_last_y    = y;
+    g_mvg.pill_last_exp  = (int8_t)expanded;
+    g_mvg.pill_last_prog = g_mvg.pill_progress;
     r = (h <= 76) ? (h / 2) : 32;
 
     CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(g_mvg.pill_box, w, h);
@@ -1025,7 +1045,12 @@ static void mvg_pill_tick(void *timer)
 static void mvg_island_on_body_click(void *lv_event)
 {
     (void)lv_event;
-    if (!g_mvg.pill_box || g_mvg.pill_closing) return;
+    if (!g_mvg.pill_box) return;
+    /* Interrupt an in-flight close animation smoothly, preserving spring velocity */
+    if (g_mvg.pill_closing) {
+        mvg_island_set_state(g_mvg.pill_persistent ? MVG_ISLAND_COMPACT : MVG_ISLAND_BANNER);
+        return;
+    }
     if (g_mvg.pill_state == MVG_ISLAND_COMPACT || g_mvg.pill_state == MVG_ISLAND_BANNER) {
         mvg_island_set_state(MVG_ISLAND_EXPANDED);
     } else if (g_mvg.pill_state == MVG_ISLAND_EXPANDED) {
@@ -1314,7 +1339,7 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
 
     /* 9. Launch independent X/Y/W/H spring morph */
     o65m_spring_init(&g_mvg.pill_sp_w, 104.0f, O65M_SPRING_LIQUID);
-    o65m_spring_init(&g_mvg.pill_sp_h, 32.0f,  O65M_SPRING_BOUNCY);
+    o65m_spring_init(&g_mvg.pill_sp_h, 32.0f,  O65M_SPRING_LIQUID);
     o65m_spring_init(&g_mvg.pill_sp_y, -54.0f, O65M_SPRING_LIQUID);
     o65m_spring_impulse(&g_mvg.pill_sp_w, 320.0f);
     o65m_spring_impulse(&g_mvg.pill_sp_y, 180.0f);
@@ -1620,30 +1645,73 @@ static void mvg_notify_hook_remove(void)
  *   - Zero new timers; polls get_active_music_info (0x609f9a6d) inside the
  *     existing 500ms foreground tick only when screen_on != 0.
  * -------------------------------------------------------------------------- */
+static void mvg_format_media_buffers(const char *song_title, const char *artist,
+                                     uint8_t is_playing,
+                                     char *out_banner, uint32_t banner_cap,
+                                     char *out_hdr, uint32_t hdr_cap,
+                                     char *out_sub, uint32_t sub_cap)
+{
+    uint32_t pos;
+    if (!song_title || !song_title[0]) song_title = "正在播放音乐";
+
+    pos = mvg_append_str(out_banner, 0u, banner_cap, is_playing ? "♪ " : "‖ ");
+    (void)mvg_utf8_truncate_1line(out_banner + pos, banner_cap - pos, song_title, 9u);
+
+    pos = mvg_append_str(out_hdr, 0u, hdr_cap, "♪ ");
+    (void)mvg_utf8_truncate_1line(out_hdr + pos, hdr_cap - pos, song_title, 9u);
+
+    if (artist && artist[0]) {
+        pos = mvg_utf8_truncate_1line(out_sub, sub_cap, artist, 12u);
+        (void)mvg_append_str(out_sub, pos, sub_cap, is_playing ? " · 正在播放" : " · 已暂停");
+    } else {
+        mvg_str_copy(out_sub, sub_cap, is_playing ? "媒体活态岛 · 点击顶部收起" : "媒体已暂停 · 点击播放");
+    }
+}
+
+static void mvg_refresh_media_island_text(const char *title, const char *artist, uint8_t is_playing)
+{
+    static char m_b[64];
+    static char m_h[64];
+    static char m_s[96];
+
+    mvg_format_media_buffers(title, artist, is_playing,
+                             m_b, sizeof(m_b), m_h, sizeof(m_h), m_s, sizeof(m_s));
+    mvg_str_copy(g_mvg.pill_title_buf, sizeof(g_mvg.pill_title_buf), m_b);
+    mvg_str_copy(g_mvg.pill_header_buf, sizeof(g_mvg.pill_header_buf), m_h);
+    mvg_str_copy(g_mvg.pill_sub_buf, sizeof(g_mvg.pill_sub_buf), m_s);
+    g_mvg.pill_media_playing = is_playing ? 1u : 0u;
+
+    if (g_mvg.pill_label) {
+        CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(
+            g_mvg.pill_label,
+            (g_mvg.pill_state == MVG_ISLAND_EXPANDED) ? g_mvg.pill_header_buf : g_mvg.pill_title_buf);
+    }
+    if (g_mvg.pill_sub_label) {
+        CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_sub_label, g_mvg.pill_sub_buf);
+    }
+    if (g_mvg.pill_body_scroll) {
+        mvg_obj_set_visible(g_mvg.pill_body_scroll,
+                            (g_mvg.pill_state == MVG_ISLAND_EXPANDED && g_mvg.pill_sub_buf[0] != '\0'));
+    }
+    if (g_mvg.pill_btn_mid_lbl) {
+        CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(
+            g_mvg.pill_btn_mid_lbl, is_playing ? "暂停" : "播放");
+    }
+}
+
 static int32_t mvg_show_media_island(const char *song_title, const char *artist,
                                      uint8_t is_playing, uint8_t start_expanded)
 {
     static char m_banner[64];
     static char m_hdr[64];
     static char m_sub[96];
-    uint32_t pos;
     int32_t rc;
     void *bmid, *bmid_lbl;
 
-    if (!song_title || !song_title[0]) song_title = "正在播放音乐";
-
-    pos = mvg_append_str(m_banner, 0u, sizeof(m_banner), is_playing ? "♪ " : "‖ ");
-    (void)mvg_utf8_truncate_1line(m_banner + pos, sizeof(m_banner) - pos, song_title, 9u);
-
-    pos = mvg_append_str(m_hdr, 0u, sizeof(m_hdr), "♪ ");
-    (void)mvg_utf8_truncate_1line(m_hdr + pos, sizeof(m_hdr) - pos, song_title, 9u);
-
-    if (artist && artist[0]) {
-        pos = mvg_utf8_truncate_1line(m_sub, sizeof(m_sub), artist, 12u);
-        (void)mvg_append_str(m_sub, pos, sizeof(m_sub), is_playing ? " · 正在播放" : " · 已暂停");
-    } else {
-        mvg_str_copy(m_sub, sizeof(m_sub), is_playing ? "媒体活态岛 · 点击顶部收起" : "媒体已暂停 · 点击播放");
-    }
+    mvg_format_media_buffers(song_title, artist, is_playing,
+                             m_banner, sizeof(m_banner),
+                             m_hdr, sizeof(m_hdr),
+                             m_sub, sizeof(m_sub));
 
     rc = mvg_show_island_ex(m_banner, m_hdr, m_sub, 2600u, 0xA78BFAu, -1, 1u,
                             (o65m_mvg_pill_cb_t)0, (void *)0);
@@ -1748,7 +1816,8 @@ static void mvg_poll_media_live_island(void)
     artist = (const char *)(info + 0x41u);
 
     if (state == MVG_MEDIA_STATE_PLAYING && title[0] != '\0') {
-        int track_changed = !mvg_str_eq(g_mvg.media_last_title, title);
+        int track_changed = !mvg_str_eq(g_mvg.media_last_title, title) ||
+                            !mvg_str_eq(g_mvg.media_last_artist, artist);
         g_mvg.media_idle_ticks = 0u;
         if (track_changed) {
             g_mvg.media_dismissed = 0u;
@@ -1762,33 +1831,24 @@ static void mvg_poll_media_live_island(void)
                 /* Auto-show (or auto-restore after a transient notification finishes!) */
                 (void)mvg_show_media_island(title, artist, 1u, 0u);
             } else if (g_mvg.pill_is_media_mode && (track_changed || !g_mvg.pill_media_playing)) {
-                static char m_b[64];
-                static char m_h[64];
-                uint32_t pos = mvg_append_str(m_b, 0u, sizeof(m_b), "♪ ");
-                (void)mvg_utf8_truncate_1line(m_b + pos, sizeof(m_b) - pos, title, 9u);
-                pos = mvg_append_str(m_h, 0u, sizeof(m_h), "♪ ");
-                (void)mvg_utf8_truncate_1line(m_h + pos, sizeof(m_h) - pos, title, 12u);
-                mvg_str_copy(g_mvg.pill_title_buf, sizeof(g_mvg.pill_title_buf), m_b);
-                mvg_str_copy(g_mvg.pill_header_buf, sizeof(g_mvg.pill_header_buf), m_h);
-                g_mvg.pill_media_playing = 1u;
-                if (g_mvg.pill_label) {
-                    CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(
-                        g_mvg.pill_label,
-                        (g_mvg.pill_state == MVG_ISLAND_EXPANDED) ? g_mvg.pill_header_buf : g_mvg.pill_title_buf);
-                }
-                if (g_mvg.pill_btn_mid_lbl) {
-                    CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_btn_mid_lbl, "暂停");
-                }
+                mvg_refresh_media_island_text(title, artist, 1u);
             }
         }
     } else if (state == MVG_MEDIA_STATE_PAUSED) {
+        int meta_changed = (title[0] != '\0') &&
+                           (!mvg_str_eq(g_mvg.media_last_title, title) ||
+                            !mvg_str_eq(g_mvg.media_last_artist, artist));
+        if (meta_changed) {
+            mvg_str_copy(g_mvg.media_last_title, sizeof(g_mvg.media_last_title), title);
+            mvg_str_copy(g_mvg.media_last_artist, sizeof(g_mvg.media_last_artist), artist);
+        }
         g_mvg.media_last_state = state;
         g_mvg.media_idle_ticks = 0u;
-        if (g_mvg.pill_is_media_mode && g_mvg.pill_media_playing) {
-            g_mvg.pill_media_playing = 0u;
-            if (g_mvg.pill_btn_mid_lbl) {
-                CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_btn_mid_lbl, "播放");
-            }
+        if (g_mvg.pill_is_media_mode && (g_mvg.pill_media_playing || meta_changed)) {
+            mvg_refresh_media_island_text(
+                title[0] ? title : g_mvg.media_last_title,
+                artist[0] ? artist : g_mvg.media_last_artist,
+                0u);
         }
     } else {
         /* Stopped / disconnected: auto-dismiss Media Live Island after 3s (6 ticks) */
