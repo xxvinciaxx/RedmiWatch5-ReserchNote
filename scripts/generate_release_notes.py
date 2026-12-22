@@ -460,7 +460,8 @@ def render_release_notes(
     summary = classify_changes(repo_root, changed_files, prev_tag, v)
     unavailable = {entry["variant"] for entry in (ota_manifest or {}).get("skipped", [])}
     if ota_manifest and "skipped" in ota_manifest:
-        if not ota_manifest["packages"] and all(e["status"] == "unchanged" for e in ota_manifest["skipped"]):
+        if unavailable and not ota_manifest["packages"] and all(
+                e["status"] == "unchanged" for e in ota_manifest["skipped"]):
             summary["firmware_changed"] = False
         elif not summary["firmware_changed"]:
             summary["firmware_changed"] = True
@@ -481,9 +482,9 @@ def render_release_notes(
 
 ### 中文下载指南（精简为 2 款 HyperOS 4 杂交固件）
 
-- **全线统一基线** 两款固件均默认内置 **HyperOS 4 全套视听与原生 App 资源 + 低功耗 HRV（`hrv_daemon.wasm` + `HRV监测` 快应用）+ 完整 GNSS/GPS 修复（零值过滤 + 海拔刷新 + EPO 修复）+ Canopus 插件商店 + 精简预装**。
+- 两款固件均默认内置 **HyperOS 4 全套视听与原生 App 资源 + 低功耗 HRV（`hrv_daemon.wasm` + `HRV监测` 快应用）+ 完整 GNSS/GPS 修复（零值过滤 + 海拔刷新 + EPO 修复）+ Canopus 插件商店 + 精简预装**。
 - **绝大多数用户直接选**：`3.110.078_o65m_os4.zip`（100% 原厂调频、无调试后门，eSIM 与续航最稳）。
-- **首次安装、跨档、跳版或资源版本不确定**时，请选完整 `.zip` 包。同档升级前请核对资源基线。仅刷过 v1.6.0 及后续 Slim 的用户需用同档全量包补齐 v1.6.1 的资源变化。
+- **首次安装、跨档、来源版本未列出或不确定当前分区内容**时，请直接刷入目标档全量包。
 - **商店精简与资产收口**：`vglite_demo` 已正式下架（由 `o65m_core` 内置矢量动效演示替代）；原 8 个底层开发运行时文件已合并为单个 **`o65m_dev_runtime.zip`**。
 
 #### 增量包适用版本说明 / Incremental OTA Compatibility

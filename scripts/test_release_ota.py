@@ -86,6 +86,17 @@ class TestReleaseOta(unittest.TestCase):
         self.assertIn("无需刷机", notes)
         self.assertNotIn(self.names[1], notes)
 
+    def test_unchanged_release_does_not_offer_nonexistent_packages(self):
+        for previous in self.prev.glob("*.zip"):
+            (self.out / previous.name).write_bytes(previous.read_bytes())
+        manifest = self.stage(self.build())
+        notes = generate_release_notes.render_release_notes(
+            "v2.0.5", prev_tag="v2.0.4", changed_files=["scripts/release_ota.py"],
+            commits=[], ota_manifest=manifest)
+        self.assertIn("无固件改动", notes)
+        self.assertNotIn("_code_slim.zip", notes)
+        self.assertEqual(manifest["hosted_count"], 0)
+
     def test_incomplete_or_unmanaged_partitions_fail_closed(self):
         write(self.prev / self.full, {"vela_app.bin": b"A"})
         with self.assertRaisesRegex(ValueError, "missing partition"):
