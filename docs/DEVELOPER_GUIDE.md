@@ -189,7 +189,7 @@ cargo run -p canopus-cli -- package --manifest modules/sleep-h4-o65m/Canopus.tom
 
 - **统一 SDK 源文件**：`canopus/modules/o65m-core-o65m/quickapp_sdk/o65m_core_sdk.js`（直接复制到快应用 `src/common/` 即可；未安装 `o65m_core` 时所有接口自动优雅降级为 `{ ok: false }`，不抛异常）。
 - **新增原生 IPC 指令**：
-  - `op: "glass_capture"`：将实时模糊液态玻璃 PNG 渲染至调用方自己的 `internal://files/<out>`（严格限制单层文件名，防路径穿越），返回带 `?t=<seq>` 防缓存 URI，直接绑定到 `<stack>` 底层的 `<image src="{{ glassBgUri }}" />`。
+  - `op: "glass_capture"`：将实时模糊液态玻璃 PNG 渲染至调用方自己的 `internal://files/<out>`（严格限制单层文件名，防路径穿越）；SDK 交替使用 `*_0.png` / `*_1.png` 双槽位无查询串 URI 并经 `file.get` 校验文件存在且大小 `>= 68` 字节（异常时优雅回退纯黑背景），页面侧必须将 `<image class="glass-bg">` 置于常驻 `<div class="glass-layer">` 内作为 `<stack>` 第 0 个子节点，避免异步 `if` 挂载置顶遮挡触控（`canopus_store v1.2.1`、`debug_quickapp v1.3.1` 及 `hrv_quickapp` 均已同步修复，并修正商店卡片右侧与调试桥左上角圆角安全边距）。
   - `op: "motion_demo"`：触发原生 60 FPS VelaMotion VG-Lite 矢量形变演示（`mode`: `pill` | `morph` | `breath` | `gauge`）。
   - 超级岛 2.0 & 通知：`showIsland()`、`scheduleNotify()`、`startLiveCountdown()`、`startLiveStopwatch()`、`updateLive()`、`endLive()`、`consumePendingAction(router)`。
 - **三个官方参考样例**：

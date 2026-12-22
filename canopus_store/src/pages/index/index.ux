@@ -1,6 +1,8 @@
 <template>
   <stack class="page">
-    <image class="glass-bg" if="{{ glassBgUri }}" src="{{ glassBgUri }}" onerror="onGlassBgError"></image>
+    <div class="glass-layer">
+      <image class="glass-bg" if="{{ glassBgUri }}" src="{{ glassBgUri }}" onerror="onGlassBgError"></image>
+    </div>
     <scroll class="scroller" scroll-y="true" bounces="true">
       <div class="header">
         <text class="title">模块商店</text>
@@ -430,6 +432,12 @@ export default {
   background-color: #000000;
 }
 
+.glass-layer {
+  width: 432px;
+  height: 514px;
+  background-color: #000000;
+}
+
 .glass-bg {
   width: 432px;
   height: 514px;
@@ -565,17 +573,21 @@ export default {
 }
 
 .mod-title {
+  flex: 1;
+  margin-right: 10px;
   font-size: 26px;
   font-weight: bold;
   color: #ffffff;
 }
 
 .mod-ver {
+  flex-shrink: 0;
   font-size: 20px;
   color: #34d399;
 }
 
 .mod-desc {
+  width: 348px;
   font-size: 20px;
   color: #9ca3af;
   lines: 3;

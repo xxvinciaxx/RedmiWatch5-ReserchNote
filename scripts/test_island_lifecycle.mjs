@@ -174,3 +174,61 @@ test('captureGlass returns clean internal://files URI without query string and a
   assert.equal(a.uri, `internal://files/${commands[0].out}`)
   assert.equal(b.uri, `internal://files/${commands[1].out}`)
 })
+
+test('captureGlass validates generated PNG via file.get and falls back on missing or truncated files', async () => {
+  const { core, files, commands } = client()
+  const envFile = {
+    get: ({ uri, success, fail }) => {
+      if (!files.has(uri)) return fail()
+      const content = files.get(uri)
+      success({ length: content.length })
+    }
+  }
+  const sdkCode = sdk.replace("import file from '@system.file'", '')
+    .replace('export class', 'class').replace('export const o65mCore', 'this.core')
+    .replace('export default O65mCoreClient', '')
+  let now = 1800000000000
+  const env = {
+    file: {
+      writeText({ uri, text, success }) {
+        files.set(uri, text)
+        if (uri.endsWith('notify_cmd.json')) commands.push(JSON.parse(text))
+        success()
+      },
+      readText({ uri, success, fail }) {
+        if (files.has(uri)) success({ text: files.get(uri) })
+        else fail()
+      },
+      delete({ uri, success, fail }) { files.delete(uri) ? success() : fail() },
+      get: envFile.get
+    },
+    Date: { now: () => now },
+    setTimeout(fn, delay) {
+      const tick = Math.floor(now / 4000)
+      now += delay
+      if (tick !== Math.floor(now / 4000)) {
+        const cmd = commands.at(-1)
+        files.set('internal://files/notify_status.json', JSON.stringify({ ok: true, seq: cmd.seq }))
+      }
+      setImmediate(fn)
+    }
+  }
+  vm.runInNewContext(sdkCode, env)
+  // Missing file -> fallback
+  const miss = await env.core.captureGlass({ out: 'store_glass.png' })
+  assert.equal(miss.ok, false)
+  assert.equal(miss.uri, '')
+  assert.equal(miss.error, 'glass_file_invalid')
+  // Too-small/truncated file -> fallback
+  files.set('internal://files/store_glass_0.png', 'short')
+  const trunc = await env.core.captureGlass({ out: 'store_glass.png' })
+  assert.equal(trunc.ok, false)
+  assert.equal(trunc.uri, '')
+  assert.equal(trunc.error, 'glass_file_invalid')
+  // Valid non-empty PNG size (>= 68 B) -> ok
+  files.set('internal://files/store_glass_1.png', 'x'.repeat(128))
+  const ok = await env.core.captureGlass({ out: 'store_glass.png' })
+  assert.equal(ok.ok, true)
+  assert.equal(ok.uri, 'internal://files/store_glass_1.png')
+  void core
+})

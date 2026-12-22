@@ -64,6 +64,28 @@ function writeTextFile(uri, text) {
   })
 }
 
+const MIN_PNG_BYTES = 68
+
+function checkPngFile(uri) {
+  if (!file || typeof file.get !== 'function') {
+    return Promise.resolve(true)
+  }
+  return new Promise((resolve) => {
+    try {
+      file.get({
+        uri,
+        success: (res) => {
+          const len = res && res.length !== undefined ? Number(res.length) : 0
+          resolve(Number.isFinite(len) && len >= MIN_PNG_BYTES)
+        },
+        fail: () => resolve(false)
+      })
+    } catch (e) {
+      resolve(false)
+    }
+  })
+}
+
 function readTextFile(uri) {
   return new Promise((resolve, reject) => {
     try {
@@ -228,9 +250,12 @@ export class O65mCoreClient {
       tint: String(tint)
     })
     if (res && res.ok) {
-      return Object.assign({}, res, {
-        uri: `internal://files/${slotOut}`
-      })
+      const uri = `internal://files/${slotOut}`
+      const valid = await checkPngFile(uri)
+      if (!valid) {
+        return Object.assign({}, res, { ok: false, uri: '', error: 'glass_file_invalid' })
+      }
+      return Object.assign({}, res, { uri })
     }
     return Object.assign({ ok: false, uri: '' }, res || {})
   }

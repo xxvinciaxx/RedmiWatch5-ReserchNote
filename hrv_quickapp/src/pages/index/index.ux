@@ -1,6 +1,8 @@
 <template>
   <stack class="root-stack">
-    <image class="glass-bg" if="{{ glassBgUri }}" src="{{ glassBgUri }}" onerror="onGlassBgError"></image>
+    <div class="glass-layer">
+      <image class="glass-bg" if="{{ glassBgUri }}" src="{{ glassBgUri }}" onerror="onGlassBgError"></image>
+    </div>
     <div class="root">
     <!-- Top Header -->
     <div class="header">
@@ -445,6 +447,12 @@ export default {
 .root-stack {
   width: 100%;
   height: 100%;
+  background-color: #000000;
+}
+
+.glass-layer {
+  width: 432px;
+  height: 514px;
   background-color: #000000;
 }
 
