@@ -1499,7 +1499,7 @@ static void start_capture(struct daemon_ctx_s *c, int64_t now, int is_manual) {
     }
     if (c->fd_ppg1 < 0 && c->fd_ppg2 < 0) {
         if (!is_manual) {
-            c->next_auto_sec = now + 60LL;
+            c->next_auto_sec = now + 600LL;
         }
         write_live_json(c, now, "ppg_open_err");
         return;
@@ -1617,11 +1617,11 @@ static void check_commands(struct daemon_ctx_s *c, int64_t now) {
 
 static void idle_wait_events(const struct daemon_ctx_s *c, int64_t now) {
     /*
-     * Use bounded usleep() instead of NuttX WAMR poll() on uORB nodes:
-     *   1) Avoids NuttX uORB poll() kernel-semaphore / WAMR linear-memory
-     *      freeze/crash when QuickApp interacts with sensors.
-     *   2) Guarantees hrv_cmd.txt (start / mode:* / ch:*) is always picked up
-     *      within <= 1.5 s even if screen_status0 never reports screen_on=1.
+     * When screen is OFF, sleep with ZERO periodic AP wakeups via single-fd
+     * NuttX poll() on /dev/uorb/screen_status0 (same verified pattern as
+     * canopus_store_bridge.c, debug_agent.c, and ui_boost.c), waking only on
+     * screen-on or the next aligned DailyHR piggyback capture slot.
+     * Multi-fd poll() on sensor latched uORB nodes remains intentionally unused.
      */
     int64_t wake_target = c->next_auto_sec;
     if (wake_target > 0 && !c->presnap_done && !c->is_sleeping && c->is_wrist && !c->is_charging) {
@@ -1631,6 +1631,28 @@ static void idle_wait_events(const struct daemon_ctx_s *c, int64_t now) {
         } else {
             return; /* take 1-min step snapshot immediately */
         }
+    }
+
+    if (!c->screen_on && c->fd_screen >= 0) {
+        int timeout_ms = -1;
+        if (wake_target > 0) {
+            int64_t rem_s = wake_target - now;
+            if (rem_s <= 0) return;
+            if (rem_s > 3600LL) rem_s = 3600LL;
+            timeout_ms = (int)(rem_s * 1000LL);
+        }
+        struct nuttx_pollfd pfd;
+        pfd.fd = c->fd_screen;
+        pfd.events = NUTTX_POLLIN;
+        pfd.revents = 0u;
+        pfd.arg = 0u;
+        pfd.cb = 0u;
+        pfd.priv = 0u;
+        int rc = poll(&pfd, 1u, timeout_ms);
+        if (rc < 0) {
+            usleep(15000u * 1000u);
+        }
+        return;
     }
 
     uint32_t sleep_ms;
@@ -1674,8 +1696,8 @@ int main(void) {
     ctx.fd_temp       = -1;
 
     ctx.is_wrist = 1;
-    ctx.ch_mode = 12;    /* default: coherent dual ppgd1 + ppgd2 fusion */
-    ctx.sched_mode = 1;  /* default: smart (20m sleep / 30m awake, 10-min DailyHR grid aligned) */
+    ctx.ch_mode = 1;     /* default: single-channel PPG (low power; ch:12 enables dual fusion) */
+    ctx.sched_mode = 3;  /* default: eco (30m sleep / 60m awake, 10-min DailyHR grid piggyback) */
     migrate_legacy_data();
     load_sync_config(&ctx);
     ctx.sync_pending = 1; /* check unsynced backlog once after boot */
@@ -1817,7 +1839,7 @@ int main(void) {
                 }
             }
 
-            if (now > ctx.last_live_sec) {
+            if (ctx.screen_on && now > ctx.last_live_sec) {
                 dsp_compute_metrics(&ctx.dsp);
                 write_live_json(&ctx, now, ctx.is_manual ? "manual_run" : "auto_run");
                 ctx.last_live_sec = now;
@@ -1844,10 +1866,10 @@ int main(void) {
             if (ctx.running && elapsed_sec >= DURATION_SEC) {
                 stop_capture(&ctx, now, 1, "done", 0);
             }
-            usleep(200000);
+            usleep(ctx.screen_on ? 200000u : 400000u);
         } else {
-            if (ctx.sync_pending && ctx.sync_ip[0] != '\0' &&
-                (ctx.last_sync_try_sec == 0 || now - ctx.last_sync_try_sec >= 120LL)) {
+            if (ctx.screen_on && ctx.sync_pending && ctx.sync_ip[0] != '\0' &&
+                (ctx.last_sync_try_sec == 0 || now - ctx.last_sync_try_sec >= 600LL)) {
                 try_sync_history(&ctx, now);
             }
             if (ctx.next_auto_sec > 0 && !ctx.presnap_done && !ctx.is_sleeping &&

@@ -46,7 +46,7 @@ python3 -m scripts.check_ota_base manifest.json 3.110.078_o65m_os4_code_slim.zip
 
 利用固件内置 `iwasm` 导出的 691 个原生 C / POSIX / Socket / `posix_spawn` / `insmod` 符号（源码位于 [`debug_bridge/`](../debug_bridge/)）：
 
-- `hrv_daemon.wasm`：独立沙箱 HRV 后台引擎（双通道 PPG 相干融合 + 腕温/睡眠分期 + 运动退避 + 静态 BSS + 自适应有界 `usleep` 轮询：亮屏 `500 ms`、息屏佩戴 `5 s`、睡眠/摘表/充电 `15 s`，严禁 `poll()` 阻塞多路传感器 latched uORB）。
+- `hrv_daemon.wasm`：独立沙箱 HRV 后台引擎（默认 `ch_mode=1` 单通道低功耗 PPG、可切 `ch:12` 双路融合；默认 `sched_mode=3` 节能策略：睡眠 `30 min` / 清醒 `60 min` 并保留 `10 min` DailyHR 整点搭便车对齐；息屏空闲态改用单路 `screen_status0` `poll()` 零唤醒等待，亮屏 `500 ms` 轮询，仅亮屏执行历史同步与每秒刷写 `live.json`，`ppg_open_err` 退避 `10 min`，息屏采样批读间隔 `400 ms`；仍严禁对多路传感器 latched uORB 使用 `poll()`）。
 - `ui_boost.wasm`（v2.4）：基于 `/dev/uorb/screen_status0` 的息屏零唤醒动态调频守护（通过 `xr_dvfs_qos` 投票，避免直接写 `/proc/dvfs/clk_ap_main` 引发 eSIM 欠压）。
 - `canopus_store_bridge.wasm`：监听快应用暂存目录并经 `/dev/canopus` CPC2 协议完成原生安装激活。
 - `debug_agent.wasm` + [`debug_bridge/debug_server.py`](../debug_bridge/debug_server.py) + [`debug_quickapp/`](../debug_quickapp/)（v1.1.0）：经 `bt-net` 主动出站的按需唤醒反向 TCP `ap>` root 终端（开机默认待命休眠、零蓝牙唤醒，可通过快应用写入 `debug_cmd.txt` (`wake`/`sleep`) 一键切换并读取 `debug_status.json` 实时状态；可选 `auto_connect` 开启开机自连；活跃态息屏 `poll(-1)` 零唤醒挂起、亮屏 `5s×3 → 15s → 30s → 60s` 指数退避、连续 5 分钟不可达自动回休眠）。
