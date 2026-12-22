@@ -45,7 +45,7 @@
 #include "motion_backdrop.h"
 
 #define O65M_CORE_MODULE_ID       "o65m_core"
-#define O65M_CORE_MODULE_VERSION  "1.4.3"
+#define O65M_CORE_MODULE_VERSION  "1.4.4"
 #define O65M_CORE_TICK_MS         500u
 
 #ifndef CANOPUS_TARGET_ID
@@ -85,6 +85,7 @@ static o65m_core_state_t g_core;
 #include "core_notify_bridge.inc.c"
 #include "core_hrv_reader.inc.c"
 #include "core_mass_gc.inc.c"
+#include "core_screenshot.inc.c"
 
 static void core_on_shared_tick(const struct canopus_context_v1 *ctx,
                                 int32_t timer_id, void *user_data)
@@ -95,6 +96,7 @@ static void core_on_shared_tick(const struct canopus_context_v1 *ctx,
     if (!g_core.conflict_mvg) mvg_subsys_tick(ctx);
     nb_subsys_tick(ctx);
     mass_gc_subsys_tick(ctx);
+    shot_subsys_tick(ctx);
 }
 
 /* --------------------------------------------------------------------------
@@ -218,7 +220,7 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
     /* Section 1: Core Status */
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_section_props_v1 sec = {
-            sizeof(sec), "运行状态 v1.4.3", fg_strlen("运行状态 v1.4.3")
+            sizeof(sec), "运行状态 v1.4.4", fg_strlen("运行状态 v1.4.4")
         };
         rc = ctx->ui->section(tree, 10u, &sec);
     }
@@ -499,6 +501,7 @@ static int32_t core_activate(const struct canopus_context_v1 *ctx)
     if (!g_core.conflict_mvg) mvg_subsys_activate(ctx);
     nb_subsys_activate(ctx);
     mass_gc_subsys_activate(ctx);
+    shot_subsys_activate(ctx);
 
     /* Single shared 500 ms foreground timer for all three subsystems */
     if (ctx && ctx->time && ctx->time->timer_create && ctx->time->timer_start) {
@@ -520,6 +523,7 @@ static int32_t core_deactivate(const struct canopus_context_v1 *ctx)
         if (ctx->time->timer_destroy) (void)ctx->time->timer_destroy(ctx, g_core.shared_timer_id);
         g_core.shared_timer_id = -1;
     }
+    shot_subsys_deactivate(ctx);
     mass_gc_subsys_deactivate(ctx);
     nb_subsys_deactivate(ctx);
     if (!g_core.conflict_mvg) mvg_subsys_deactivate(ctx);

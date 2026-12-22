@@ -300,6 +300,7 @@ typedef struct {
     int32_t                          pill_last_y;
     int32_t                          pill_last_prog;
     int8_t                           pill_last_exp;
+    int8_t                           pill_last_show_prog;
     uint8_t                          pill_persistent;
     uint8_t                          pill_is_long_text;
     uint8_t                          pill_has_secondary;
@@ -833,6 +834,7 @@ static void mvg_close_pill(void)
     g_mvg.pill_last_y        = -9999;
     g_mvg.pill_last_prog     = -2;
     g_mvg.pill_last_exp      = -1;
+    g_mvg.pill_last_show_prog = -1;
 }
 
 static void mvg_pill_tick(void *timer);
@@ -846,11 +848,17 @@ static void mvg_island_ensure_timer(void)
     }
 }
 
+static int32_t mvg_round_i32(float v)
+{
+    return (v >= 0.0f) ? (int32_t)(v + 0.5f) : (int32_t)(v - 0.5f);
+}
+
 static void mvg_island_apply_layout(int32_t w, int32_t h, int32_t y)
 {
     int32_t iw, ih, r;
     int expanded = (g_mvg.pill_state == MVG_ISLAND_EXPANDED && h >= 120);
     int show_prog = (g_mvg.pill_progress >= 0 && h >= 56 && w >= 220);
+    int child_align_changed;
 
     if (w < 88) w = 88;
     if (h < 32) h = 32;
@@ -859,11 +867,15 @@ static void mvg_island_apply_layout(int32_t w, int32_t h, int32_t y)
         g_mvg.pill_progress == g_mvg.pill_last_prog) {
         return;
     }
-    g_mvg.pill_last_w    = w;
-    g_mvg.pill_last_h    = h;
-    g_mvg.pill_last_y    = y;
-    g_mvg.pill_last_exp  = (int8_t)expanded;
-    g_mvg.pill_last_prog = g_mvg.pill_progress;
+    child_align_changed = (h != g_mvg.pill_last_h ||
+                           (int8_t)expanded != g_mvg.pill_last_exp ||
+                           (int8_t)show_prog != g_mvg.pill_last_show_prog);
+    g_mvg.pill_last_w         = w;
+    g_mvg.pill_last_h         = h;
+    g_mvg.pill_last_y         = y;
+    g_mvg.pill_last_exp       = (int8_t)expanded;
+    g_mvg.pill_last_prog      = g_mvg.pill_progress;
+    g_mvg.pill_last_show_prog = (int8_t)show_prog;
     r = (h <= 76) ? (h / 2) : 32;
 
     CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(g_mvg.pill_box, w, h);
@@ -889,11 +901,13 @@ static void mvg_island_apply_layout(int32_t w, int32_t h, int32_t y)
 
     if (expanded) {
         int32_t scroll_h = g_mvg.pill_is_long_text ? 142 : 48;
-        if (g_mvg.pill_badge) {
-            CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_badge, MVG_ALIGN_TOP_LEFT, 18, 16);
-        }
-        if (g_mvg.pill_label) {
-            CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_label, MVG_ALIGN_TOP_LEFT, 56, 16);
+        if (child_align_changed) {
+            if (g_mvg.pill_badge) {
+                CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_badge, MVG_ALIGN_TOP_LEFT, 18, 16);
+            }
+            if (g_mvg.pill_label) {
+                CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_label, MVG_ALIGN_TOP_LEFT, 56, 16);
+            }
         }
         mvg_obj_set_visible(g_mvg.pill_body_scroll, g_mvg.pill_sub_buf[0] != '\0');
         if (g_mvg.pill_body_scroll) {
@@ -917,11 +931,13 @@ static void mvg_island_apply_layout(int32_t w, int32_t h, int32_t y)
         mvg_obj_set_visible(g_mvg.pill_btn_x, (g_mvg.pill_is_media_mode || g_mvg.pill_has_secondary) ? 1 : 0);
     } else {
         int32_t y_off = show_prog ? -4 : 0;
-        if (g_mvg.pill_badge) {
-            CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_badge, MVG_ALIGN_LEFT_MID, 14, y_off);
-        }
-        if (g_mvg.pill_label) {
-            CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_label, MVG_ALIGN_LEFT_MID, 50, y_off);
+        if (child_align_changed) {
+            if (g_mvg.pill_badge) {
+                CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_badge, MVG_ALIGN_LEFT_MID, 14, y_off);
+            }
+            if (g_mvg.pill_label) {
+                CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_label, MVG_ALIGN_LEFT_MID, 50, y_off);
+            }
         }
         mvg_obj_set_visible(g_mvg.pill_body_scroll, 0);
         mvg_obj_set_visible(g_mvg.pill_btn_pri, 0);
@@ -1027,9 +1043,9 @@ static void mvg_pill_tick(void *timer)
     ah = o65m_spring_step(&g_mvg.pill_sp_h, (float)elapsed * 0.001f);
     ay = o65m_spring_step(&g_mvg.pill_sp_y, (float)elapsed * 0.001f);
 
-    mvg_island_apply_layout((int32_t)g_mvg.pill_sp_w.value,
-                            (int32_t)g_mvg.pill_sp_h.value,
-                            (int32_t)g_mvg.pill_sp_y.value);
+    mvg_island_apply_layout(mvg_round_i32(g_mvg.pill_sp_w.value),
+                            mvg_round_i32(g_mvg.pill_sp_h.value),
+                            mvg_round_i32(g_mvg.pill_sp_y.value));
 
     if (!aw && !ah && !ay) {
         if (g_mvg.pill_closing || g_mvg.pill_state == MVG_ISLAND_HIDDEN) {
@@ -1341,6 +1357,12 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
     o65m_spring_init(&g_mvg.pill_sp_w, 104.0f, O65M_SPRING_LIQUID);
     o65m_spring_init(&g_mvg.pill_sp_h, 32.0f,  O65M_SPRING_LIQUID);
     o65m_spring_init(&g_mvg.pill_sp_y, -54.0f, O65M_SPRING_LIQUID);
+    g_mvg.pill_sp_w.damping = 24.0f;
+    g_mvg.pill_sp_w.epsilon = 0.40f;
+    g_mvg.pill_sp_h.damping = 26.0f;
+    g_mvg.pill_sp_h.epsilon = 0.40f;
+    g_mvg.pill_sp_y.damping = 26.0f;
+    g_mvg.pill_sp_y.epsilon = 0.40f;
     o65m_spring_impulse(&g_mvg.pill_sp_w, 320.0f);
     o65m_spring_impulse(&g_mvg.pill_sp_y, 180.0f);
 
