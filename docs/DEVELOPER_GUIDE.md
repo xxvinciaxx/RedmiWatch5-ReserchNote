@@ -218,10 +218,67 @@ cargo run -p canopus-cli -- package --manifest modules/sleep-h4-o65m/Canopus.tom
 | 倒计时、提醒、进度追踪 | **托管后台** `requestBackground({ mode: 'hosted', ttlSec })` | 由 `o65m_core` 统一托管（全局 16 槽位 / 单包 4 槽位），快应用可立即退出 | `hrv_quickapp`（60 秒静息测量） |
 | 短时会话、调试桥、传输同步 | **限时租约** `requestBackground({ mode: 'lease', ttlSec: 30..1800 })` | 计时到期仅回收展示槽，视频播放器包名限制（`err=6`） | `debug_quickapp`（10 分钟状态展示） |
 | 不打断当前前台的快捷状态与操作 | **交互浮窗** `showMiniWindow({ progress, primaryLabel, secondaryLabel })` | 渲染于 `lv_layer_top()`，支持进度条、双操作键与右上 `×`，点击回调通过 `notify_action.json` 精准路由 | 三款快应用及商店设置页演示按钮 |
+| 第三方快应用音乐播放器联动超级岛 | **快应用媒体岛** `updateMediaIsland({ title, artist, playing, progress, uri, params })` / `clearMediaIsland()` | 复用超级岛 2.0 媒体卡片（毛玻璃背景 + `0..100` 实时进度条 + 上下曲/暂停键），双击胶囊直接拉起快应用指定页面；活跃期间保护不被系统蓝牙音乐覆盖，10 分钟无更新自动让出 | `o65m_core_sdk.js` (`v1.4.7+`) |
+
+#### 快应用与 `o65m_core` 交互协议速查（`v1.4.6 ~ v1.4.7` 新增）
+
+1. **沙箱文件通道与响应延迟**：
+   - 快应用只需向自身沙箱目录写入 `internal://files/notify_cmd.json`，并轮询 `internal://files/notify_status.json` 等待同 `seq` 的 ACK（`o65m_core_sdk.js` 已内置 `80 ms` 轮询与串行队列）。
+   - `o65m_core v1.4.6+` 保持全目录 `opendir` 首次发现为 `4.0 s`（每 8 拍一次），但对**已追踪过的包名**及三款内置快应用在其余 `500 ms` 亮屏拍直查 `open("notify_cmd.json")`，常规交互延迟为 `~0.5 s`（息屏零唤醒）。
+
+2. **液态玻璃首帧缓存预显（`findCachedGlass()` + `captureGlass()`）**：
+   ```js
+   import { o65mCore } from '../../common/o65m_core_sdk'
+
+   // onShow()：先读上次生成的 ping-pong 缓存图，首帧零黑屏
+   const cached = await o65mCore.findCachedGlass({ out: 'glass_bg.png' })
+   if (cached) this.glassBgUri = cached
+
+   // 后台抓屏重算，写入另一槽位后无闪烁切换
+   const res = await o65mCore.captureGlass({ out: 'glass_bg.png', w: 108, h: 128, r: 6 })
+   if (res.ok && res.uri) this.glassBgUri = res.uri
+   ```
+
+3. **快应用音乐超级岛协议（`op: "media"`，`o65m_core >= 1.4.7`）**：
+   - **JS SDK 调用**（切歌、暂停、进度变化时重复调用，核心引擎原位刷新文本与进度条，不重建 LVGL 树、零闪烁）：
+     ```js
+     // 展示或刷新音乐超级岛（含 0..100 实时进度条）
+     await o65mCore.updateMediaIsland({
+       id: 'qa_music',
+       title: '晴天',
+       artist: '周杰伦',
+       playing: true,
+       progress: 42,              // 0..100；省略或 -1 表示不显示进度条
+       accentRgb: 0xA78BFA,
+       uri: 'pages/player',       // 用户双击媒体岛时拉起的快应用页面
+       params: { trackId: 101 }
+     })
+
+     // 停止播放或退出时关闭
+     await o65mCore.clearMediaIsland('qa_music')
+     ```
+   - **底层 `notify_cmd.json` 原始报文格式**（不使用 JS SDK 时亦可直接按此格式写入）：
+     ```json
+     {
+       "seq": 1001,
+       "op": "media",
+       "id": "qa_music",
+       "active": true,
+       "title": "晴天",
+       "artist": "周杰伦",
+       "playing": true,
+       "progress": 42,
+       "accentRgb": 10980346,
+       "uri": "pages/player",
+       "params": { "trackId": 101 },
+       "validUntil": 1766500000
+     }
+     ```
+   - **手势与双击回跳**：用户下滑展开媒体卡片、上滑收起、收起态再上滑关闭；双击媒体岛（`<= 420 ms`）时，`o65m_core` 写入 `internal://files/notify_action.json` 并调用 `quickapp_launch_app` 拉起快应用，入口页 `onShow()` 调用 `await o65mCore.consumePendingAction(router)` 即可自动跳转至 `pages/player`。
 
 ### 交互回归检查
 
-- 单文件 IPC 每 8 个 500 ms 前台 tick 扫描一次。SDK 按序等 ACK，短时展示命令携带过期时间。页面隐藏时调用 `cancelPageEffects()` 取消排队中的玻璃、动效和探测请求，保留托管任务。所有应用的 SDK 副本需与模块目录源文件同步。
+- 单文件 IPC 全目录发现每 8 个 `500 ms` 前台 tick 扫描一次，已追踪包名与三款内置快应用在每个 `500 ms` 亮屏拍直查 `notify_cmd.json`。SDK 按序等 ACK（`80 ms` 轮询），短时展示命令（含 `media`）携带过期时间 `validUntil`。页面隐藏时调用 `cancelPageEffects()` 取消排队中的玻璃、动效和探测请求，保留托管任务。所有应用的 SDK 副本需与模块目录源文件同步。
 - `bg_lease` 不申请系统保活，也无法强制结束进程。仅 `hosted` 倒计时跨重启恢复，`lease` 随模块退出释放。副按钮取消计时后写入动作文件，由应用处理业务命令。计时结束不能证明业务已完成。
 - 在手表上交叉检查来电、系统通知、媒体切歌替换浮窗，检查 × 与副按钮命中区域、返回栈、熄屏后再次抬腕、安装途中切后台、手动采集冷启动停止与调试桥休眠确认。主机测试不覆盖固件触摸事件与真实功耗。
 - 仅在合并 `breath.res` 动画时启用 `deduplicate=True`。对其他应用全局去重会改变 ROMFS 中后续文件的偏移，放大按位置计算的 OTA 差分。新版 Lab 的 `breath.res` 随 ROM 分发。Pages 仍向旧设备提供同一份资源的兼容下载，不要从新版 ROM 删除该文件。
