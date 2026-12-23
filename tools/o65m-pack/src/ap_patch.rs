@@ -135,6 +135,20 @@ const RCS_RIL_TRACE_OFF: usize = 0x112EB61;
 const RCS_RIL_TRACE_EXPECT: &[u8] = b"set OFONO_RIL_TRACE 1";
 const RCS_RIL_TRACE_NEW: &[u8] = b"set OFONO_RIL_TRACE 0";
 
+// Disable offline_log (`log_service`) in embedded NSHInitVol /etc/init.d/rc.sysinit (VA 0x616EE5E3).
+// Stock log_service calls fsync() on /data/log/last.log on every /dev/kmsg poll wakeup and spawns
+// `gzip -f -1` every 5 MB, amplifying Flash write & AP wakeup drain.
+const RCS_OFFLINE_LOG_OFF: usize = 0x112E5E3;
+const RCS_OFFLINE_LOG_EXPECT: &[u8] = b"offline_log start &";
+const RCS_OFFLINE_LOG_NEW: &[u8] = b"#offline_log start ";
+
+// Silence dvfs_cpufreq_notifier per-transition syslog() call (`bl 0x60606568` at VA 0x60F6374A).
+// Followed immediately by `movs r0, #0; adds r7, #4; mov sp, r7; pop {r4, r7, pc}`, so two 16-bit
+// Thumb NOPs cleanly drop the kmsg spam on every CPU frequency transition.
+const DVFS_LOG_BL_OFF: usize = 0x9A374A;
+const DVFS_LOG_BL_EXPECT: &[u8] = &[0xa2, 0xf6, 0x0d, 0xdf]; // bl #0x60606568 (syslog)
+const DVFS_LOG_BL_NEW: &[u8] = &[0x00, 0xbf, 0x00, 0xbf];    // nop; nop
+
 const RET0_STUB: &[u8] = &[0x00, 0x20, 0x70, 0x47]; // movs r0, #0; bx lr
 const RET1_STUB: &[u8] = &[0x01, 0x20, 0x70, 0x47]; // movs r0, #1; bx lr
 const TELEMETRY_STUBS: &[(usize, &[u8], &[u8], &str)] = &[
@@ -298,6 +312,8 @@ pub struct ApPatchOptions {
     pub disable_onetrack: bool,
     pub disable_telemetry: bool,
     pub disable_ril_trace: bool,
+    pub disable_offline_log: bool,
+    pub silence_dvfs_log: bool,
     pub disable_modem: bool,
     pub enable_boot_hook: bool,
     pub enable_ui_boost: bool,
@@ -329,6 +345,8 @@ impl ApPatchOptions {
             disable_onetrack: true,
             disable_telemetry: false,
             disable_ril_trace: false,
+            disable_offline_log: false,
+            silence_dvfs_log: false,
             disable_modem: false,
             enable_boot_hook: false,
             enable_ui_boost: true,
@@ -367,6 +385,8 @@ impl ApPatchOptions {
             || self.disable_onetrack
             || self.disable_telemetry
             || self.disable_ril_trace
+            || self.disable_offline_log
+            || self.silence_dvfs_log
             || self.disable_modem
             || self.enable_boot_hook
             || self.enable_ui_boost
@@ -855,7 +875,29 @@ pub fn apply_ap_patches_unchecked(
             RCS_RIL_TRACE_OFF,
             RCS_RIL_TRACE_EXPECT,
             RCS_RIL_TRACE_NEW,
-            "Disable OFONO_RIL_TRACE in rcS (`1` -> `0`, skipped on clean builds)",
+            "Disable OFONO_RIL_TRACE in rcS (`1` -> `0`)",
+            BASE_ADDR,
+        )?);
+    }
+
+    if opts.disable_offline_log {
+        notes.push(patch_bytes(
+            &mut buf,
+            RCS_OFFLINE_LOG_OFF,
+            RCS_OFFLINE_LOG_EXPECT,
+            RCS_OFFLINE_LOG_NEW,
+            "Disable offline_log / log_service in rc.sysinit (`offline_log start &` -> `#offline_log start `)",
+            BASE_ADDR,
+        )?);
+    }
+
+    if opts.silence_dvfs_log {
+        notes.push(patch_bytes(
+            &mut buf,
+            DVFS_LOG_BL_OFF,
+            DVFS_LOG_BL_EXPECT,
+            DVFS_LOG_BL_NEW,
+            "Silence dvfs_cpufreq_notifier syslog() call (nop; nop at VA 0x60F6374A)",
             BASE_ADDR,
         )?);
     }

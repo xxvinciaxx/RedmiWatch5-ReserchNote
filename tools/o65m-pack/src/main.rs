@@ -90,6 +90,10 @@ struct PatchApArgs {
     #[arg(long)]
     disable_ril_trace: bool,
     #[arg(long)]
+    disable_offline_log: bool,
+    #[arg(long)]
+    silence_dvfs_log: bool,
+    #[arg(long)]
     disable_modem: bool,
     #[arg(long)]
     enable_boot_hook: bool,
@@ -267,6 +271,12 @@ fn resolve_ap_options(a: &PatchApArgs) -> Result<ApPatchOptions> {
     }
     if a.disable_ril_trace {
         opts.disable_ril_trace = true;
+    }
+    if a.disable_offline_log {
+        opts.disable_offline_log = true;
+    }
+    if a.silence_dvfs_log {
+        opts.silence_dvfs_log = true;
     }
     if a.disable_modem {
         opts.disable_modem = true;
@@ -588,21 +598,27 @@ fn ap_opts_for(kind: ApKind) -> ApPatchOptions {
         ApKind::Os4Clean => {
             // Primary public daily driver: stock CPU frequency, no debug hook,
             // 255KB FreeType font cache, built-in HRV + full GNSS fix + Canopus + debloat,
-            // RIL tracing intact.
+            // plus low-power kmsg/Flash hygiene (OFONO_RIL_TRACE=0, offline_log disabled,
+            // dvfs_cpufreq_notifier syslog silenced).
             o.disable_hr_broadcast();
-            o.disable_ril_trace = false;
+            o.disable_ril_trace = true;
+            o.disable_offline_log = true;
+            o.silence_dvfs_log = true;
             o.ft_cache_255k = true;
         }
         ApKind::Os4Private => {
             // Power-user / geek full-featured build:
             // one-tap cycling HR watchface, debug boot hook, stock 16ms touch poll (power-optimized),
             // 255KB FreeType cache (CPU freq handled by standalone cpu_freq Canopus module),
-            // tileview opa skip, telemetry/power_log/log_uploader removal, and OFONO_RIL_TRACE=0.
+            // tileview opa skip, telemetry/power_log/log_uploader removal, OFONO_RIL_TRACE=0,
+            // offline_log disabled, and dvfs_cpufreq_notifier syslog silenced.
             o.enable_boot_hook = true;
             o.ft_cache_255k = true;
             o.disable_tileview_opa = true;
             o.disable_telemetry = true;
             o.disable_ril_trace = true;
+            o.disable_offline_log = true;
+            o.silence_dvfs_log = true;
         }
     }
     o
@@ -782,6 +798,7 @@ mod release_tests {
             assert!(!opts.hr_broadcast_bg && !opts.hr_broadcast_top);
             assert_eq!(opts.disable_tileview_opa, kind == ApKind::Os4Private);
             assert_eq!(opts.disable_telemetry, kind == ApKind::Os4Private);
+            assert!(opts.disable_ril_trace && opts.disable_offline_log && opts.silence_dvfs_log);
         }
     }
 }

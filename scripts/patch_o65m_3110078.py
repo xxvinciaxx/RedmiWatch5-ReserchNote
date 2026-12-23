@@ -191,10 +191,19 @@ RCS_POWER_LOG_EXPECT = b"power_log &"
 RCS_POWER_LOG_NEW = b"#power_log "
 
 # Disable eSIM RIL trace logging in embedded rcS (VA 0x616EEB61)
-# Kept ON for `*_clean_*` builds to avoid any eSIM/network side effects.
 RCS_RIL_TRACE_OFF = 0x112EB61
 RCS_RIL_TRACE_EXPECT = b"set OFONO_RIL_TRACE 1"
 RCS_RIL_TRACE_NEW = b"set OFONO_RIL_TRACE 0"
+
+# Disable offline_log (`log_service`) in embedded NSHInitVol /etc/init.d/rc.sysinit (VA 0x616EE5E3)
+RCS_OFFLINE_LOG_OFF = 0x112E5E3
+RCS_OFFLINE_LOG_EXPECT = b"offline_log start &"
+RCS_OFFLINE_LOG_NEW = b"#offline_log start "
+
+# Silence dvfs_cpufreq_notifier per-transition syslog() call (`bl 0x60606568` at VA 0x60F6374A)
+DVFS_LOG_BL_OFF = 0x9A374A
+DVFS_LOG_BL_EXPECT = bytes.fromhex("a2f60ddf")
+DVFS_LOG_BL_NEW = bytes.fromhex("00bf00bf")  # nop; nop
 
 # Telemetry & analytics stub patches:
 # - RET0_STUB: movs r0, #0; bx lr (for void / int==0 OK / NULL-safe ptr returns)
@@ -780,7 +789,29 @@ def apply_patches(ap_bytes: bytes, args: argparse.Namespace) -> Tuple[bytearray,
                 RCS_RIL_TRACE_OFF,
                 RCS_RIL_TRACE_EXPECT,
                 RCS_RIL_TRACE_NEW,
-                "Disable OFONO_RIL_TRACE in rcS (`1` -> `0`, skipped on clean builds)",
+                "Disable OFONO_RIL_TRACE in rcS (`1` -> `0`)",
+            )
+        )
+
+    if args.disable_offline_log:
+        notes.append(
+            patch_bytes(
+                buf,
+                RCS_OFFLINE_LOG_OFF,
+                RCS_OFFLINE_LOG_EXPECT,
+                RCS_OFFLINE_LOG_NEW,
+                "Disable offline_log / log_service in rc.sysinit (`offline_log start &` -> `#offline_log start `)",
+            )
+        )
+
+    if args.silence_dvfs_log:
+        notes.append(
+            patch_bytes(
+                buf,
+                DVFS_LOG_BL_OFF,
+                DVFS_LOG_BL_EXPECT,
+                DVFS_LOG_BL_NEW,
+                "Silence dvfs_cpufreq_notifier syslog() call (nop; nop at VA 0x60F6374A)",
             )
         )
 
@@ -1052,7 +1083,17 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     p.add_argument(
         "--disable-ril-trace",
         action="store_true",
-        help="Set OFONO_RIL_TRACE=0 in rcS (NOT used on clean eSIM-safe builds)",
+        help="Set OFONO_RIL_TRACE=0 in rcS",
+    )
+    p.add_argument(
+        "--disable-offline-log",
+        action="store_true",
+        help="Comment out `offline_log start &` in embedded rc.sysinit to eliminate log_service fsync() and 5MB gzip spikes",
+    )
+    p.add_argument(
+        "--silence-dvfs-log",
+        action="store_true",
+        help="NOP dvfs_cpufreq_notifier syslog() call at VA 0x60F6374A to stop per-DVFS-switch kmsg spam",
     )
     p.add_argument(
         "--disable-modem",
@@ -1153,6 +1194,8 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
             args.disable_onetrack,
             args.disable_telemetry,
             args.disable_ril_trace,
+            args.disable_offline_log,
+            args.silence_dvfs_log,
             args.disable_modem,
             args.enable_boot_hook,
             args.enable_ui_boost,
@@ -1200,6 +1243,8 @@ def main() -> int:
             args.disable_onetrack,
             args.disable_telemetry,
             args.disable_ril_trace,
+            args.disable_offline_log,
+            args.silence_dvfs_log,
             args.disable_modem,
             args.enable_boot_hook,
             args.enable_ui_boost,
