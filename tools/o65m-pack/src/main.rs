@@ -594,11 +594,11 @@ fn ap_opts_for(kind: ApKind) -> ApPatchOptions {
             o.ft_cache_255k = true;
         }
         ApKind::Os4Private => {
-            // Power-user / geek full-featured build (absorbs all verified former Lab tweaks):
-            // HR broadcast, debug boot hook, 8ms touch poll, 255KB FreeType cache (CPU freq handled by standalone cpu_freq Canopus module),
+            // Power-user / geek full-featured build:
+            // one-tap cycling HR watchface, debug boot hook, stock 16ms touch poll (power-optimized),
+            // 255KB FreeType cache (CPU freq handled by standalone cpu_freq Canopus module),
             // tileview opa skip, telemetry/power_log/log_uploader removal, and OFONO_RIL_TRACE=0.
             o.enable_boot_hook = true;
-            o.ui_poll_8ms = true;
             o.ft_cache_255k = true;
             o.disable_tileview_opa = true;
             o.disable_telemetry = true;
@@ -777,7 +777,9 @@ mod release_tests {
             assert!(opts.enable_canopus && opts.fix_gnss_altitude && opts.fix_gnss_epo);
             assert!(opts.ft_cache_255k);
             assert_eq!(opts.enable_boot_hook, kind == ApKind::Os4Private);
-            assert_eq!(opts.ui_poll_8ms, kind == ApKind::Os4Private);
+            assert!(!opts.ui_poll_8ms);
+            assert!(!opts.qapp_bg_keepalive && !opts.qapp_bg_timers);
+            assert!(!opts.hr_broadcast_bg && !opts.hr_broadcast_top);
             assert_eq!(opts.disable_tileview_opa, kind == ApKind::Os4Private);
             assert_eq!(opts.disable_telemetry, kind == ApKind::Os4Private);
         }
