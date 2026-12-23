@@ -108,9 +108,6 @@ jobs:
           clang --target=wasm32 -Os -nostdlib -fno-builtin \
             -Wl,--no-entry -Wl,--export=main -Wl,--allow-undefined \
             -o out/hrv_daemon.wasm debug_bridge/hrv_daemon.c
-          clang --target=wasm32 -Os -nostdlib -fno-builtin \
-            -Wl,--no-entry -Wl,--export=main -Wl,--allow-undefined \
-            -o out/ui_boost.wasm debug_bridge/ui_boost.c
           clang --target=wasm32 -O2 -nostdlib \
             -Wl,--no-entry -Wl,--export=main -Wl,--allow-undefined \
             -o out/cpc_boot_init.wasm debug_bridge/cpc_boot_init.c
@@ -135,7 +132,6 @@ jobs:
             3.110.078.zip \
             -o out \
             --rpk "$RPK_FILE" \
-            --ui-boost out/ui_boost.wasm \
             --hrv-daemon out/hrv_daemon.wasm \
             --canopus-supervisor canopus/canopus_supervisor.elf \
             --canopus-icon canopus/manager_icon.bin \
@@ -181,7 +177,7 @@ jobs:
             --output out/3.110.078_o65m_os4.zip \
             --uncompress-widgets \
             "${EXTRA_ARGS[@]}"
-          # 2) Power-user / geek full-featured build (HR broadcast, ui_boost 500MHz, debug boot hook,
+          # 2) Power-user / geek full-featured build (HR broadcast, debug boot hook; CPU boost migrated to standalone cpu_freq module,
           #    8ms touch poll, 255KB FT cache, tileview opa skip, telemetry removal + 829 uncompressed assets)
           python3 scripts/build_hybrid_private.py \
             --private-zip out/3.110.078_o65m_os4_private-base.zip \
@@ -247,7 +243,6 @@ jobs:
 
           bundle_files = [
               (Path("release_assets/hrv_daemon.wasm"), "hrv_daemon.wasm"),
-              (Path("release_assets/ui_boost.wasm"), "ui_boost.wasm"),
               (Path("release_assets/cpc_boot_init.wasm"), "cpc_boot_init.wasm"),
               (Path("release_assets/canopus_store_bridge.wasm"), "canopus_store_bridge.wasm"),
               (Path("release_assets/debug_agent.wasm"), "debug_agent.wasm"),

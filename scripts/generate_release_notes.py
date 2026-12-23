@@ -498,7 +498,7 @@ def render_release_notes(
 | 全量固件包 | 同档增量包（需核对代码和资源基线） | 核心特性与定位 | 适合人群 |
 | :--- | :--- | :--- | :--- |
 | `3.110.078_o65m_os4.zip` | {slim_label('os4')} | 原厂调频 / 无调试后门 / RIL 日志保留 / **829 枚全量零解压热图标 + 255KB 字体缓存 + 内置精简 OS 4 呼吸** | **公开主力版（90% 用户推荐）**：最稳最省电且极致流畅 |
-| `3.110.078_o65m_os4_private.zip` | {slim_label('os4_private')} | 主力版全部特性 + `ui_boost` 500MHz 动态升频 + **8ms 触控轮询 + Tileview 零透明混合 + 激进遥测/RIL 裁剪** + `boot.sh` 调试钩子 + 骑行心率广播 | **极客满血版**：追求极限跟手与调试能力 |
+| `3.110.078_o65m_os4_private.zip` | {slim_label('os4_private')} | 主力版全部特性 + **8ms 触控轮询 + Tileview 零透明混合 + 激进遥测/RIL 裁剪** + `boot.sh` 调试钩子 + 骑行心率广播 | **极客满血版**：追求极限跟手与调试能力 |
 
 #### 2. Canopus 模块商店（推荐：表端一键下载、校验并安装插件）
 
@@ -522,7 +522,7 @@ def render_release_notes(
 - `com.canopus.store.release.*.rpk` & `canopus_manifest.json`：Canopus 模块商店快应用与清单索引。
 - `com.hrv.o65m.release.*.rpk`：独立 HRV 监测快应用前端（已全线预装于固件中，配合 `hrv_daemon.wasm`）。
 - `com.dbg.o65m.release.*.rpk`：独立「调试桥」快应用（配合 `os4_private` 使用）。
-- `o65m_dev_runtime.zip`：底层开发运行时合集包（内含 `hrv_daemon.wasm`、`ui_boost.wasm`、`cpc_boot_init.wasm`、`canopus_store_bridge.wasm`、`debug_agent.wasm`、`canopus_supervisor.elf`、`manager_icon.bin`、`boot.sh.example`）。
+- `o65m_dev_runtime.zip`：底层开发运行时合集包（内含 `hrv_daemon.wasm`、`cpc_boot_init.wasm`、`canopus_store_bridge.wasm`、`debug_agent.wasm`、`canopus_supervisor.elf`、`manager_icon.bin`、`boot.sh.example`）。
 - `vital_flow_cycling_hr_120917345996.bin` & `SHA256SUMS.txt`：骑行心率表盘与全量文件校验和。
 
 ```bash
@@ -538,7 +538,7 @@ docker pull ghcr.io/xxvinciaxx/redmiwatch5-hrv-server:latest
 ### Firmware Variants (2 HyperOS 4 Hybrid Builds — Former Lab Merged)
 Both variants include HyperOS 4 hybrid assets (829 zero-decompression hot-UI/widget icons + 255KB FreeType cache + built-in 2.97 MiB OS 4 `breath.res`), built-in low-power HRV, full GNSS/GPS fixes, Canopus plugin runtime, and debloating:
 - `3.110.078_o65m_os4.zip`{slim_label('os4', ' + ')} — Primary daily driver (stock CPU frequency, no debug hook, 255KB FT cache, 829 uncompressed hot icons, best eSIM/battery stability)
-- `3.110.078_o65m_os4_private.zip`{slim_label('os4_private', ' + ')} — Power-user full-featured build (absorbs former Lab tweaks: `ui_boost` 500MHz, 8ms touch poll, tileview opa skip, telemetry/RIL removal, `boot.sh` debug hook, cycling HR broadcast)
+- `3.110.078_o65m_os4_private.zip`{slim_label('os4_private', ' + ')} — Power-user full-featured build (absorbs former Lab tweaks: 8ms touch poll, tileview opa skip, telemetry/RIL removal, `boot.sh` debug hook, cycling HR broadcast)
 
 ### Canopus Modules Included
 - `o65m_core-{v.get('o65m_core', '?')}.canopus` — Unified HyperOS 4 core engine (Q12 frosted glass, VelaMotion 60 FPS, QuickApp notify bridge, HRV reader; `vglite_demo` retired)

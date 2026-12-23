@@ -945,7 +945,7 @@ def render_releases_page(github_repo: str, ver: str) -> str:
         (
             "极客满血版（HyperOS 4 杂交 · 500MHz 升频 + 8ms 触控 + 调试桥）",
             "3.110.078_o65m_os4_private.zip",
-            "在主力版基础上集成全部已验证高阶优化：ui_boost 500MHz 动态升频、8ms 触控轮询、Tileview 零透明混合、激进遥测/RIL 裁剪、调试桥钩子与骑行心率广播（原 Lab 实验版已正式合并至此）。",
+            "在主力版基础上集成全部已验证高阶优化：8ms 触控轮询、Tileview 零透明混合、激进遥测/RIL 裁剪、调试桥钩子与骑行心率广播（原 Lab 实验版已正式合并至此）。",
         ),
     ]
     full_cards = []

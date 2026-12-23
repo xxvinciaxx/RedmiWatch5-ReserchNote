@@ -175,9 +175,9 @@ struct BuildAllArgs {
     /// Path to built HRV QuickApp .rpk
     #[arg(long)]
     rpk: PathBuf,
-    /// Path to ui_boost.wasm
+    /// Optional deprecated path to ui_boost.wasm (no longer embedded in firmware; cpu_freq Canopus module handles boost natively)
     #[arg(long)]
-    ui_boost: PathBuf,
+    ui_boost: Option<PathBuf>,
     /// Path to hrv_daemon.wasm (required in all three variants)
     #[arg(long)]
     hrv_daemon: PathBuf,
@@ -564,7 +564,6 @@ enum ApKind {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum RomfsKind {
     DebloatCanopusCleanWithHrv,
-    DebloatUiBoostCanopusWithHrv,
 }
 
 struct VariantSpec {
@@ -589,7 +588,7 @@ fn ap_opts_for(kind: ApKind) -> ApPatchOptions {
         }
         ApKind::Os4Private => {
             // Power-user / geek full-featured build (absorbs all verified former Lab tweaks):
-            // HR broadcast, ui_boost 500MHz, debug boot hook, 8ms touch poll, 255KB FreeType cache,
+            // HR broadcast, debug boot hook, 8ms touch poll, 255KB FreeType cache (CPU freq handled by standalone cpu_freq Canopus module),
             // tileview opa skip, telemetry/power_log/log_uploader removal, and OFONO_RIL_TRACE=0.
             o.enable_boot_hook = true;
             o.ui_poll_8ms = true;
@@ -632,7 +631,6 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
 
     let romfs_kinds = [
         RomfsKind::DebloatCanopusCleanWithHrv,
-        RomfsKind::DebloatUiBoostCanopusWithHrv,
     ];
 
     let ((ap_entries_res, sensor_entry_res), romfs_entries_res) = rayon::join(
@@ -665,10 +663,7 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
                     let opts = RomfsTransformOptions {
                         debloat: true,
                         inject_paths: vec![args.rpk.clone()],
-                        ui_boost_wasm_path: match rk {
-                            RomfsKind::DebloatCanopusCleanWithHrv => None,
-                            RomfsKind::DebloatUiBoostCanopusWithHrv => Some(args.ui_boost.clone()),
-                        },
+                        ui_boost_wasm_path: None,
                         hrv_daemon_wasm_path: Some(args.hrv_daemon.clone()),
                         canopus_supervisor_path: Some(args.canopus_supervisor.clone()),
                         canopus_icon_path: Some(args.canopus_icon.clone()),
@@ -690,7 +685,7 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
     let romfs_entries = romfs_entries_res?;
 
     println!(
-        "Patched & pre-compressed 3 unique AP + 1 Sensor + 2 ROMFS blobs in {:.2}s",
+        "Patched & pre-compressed 2 unique AP + 1 Sensor + 1 shared ROMFS blob in {:.2}s",
         t_patch.elapsed().as_secs_f64()
     );
 
@@ -707,7 +702,7 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
         VariantSpec {
             filename: "3.110.078_o65m_os4_private-base.zip",
             ap_kind: ApKind::Os4Private,
-            romfs_kind: RomfsKind::DebloatUiBoostCanopusWithHrv,
+            romfs_kind: RomfsKind::DebloatCanopusCleanWithHrv,
         },
     ];
 
@@ -755,7 +750,7 @@ mod release_tests {
     fn build_all_requires_both_bundled_daemons() {
         let mut args = vec![
             "o65m-pack", "build-all", "stock.zip", "-o", "out", "--rpk", "hrv.rpk",
-            "--ui-boost", "boost.wasm", "--canopus-supervisor", "supervisor.elf",
+            "--canopus-supervisor", "supervisor.elf",
             "--canopus-icon", "icon.bin", "--canopus-init", "init.wasm",
         ];
         for (flag, path) in [("--hrv-daemon", "hrv.wasm"), ("--store-bridge", "store.wasm")] {
