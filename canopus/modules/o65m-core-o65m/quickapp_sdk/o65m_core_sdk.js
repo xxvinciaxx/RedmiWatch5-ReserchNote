@@ -33,7 +33,7 @@ const CMD_URI = 'internal://files/notify_cmd.json'
 const STATUS_URI = 'internal://files/notify_status.json'
 const ACTION_URI = 'internal://files/notify_action.json'
 const TOMBSTONE_URI = 'internal://files/o65m_tombstone.json'
-const ACK_POLL_MS = 180
+const ACK_POLL_MS = 80
 const ACK_TIMEOUT_MS = 5500
 
 let queue = Promise.resolve()
@@ -66,9 +66,9 @@ function writeTextFile(uri, text) {
 
 const MIN_PNG_BYTES = 68
 
-function checkPngFile(uri) {
+function getPngFileInfo(uri) {
   if (!file || typeof file.get !== 'function') {
-    return Promise.resolve(true)
+    return Promise.resolve({ ok: false, length: 0, mtime: 0 })
   }
   return new Promise((resolve) => {
     try {
@@ -76,14 +76,27 @@ function checkPngFile(uri) {
         uri,
         success: (res) => {
           const len = res && res.length !== undefined ? Number(res.length) : 0
-          resolve(Number.isFinite(len) && len >= MIN_PNG_BYTES)
+          const mtime = res && res.lastModifiedTime !== undefined ? Number(res.lastModifiedTime) : 0
+          resolve({
+            ok: Number.isFinite(len) && len >= MIN_PNG_BYTES,
+            length: Number.isFinite(len) ? len : 0,
+            mtime: Number.isFinite(mtime) ? mtime : 0
+          })
         },
-        fail: () => resolve(false)
+        fail: () => resolve({ ok: false, length: 0, mtime: 0 })
       })
     } catch (e) {
-      resolve(false)
+      resolve({ ok: false, length: 0, mtime: 0 })
     }
   })
+}
+
+async function checkPngFile(uri) {
+  if (!file || typeof file.get !== 'function') {
+    return true
+  }
+  const info = await getPngFileInfo(uri)
+  return Boolean(info && info.ok)
 }
 
 function readTextFile(uri) {
@@ -215,6 +228,31 @@ export class O65mCoreClient {
   /** Probe whether Canopus o65m_core is active and responding. */
   probe() {
     return this._sendCmd({ op: 'probe' })
+  }
+
+  /**
+   * Look up the most recent valid cached Liquid Glass PNG (`*_0.png` / `*_1.png`)
+   * so pages can display liquid glass immediately on frame 0 before live recapture.
+   * Also aligns `_glassSlot` so the next `captureGlass()` writes to the opposite slot.
+   */
+  async findCachedGlass({ out = 'glass_bg.png' } = {}) {
+    const cleanOut = String(out || 'glass_bg.png')
+    const base = cleanOut.endsWith('.png') ? cleanOut.slice(0, -4) : cleanOut
+    const uri0 = `internal://files/${base}_0.png`
+    const uri1 = `internal://files/${base}_1.png`
+    const [info0, info1] = await Promise.all([getPngFileInfo(uri0), getPngFileInfo(uri1)])
+    if (!info0.ok && !info1.ok) return ''
+    if (info0.ok && info1.ok) {
+      const use1 = info1.mtime >= info0.mtime
+      this._glassSlot = use1 ? 1 : 0
+      return use1 ? uri1 : uri0
+    }
+    if (info1.ok) {
+      this._glassSlot = 1
+      return uri1
+    }
+    this._glassSlot = 0
+    return uri0
   }
 
   /**

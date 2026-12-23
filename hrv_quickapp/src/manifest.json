@@ -1,8 +1,8 @@
 {
   "package": "com.hrv.o65m",
   "name": "HRV监测",
-  "versionName": "2.0.11",
-  "versionCode": 20011,
+  "versionName": "2.0.12",
+  "versionCode": 20012,
   "minPlatformVersion": 1000,
   "icon": "/common/icon.png",
   "deviceTypeList": [
