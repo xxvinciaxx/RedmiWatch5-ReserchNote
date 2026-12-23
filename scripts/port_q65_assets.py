@@ -239,32 +239,9 @@ Q65_RENAMED_APP_ASSETS: Tuple[Tuple[str, str, str], ...] = (
     ("remote_camera.res", "icon/cdn3.bin", "app/remote_camera/icon/cd3.bin"),
     ("remote_camera.res", "icon/cdn4.bin", "app/remote_camera/icon/cd4.bin"),
     ("remote_camera.res", "icon/cdn5.bin", "app/remote_camera/icon/cd5.bin"),
-    # --- Weather: 25 full-screen 432x514 HyperOS 4 backgrounds (exact 432x514 lossless!) ---
-    ("weather.res", "b_clear_d.bin", "app/weather/main/bg_clouds/sunny_noon.bin"),
-    ("weather.res", "b_clear_a.bin", "app/weather/main/bg_clouds/sunny_pm.bin"),
-    ("weather.res", "b_clear_m.bin", "app/weather/main/bg_clouds/sunny_dusk.bin"),
-    ("weather.res", "b_cloudy_d.bin", "app/weather/main/bg_clouds/cloudy.bin"),
-    ("weather.res", "b_cloudy_a.bin", "app/weather/main/bg_clouds/cloudy.bin"),
-    ("weather.res", "b_cloudy_m.bin", "app/weather/main/bg_clouds/cloudy.bin"),
-    ("weather.res", "b_cloudy_n.bin", "app/weather/main/bg_clouds/sunny_cloud_night.bin"),
-    ("weather.res", "b_fog_d.bin", "app/weather/main/bg_clouds/haze.bin"),
-    ("weather.res", "b_fog_n.bin", "app/weather/main/bg_clouds/haze.bin"),
-    ("weather.res", "b_hazen_d.bin", "app/weather/main/bg_clouds/haze.bin"),
-    ("weather.res", "b_hazen_n.bin", "app/weather/main/bg_clouds/haze.bin"),
-    ("weather.res", "b_hrain_d.bin", "app/weather/main/bg_clouds/rain_heavy.bin"),
-    ("weather.res", "b_mrain_d.bin", "app/weather/main/bg_clouds/rain_mid.bin"),
-    ("weather.res", "b_srain_d.bin", "app/weather/main/bg_clouds/rain_light.bin"),
-    ("weather.res", "b_hsnow_d.bin", "app/weather/main/bg_clouds/snow_heavy.bin"),
-    ("weather.res", "b_msnow_d.bin", "app/weather/main/bg_clouds/snow_mid.bin"),
-    ("weather.res", "b_ssnow_d.bin", "app/weather/main/bg_clouds/snow_light.bin"),
-    ("weather.res", "b_native_d.bin", "app/weather/main/bg_clouds/cloudy.bin"),
-    ("weather.res", "b_native_n.bin", "app/weather/main/bg_clouds/sunny_cloud_night.bin"),
-    ("weather.res", "b_sand_d.bin", "app/weather/main/bg_clouds/sand.bin"),
-    ("weather.res", "b_sand_n.bin", "app/weather/main/bg_clouds/dust.bin"),
-    ("weather.res", "b_storm_d.bin", "app/weather/main/bg_clouds/storm.bin"),
-    ("weather.res", "b_storm_n.bin", "app/weather/main/bg_clouds/storm.bin"),
-    ("weather.res", "b_thunder_d.bin", "app/weather/main/bg_clouds/storm.bin"),
-    ("weather.res", "b_thunder_n.bin", "app/weather/main/bg_clouds/storm.bin"),
+    # --- Weather: 25 full-screen 432x514 HyperOS 4 backgrounds are composited in
+    # Q65_WEATHER_BG_COMPOSITES (sky gradient + transparent bg_clouds overlay) so
+    # single-layer o65m weather rendering does not show a pure-black sky. ---
     # --- Weather: 38 widget weather icons (wf1 64x50 & wf2 32x32 <- i_*.bin 48x48) ---
     ("weather.res", "widget/wf1_clear.bin", "app/weather/widget/icon/i_clear.bin"),
     ("weather.res", "widget/wf1_fog.bin", "app/weather/widget/icon/i_fog.bin"),
@@ -304,6 +281,41 @@ Q65_RENAMED_APP_ASSETS: Tuple[Tuple[str, str, str], ...] = (
     ("weather.res", "widget/wf2_ssnow.bin", "app/weather/widget/icon/i_ssnow.bin"),
     ("weather.res", "widget/wf2_storm.bin", "app/weather/widget/icon/i_storm.bin"),
     ("weather.res", "widget/wf2_thunder.bin", "app/weather/widget/icon/i_thunder.bin"),
+)
+
+# Weather full-screen 432x514 backgrounds:
+# HyperOS 4 (q65) splits weather backgrounds into an opaque sky gradient
+# (`app/weather/main/b_*.bin`) plus a transparent cloud/atmosphere overlay
+# (`app/weather/main/bg_clouds/*.bin`, where alpha=255 is 0%). o65m's stock
+# weather app renders a single opaque `b_*.bin` over a black LVGL screen, so we
+# pre-composite (sky + cloud) into a 100% opaque 432x514 LVGL v9 I8 asset.
+# Tuple: (o65m_entry_name, q65_sky_path, q65_cloud_path)
+Q65_WEATHER_BG_COMPOSITES: Tuple[Tuple[str, str, str], ...] = (
+    ("b_clear_d.bin", "app/weather/main/b_clear_cld9.bin", "app/weather/main/bg_clouds/sunny_noon.bin"),
+    ("b_clear_a.bin", "app/weather/main/b_clear_cld12.bin", "app/weather/main/bg_clouds/sunny_dusk.bin"),
+    ("b_clear_m.bin", "app/weather/main/b_clear_cld5.bin", "app/weather/main/bg_clouds/sunny_pm.bin"),
+    ("b_cloudy_d.bin", "app/weather/main/b_clear_cld9.bin", "app/weather/main/bg_clouds/cloudy.bin"),
+    ("b_cloudy_a.bin", "app/weather/main/b_clear_cld12.bin", "app/weather/main/bg_clouds/cloudy.bin"),
+    ("b_cloudy_m.bin", "app/weather/main/b_clear_cld5.bin", "app/weather/main/bg_clouds/cloudy.bin"),
+    ("b_cloudy_n.bin", "app/weather/main/b_clear_cld1.bin", "app/weather/main/bg_clouds/sunny_cloud_night.bin"),
+    ("b_fog_d.bin", "app/weather/main/b_fog1.bin", "app/weather/main/bg_clouds/haze.bin"),
+    ("b_fog_n.bin", "app/weather/main/b_fog2.bin", "app/weather/main/bg_clouds/haze.bin"),
+    ("b_hazen_d.bin", "app/weather/main/b_haze1.bin", "app/weather/main/bg_clouds/haze.bin"),
+    ("b_hazen_n.bin", "app/weather/main/b_haze2.bin", "app/weather/main/bg_clouds/haze.bin"),
+    ("b_hrain_d.bin", "app/weather/main/b_rain1.bin", "app/weather/main/bg_clouds/rain_heavy.bin"),
+    ("b_mrain_d.bin", "app/weather/main/b_rain1.bin", "app/weather/main/bg_clouds/rain_mid.bin"),
+    ("b_srain_d.bin", "app/weather/main/b_rain1.bin", "app/weather/main/bg_clouds/rain_light.bin"),
+    ("b_hsnow_d.bin", "app/weather/main/b_snow1.bin", "app/weather/main/bg_clouds/snow_heavy.bin"),
+    ("b_msnow_d.bin", "app/weather/main/b_snow1.bin", "app/weather/main/bg_clouds/snow_mid.bin"),
+    ("b_ssnow_d.bin", "app/weather/main/b_snow1.bin", "app/weather/main/bg_clouds/snow_light.bin"),
+    ("b_native_d.bin", "app/weather/main/b_native1.bin", "app/weather/main/bg_clouds/cloudy.bin"),
+    ("b_native_n.bin", "app/weather/main/b_native2.bin", "app/weather/main/bg_clouds/sunny_cloud_night.bin"),
+    ("b_sand_d.bin", "app/weather/main/b_storm1.bin", "app/weather/main/bg_clouds/sand.bin"),
+    ("b_sand_n.bin", "app/weather/main/b_storm2.bin", "app/weather/main/bg_clouds/dust.bin"),
+    ("b_storm_d.bin", "app/weather/main/b_storm1.bin", "app/weather/main/bg_clouds/storm.bin"),
+    ("b_storm_n.bin", "app/weather/main/b_storm2.bin", "app/weather/main/bg_clouds/storm.bin"),
+    ("b_thunder_d.bin", "app/weather/main/b_rain1.bin", "app/weather/main/bg_clouds/storm.bin"),
+    ("b_thunder_n.bin", "app/weather/main/b_rain2.bin", "app/weather/main/bg_clouds/storm.bin"),
 )
 
 
@@ -508,6 +520,110 @@ def transcode_q65_to_o65m_entry(
     if (rw, rh) != (ow, oh) or rflags != (LV_IMAGE_FLAGS_COMPRESSED if compress else 0):
         raise ValueError(f"Round-trip verification failed: expected {(ow, oh, compress)}, got {(rw, rh, rflags)}")
     return new_pay
+
+
+def composite_weather_bg_to_o65m_entry(
+    q_sky_pay: bytes,
+    q_cloud_pay: bytes,
+    o_pay: bytes,
+) -> Optional[bytes]:
+    """Flatten q65 sky gradient + transparent bg_clouds overlay into an opaque o65m I8 asset."""
+    from PIL import Image
+
+    o_dec = decode_lvgl_v9_i8_body(o_pay)
+    if o_dec is None:
+        return None
+    ow, oh, _, ofl, _ = o_dec
+    compress = ofl == LV_IMAGE_FLAGS_COMPRESSED
+
+    sky_img = decode_lvgl_v9_i8_to_pil(q_sky_pay)
+    cloud_img = decode_lvgl_v9_i8_to_pil(q_cloud_pay)
+    if sky_img is None or cloud_img is None:
+        return None
+
+    sky_img = sky_img.convert("RGBA")
+    cloud_img = cloud_img.convert("RGBA")
+
+    # q65 sky backgrounds have ~4.2% transparent rounded display corners; extend each row's
+    # center sky color horizontally so o65m receives a 100% opaque full-bleed background.
+    sw, sh = sky_img.size
+    sky_px = sky_img.load()
+    mid_x = sw // 2
+    for y in range(sh):
+        mr, mg, mb, ma = sky_px[mid_x, y]
+        if ma < 255:
+            # Fallback to nearest opaque pixel in center column if ever needed
+            for dy in range(1, sh):
+                if y + dy < sh and sky_px[mid_x, y + dy][3] == 255:
+                    mr, mg, mb, _ = sky_px[mid_x, y + dy]
+                    break
+                if y - dy >= 0 and sky_px[mid_x, y - dy][3] == 255:
+                    mr, mg, mb, _ = sky_px[mid_x, y - dy]
+                    break
+        for x in range(sw):
+            r, g, b, a = sky_px[x, y]
+            if a == 255:
+                continue
+            if a == 0:
+                sky_px[x, y] = (mr, mg, mb, 255)
+            else:
+                # Blend anti-aliased corner edge over the row's sky color
+                inv = 255 - a
+                sky_px[x, y] = (
+                    (r * a + mr * inv) // 255,
+                    (g * a + mg * inv) // 255,
+                    (b * a + mb * inv) // 255,
+                    255,
+                )
+
+    if cloud_img.size != (sw, sh):
+        cloud_img = cloud_img.resize((sw, sh), Image.Resampling.LANCZOS)
+
+    composited = Image.alpha_composite(sky_img, cloud_img).convert("RGB").convert("RGBA")
+    if composited.size != (ow, oh):
+        composited = fit_pil_to_size(composited, (ow, oh))
+
+    # Quantize in RGB and force palette alpha=255 so FASTOCTREE RGBA quantization
+    # never rounds opaque sky pixels down to alpha=254.
+    rgb_img = composited.convert("RGB")
+    q = rgb_img.quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+    raw_pal = q.getpalette() or []
+    pal_bgra = bytearray(1024)
+    n_colors = min(256, len(raw_pal) // 3)
+    for i in range(n_colors):
+        r, g, b = raw_pal[i * 3 : i * 3 + 3]
+        pal_bgra[i * 4 + 0] = b
+        pal_bgra[i * 4 + 1] = g
+        pal_bgra[i * 4 + 2] = r
+        pal_bgra[i * 4 + 3] = 255
+    raw_body = bytes(pal_bgra) + q.tobytes()
+    new_pay = encode_lvgl_v9_i8_body_native(ow, oh, ow, raw_body, compress_rle=compress)
+    rw, rh, _, rflags = decode_lvgl_v9_i8_any(new_pay)
+    if (rw, rh) != (ow, oh) or rflags != (LV_IMAGE_FLAGS_COMPRESSED if compress else 0):
+        raise ValueError(
+            f"Weather bg round-trip verification failed: expected {(ow, oh, compress)}, got {(rw, rh, rflags)}"
+        )
+    return new_pay
+
+
+def port_weather_os4_backgrounds(
+    q_files: Dict[str, bytes],
+    w_entries: Dict[int, bytes],
+) -> Dict[int, bytes]:
+    """Composite HyperOS 4 sky gradients + cloud overlays for o65m `weather.res`."""
+    staged: Dict[int, bytes] = {}
+    for entry_name, sky_path, cloud_path in Q65_WEATHER_BG_COMPOSITES:
+        target_hash = bkdr1313(entry_name)
+        if target_hash not in w_entries:
+            continue
+        q_sky = q_files.get(sky_path)
+        q_cloud = q_files.get(cloud_path)
+        if q_sky is None or q_cloud is None:
+            continue
+        new_pay = composite_weather_bg_to_o65m_entry(q_sky, q_cloud, w_entries[target_hash])
+        if new_pay is not None:
+            staged[target_hash] = new_pay
+    return staged
 
 
 # ---------------------------------------------------------------------------
@@ -1072,6 +1188,18 @@ def patch_egmi(
             o_root.set_file(cc_rf.name, build_egmi_res(cc_app_hash, cc_entries), executable=cc_rf.executable)
             per_module[cc_rf.name] = per_module.get(cc_rf.name, 0) + len(cc_staged)
             renamed_total += len(cc_staged)
+
+    # 3c) Composite HyperOS 4 weather sky gradients + cloud overlays for o65m single-layer weather.res
+    w_rf = o_root.get_file("weather.res")
+    if w_rf is not None:
+        w_app_hash, w_entries = parse_egmi_res(w_rf.data)
+        w_staged = port_weather_os4_backgrounds(q_files, w_entries)
+        if w_staged:
+            payload_delta += sum(len(v) - len(w_entries[k]) for k, v in w_staged.items())
+            w_entries.update(w_staged)
+            o_root.set_file(w_rf.name, build_egmi_res(w_app_hash, w_entries), executable=w_rf.executable)
+            per_module[w_rf.name] = per_module.get(w_rf.name, 0) + len(w_staged)
+            renamed_total += len(w_staged)
 
     # 4) Cross-resolution Redmi Watch 7 (q65) HyperOS 4 launcher icons (activities + vitality)
     from PIL import Image
