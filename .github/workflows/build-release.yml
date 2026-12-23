@@ -200,7 +200,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python3 -m scripts.release_ota --tag "${TAG:-}" --stock 3.110.078.zip --out out --report ota_resources.json
+          FW_TAG="${TAG:-dev-${GITHUB_SHA::7}}"
+          python3 -m scripts.release_ota \
+            --tag "${TAG:-}" \
+            --fw-tag "$FW_TAG" \
+            --o65m-pack tools/o65m-pack/target/release/o65m-pack \
+            --stock 3.110.078.zip --out out --report ota_resources.json
           ls -lh out/3.110.078_o65m_os4*.zip
 
       - name: Upload firmware & watchface artifact (non-release runs, uncompressed STORE)

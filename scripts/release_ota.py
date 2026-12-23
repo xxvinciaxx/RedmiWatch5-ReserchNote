@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import struct
 import subprocess
@@ -15,6 +16,14 @@ from pathlib import Path
 from typing import Callable
 
 from scripts.build_incremental_ota import build_incremental_ota
+from scripts.patch_quickapp_romfs import (
+    ROMFS_MAGIC,
+    build_romfs,
+    format_fw_version,
+    parse_fw_version,
+    parse_romfs,
+    verify_quickapp_romfs,
+)
 from scripts.stage_pages_ota import CF_PAGES_MAX_FILE_BYTES
 
 VARIANTS = ("os4", "os4_private")
@@ -180,9 +189,89 @@ def inspect_base(stock: Path, base: Path, target: Path) -> Fingerprint:
         return {i.filename: (i.file_size, i.CRC) for i in old.infolist()}
 
 
+def read_fw_version_tag(zip_path: Path) -> str | None:
+    """Return the embedded `/quickapp/.fw_version` tag from a firmware ZIP, or None."""
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            if "vela_quickapp.bin" not in zf.namelist():
+                return None
+            qa = zf.read("vela_quickapp.bin")
+        if len(qa) < 32 or qa[:8] != ROMFS_MAGIC:
+            return None
+        _, root, _ = parse_romfs(qa, verify_checksums=False)
+        fw_file = root.get_file(".fw_version")
+        if fw_file is None:
+            return None
+        return parse_fw_version(fw_file.data).get("tag") or None
+    except (OSError, ValueError, zipfile.BadZipFile):
+        return None
+
+
+def stamp_zip_fw_version(zip_path: Path, tag: str, variant: str,
+                         o65m_pack: Path | None = None) -> None:
+    """Atomically write `/quickapp/.fw_version` inside `zip_path`'s `vela_quickapp.bin`."""
+    fd, tmp_name = tempfile.mkstemp(prefix=".fw_stamp_", suffix=".zip", dir=str(zip_path.parent))
+    os.close(fd)
+    tmp_zip = Path(tmp_name)
+    try:
+        if o65m_pack is not None and o65m_pack.is_file() and os.access(o65m_pack, os.X_OK):
+            subprocess.run(
+                [
+                    str(o65m_pack),
+                    "patch-romfs",
+                    "--no-prune-orphans",
+                    "--fw-tag",
+                    tag,
+                    "--fw-variant",
+                    variant,
+                    str(zip_path),
+                    "-o",
+                    str(tmp_zip),
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
+        else:
+            with zipfile.ZipFile(zip_path, "r") as zin:
+                qa_bytes = zin.read("vela_quickapp.bin")
+                vol_name, root, _ = parse_romfs(qa_bytes, verify_checksums=True)
+                root.set_file(".fw_version", format_fw_version(tag, variant), executable=False)
+                new_qa = build_romfs(vol_name, root)
+                verify_quickapp_romfs(new_qa)
+                with zipfile.ZipFile(tmp_zip, "w") as zout:
+                    for info_item in zin.infolist():
+                        if info_item.filename == "vela_quickapp.bin":
+                            zout.writestr(info_item, new_qa)
+                        else:
+                            zout.writestr(info_item, zin.read(info_item.filename))
+        os.replace(tmp_zip, zip_path)
+    finally:
+        tmp_zip.unlink(missing_ok=True)
+
+
+def _tracked_partitions_identical(base: Path, target: Path) -> bool:
+    """Return True iff every tracked partition matches in size, CRC32, and bytes."""
+    with zipfile.ZipFile(base, "r") as old, zipfile.ZipFile(target, "r") as new:
+        old_infos = {i.filename: i for i in old.infolist()}
+        new_infos = {i.filename: i for i in new.infolist()}
+        for name in TRACKED:
+            oi = old_infos.get(name)
+            ni = new_infos.get(name)
+            if oi is None or ni is None:
+                return False
+            if oi.file_size != ni.file_size or oi.CRC != ni.CRC:
+                return False
+            if old.read(name) != new.read(name):
+                return False
+    return True
+
+
 def build_packages(stock: Path, out: Path, previous: Path, tag: str | None,
-                   prior_tags: list[str] | None = None, fingerprint_fn=remote_fingerprint) -> dict:
+                   prior_tags: list[str] | None = None, fingerprint_fn=remote_fingerprint,
+                   current_fw_tag: str | None = None,
+                   stamp_fn: Callable[[Path, str, str], None] | None = None) -> dict:
     report = {}
+    effective_stamp = stamp_fn if stamp_fn is not None else stamp_zip_fw_version
     for variant in VARIANTS:
         full = out / f"3.110.078_o65m_{variant}.zip"
         slim = full.with_name(full.stem + "_code_slim.zip")
@@ -190,7 +279,24 @@ def build_packages(stock: Path, out: Path, previous: Path, tag: str | None,
         base = previous / full.name
         info = {"variant": variant, "status": "no_base"}
         report[slim.name] = info
-        if not tag or (_tag_major(tag) or 0) < MIN_COMPAT_MAJOR or not base.is_file():
+        has_valid_base = bool(tag and (_tag_major(tag) or 0) >= MIN_COMPAT_MAJOR and base.is_file())
+        if current_fw_tag:
+            if has_valid_base:
+                prev_fw_tag = read_fw_version_tag(base)
+                if prev_fw_tag:
+                    effective_stamp(full, prev_fw_tag, variant)
+                    if _tracked_partitions_identical(base, full):
+                        info["fw_tag"] = prev_fw_tag
+                    else:
+                        effective_stamp(full, current_fw_tag, variant)
+                        info["fw_tag"] = current_fw_tag
+                else:
+                    effective_stamp(full, current_fw_tag, variant)
+                    info["fw_tag"] = current_fw_tag
+            else:
+                effective_stamp(full, current_fw_tag, variant)
+                info["fw_tag"] = current_fw_tag
+        if not has_valid_base:
             print(f"{variant}: no verified baseline, full image only")
             continue
         fp = inspect_base(stock, base, full)
@@ -233,7 +339,10 @@ def main() -> None:
     parser.add_argument("--stock", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--fw-tag", default="", help="Firmware release tag stamped into /quickapp/.fw_version")
+    parser.add_argument("--o65m-pack", type=Path, default=None, help="Optional o65m-pack binary for fast ROMFS stamping")
     args = parser.parse_args()
+    fw_tag = args.fw_tag.strip() or args.tag.strip() or None
     history = published_stable_releases(args.tag)
     tag = history[0] if history else None
     prior_tags = history[1:] if len(history) > 1 else []
@@ -245,7 +354,20 @@ def main() -> None:
                 name = f"3.110.078_o65m_{variant}.zip"
                 if name in assets:
                     download_verified(tag, assets[name], previous / name)
-        report = build_packages(args.stock, args.out, previous, tag, prior_tags=prior_tags)
+        stamp = (
+            (lambda p, t, v: stamp_zip_fw_version(p, t, v, o65m_pack=args.o65m_pack))
+            if fw_tag
+            else None
+        )
+        report = build_packages(
+            args.stock,
+            args.out,
+            previous,
+            tag,
+            prior_tags=prior_tags,
+            current_fw_tag=fw_tag,
+            stamp_fn=stamp,
+        )
     # An upload with --clobber does not remove artifacts omitted on a rerun.
     # Refuse to leave stale Slim files on an already published tag.
     if args.tag:

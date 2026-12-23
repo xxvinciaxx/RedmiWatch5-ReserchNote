@@ -249,6 +249,24 @@ class TestPatchQuickappRomfs(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pq.transform_quickapp_romfs(raw, canopus_supervisor_path=elf_path, canopus_init_wasm_path=bad_path)
 
+            # .fw_version stamp is deterministic and does not affect .rom_rev
+            stamped, _ = pq.transform_quickapp_romfs(
+                patched_only,
+                prune_orphans=False,
+                fw_tag="v2.1.10",
+                fw_variant="os4_private",
+            )
+            pq.verify_quickapp_romfs(stamped)
+            _, root_stamped, _ = pq.parse_romfs(stamped, verify_checksums=True)
+            fw_file = root_stamped.get_file(".fw_version")
+            self.assertIsNotNone(fw_file)
+            self.assertEqual(fw_file.data, b"tag=v2.1.10\nvariant=os4_private\n")
+            self.assertEqual(
+                pq.parse_fw_version(fw_file.data),
+                {"tag": "v2.1.10", "variant": "os4_private"},
+            )
+            self.assertEqual(root_stamped.get_file(".rom_rev").data, rev_only.data)
+
 
 if __name__ == "__main__":
     unittest.main()

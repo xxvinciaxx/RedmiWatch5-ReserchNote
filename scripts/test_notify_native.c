@@ -97,7 +97,9 @@ static int mock_clock(uint32_t clk, void *ts) {
 }
 #define FW_NUTTX_CLOCK_GETTIME mock_clock
 #include "core_notify_bridge.inc.c"
+static uint8_t core_path_exists(const struct canopus_context_v1 *ctx, const char *path);
 #include "core_hrv_reader.inc.c"
+#include "core_fw_version.inc.c"
 #define fg_append_str nb_append_str
 #define fg_append_u32 nb_append_i64
 #include "core_mass_gc.inc.c"
@@ -176,10 +178,22 @@ static void test_gc(context ctx) {
     clock_sec = 100;
 }
 
-enum { CMD, STATUS, TMP, SAVED, HISTORY, ACTION, FILE_COUNT };
+enum { CMD, STATUS, TMP, SAVED, HISTORY, ACTION, FW_VER, ROM_REV, RCS, U_SH, FILE_COUNT };
 static char files[FILE_COUNT][32768];
 static unsigned cursor;
 static int fail_write;
+static int fw_present[FILE_COUNT];
+
+static uint8_t core_path_exists(context ctx, const char *path) {
+    int fd;
+    if (!ctx || !ctx->fs || !ctx->fs->open || !ctx->fs->close) return 0u;
+    fd = ctx->fs->open(ctx, path, CANOPUS_FS_READ);
+    if (fd >= 0) {
+        (void)ctx->fs->close(ctx, fd);
+        return 1u;
+    }
+    return 0u;
+}
 
 static int fs_open(context ctx, const char *path, uint32_t flags) {
     (void)ctx;
@@ -190,6 +204,10 @@ static int fs_open(context ctx, const char *path, uint32_t flags) {
     else if (!strcmp(path, "/test/notify_status.json")) fd = STATUS;
     else if (!strcmp(path, CORE_HRV_HISTORY_PATH)) fd = HISTORY;
     else if (!strcmp(path, NB_QA_FILES_ROOT "/app/notify_action.json")) fd = ACTION;
+    else if (!strcmp(path, CORE_FW_VERSION_PATH)) { if (!fw_present[FW_VER]) return -1; fd = FW_VER; }
+    else if (!strcmp(path, CORE_FW_ROM_REV_PATH)) { if (!fw_present[ROM_REV]) return -1; fd = ROM_REV; }
+    else if (!strcmp(path, CORE_FW_RCS_PATH)) { if (!fw_present[RCS]) return -1; fd = RCS; }
+    else if (!strcmp(path, CORE_FW_U_SH_PATH)) { if (!fw_present[U_SH]) return -1; fd = U_SH; }
     else return -1;
     if (flags & CANOPUS_FS_TRUNC) files[fd][0] = 0;
     cursor = 0;
@@ -368,5 +386,52 @@ int main(void) {
     assert(strlen(last->finish_body) == NB_BODY_MAX - 1);
     assert(!strcmp(last->action_params, "{\"id\":42}"));
     assert(last->fire_at == 351);
+
+    /* Firmware version tracker unit tests */
+    {
+        char fw_out[64];
+
+        /* 1) .fw_version with os4_private */
+        memset(fw_present, 0, sizeof(fw_present));
+        fw_present[FW_VER] = 1;
+        strcpy(files[FW_VER], "tag=v2.1.10\nvariant=os4_private\n");
+        core_fw_ver_refresh(&ctx);
+        core_fw_ver_format(fw_out, (uint32_t)sizeof(fw_out));
+        assert(!strcmp(fw_out, "v2.1.10 (os4_private)"));
+
+        /* 2) .fw_version with os4 */
+        strcpy(files[FW_VER], "tag=v2.1.10\nvariant=os4\n");
+        core_fw_ver_refresh(&ctx);
+        core_fw_ver_format(fw_out, (uint32_t)sizeof(fw_out));
+        assert(!strcmp(fw_out, "v2.1.10 (os4)"));
+
+        /* 3) Fallback rcS containing com.dbg.o65m/boot.sh -> untagged os4_private */
+        memset(fw_present, 0, sizeof(fw_present));
+        fw_present[RCS] = 1;
+        strcpy(files[RCS], "mount -t romfs ...\nsh /quickapp/u.sh &\nsh /data/quickapp/files/com.dbg.o65m/boot.sh &\n");
+        core_fw_ver_refresh(&ctx);
+        core_fw_ver_format(fw_out, (uint32_t)sizeof(fw_out));
+        assert(!strcmp(fw_out, "未标记 (os4_private)"));
+
+        /* 4) Fallback rcS containing /quickapp/u.sh -> untagged os4 */
+        strcpy(files[RCS], "mount -t romfs ...\nsh /quickapp/u.sh &\n");
+        core_fw_ver_refresh(&ctx);
+        core_fw_ver_format(fw_out, (uint32_t)sizeof(fw_out));
+        assert(!strcmp(fw_out, "未标记 (os4)"));
+
+        /* 5) Fallback .rom_rev only -> legacy (<8 chars>) */
+        memset(fw_present, 0, sizeof(fw_present));
+        fw_present[ROM_REV] = 1;
+        strcpy(files[ROM_REV], "a1b2c3d4e5f6\n");
+        core_fw_ver_refresh(&ctx);
+        core_fw_ver_format(fw_out, (uint32_t)sizeof(fw_out));
+        assert(!strcmp(fw_out, "旧版 (a1b2c3d4)"));
+
+        /* 6) Nothing present -> unknown */
+        memset(fw_present, 0, sizeof(fw_present));
+        core_fw_ver_refresh(&ctx);
+        core_fw_ver_format(fw_out, (uint32_t)sizeof(fw_out));
+        assert(!strcmp(fw_out, "未知"));
+    }
     return 0;
 }

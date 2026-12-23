@@ -361,6 +361,29 @@ def compute_rom_rev(payloads: List[Tuple[str, bytes]]) -> bytes:
     return (h.hexdigest()[:16] + "\n").encode("utf-8")
 
 
+def format_fw_version(tag: str, variant: Optional[str] = None) -> bytes:
+    """Format `/quickapp/.fw_version` payload matching o65m-pack byte-for-byte."""
+    lines = [f"tag={tag.strip()}"]
+    if variant and variant.strip():
+        lines.append(f"variant={variant.strip()}")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def parse_fw_version(data: bytes) -> Dict[str, str]:
+    """Parse key=value lines from `/quickapp/.fw_version`."""
+    out: Dict[str, str] = {}
+    for raw_line in data.decode("utf-8", errors="ignore").splitlines():
+        line = raw_line.strip()
+        if not line or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip()
+        if k and v:
+            out[k] = v
+    return out
+
+
 def _build_u_sh(
     *,
     has_ui_boost: bool,
@@ -655,6 +678,8 @@ def transform_quickapp_romfs(
     canopus_icon_path: Optional[str] = None,
     canopus_i18n_path: Optional[str] = None,
     canopus_init_wasm_path: Optional[str] = None,
+    fw_tag: Optional[str] = None,
+    fw_variant: Optional[str] = None,
     prune_orphans: bool = True,
 ) -> Tuple[bytes, List[str]]:
     vol_name, root, _ = parse_romfs(qa_bytes, verify_checksums=True)
@@ -835,6 +860,14 @@ def transform_quickapp_romfs(
         root.set_file("u.sh", u_sh, executable=True)
         notes.append(f"  + Generated /quickapp/u.sh ({len(u_sh)} B)")
 
+    if fw_tag and fw_tag.strip():
+        tag_clean = fw_tag.strip()
+        var_clean = fw_variant.strip() if fw_variant and fw_variant.strip() else None
+        ver_bytes = format_fw_version(tag_clean, var_clean)
+        root.set_file(".fw_version", ver_bytes, executable=False)
+        desc = f"{tag_clean} ({var_clean})" if var_clean else tag_clean
+        notes.append(f"  + Embedded firmware version stamp: /quickapp/.fw_version ({desc})")
+
     # 6. Update rpk_info.json
     new_info = {"appList": app_list}
     info_bytes = (json.dumps(new_info, indent=4, ensure_ascii=False) + "\n").encode("utf-8")
@@ -911,6 +944,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--inject-canopus-icon", metavar="BIN", help="Embed manager_icon.bin into /quickapp")
     p.add_argument("--inject-canopus-i18n", metavar="BIN", help="Embed canopus_i18n.bin into /quickapp")
     p.add_argument("--inject-canopus-init", metavar="WASM", help="Embed cpc_boot_init.wasm into /quickapp")
+    p.add_argument("--fw-tag", metavar="TAG", help="Embed firmware release tag stamp into /quickapp/.fw_version")
+    p.add_argument("--fw-variant", metavar="VARIANT", help="Optional firmware variant for /quickapp/.fw_version")
     p.add_argument("--no-prune-orphans", action="store_true", help="Keep orphaned .rpk files not in rpk_info.json")
     p.add_argument("--dry-run", action="store_true", help="Build and verify in memory without writing output")
     args = p.parse_args(argv)
@@ -953,6 +988,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         or args.inject_ui_boost
         or args.inject_hrv_daemon
         or args.inject_canopus_supervisor
+        or args.fw_tag
         or not args.no_prune_orphans
     ):
         p.error("No modification specified")
@@ -976,6 +1012,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         canopus_icon_path=args.inject_canopus_icon,
         canopus_i18n_path=args.inject_canopus_i18n,
         canopus_init_wasm_path=args.inject_canopus_init,
+        fw_tag=args.fw_tag,
+        fw_variant=args.fw_variant,
         prune_orphans=not args.no_prune_orphans,
     )
     summary = verify_quickapp_romfs(new_qa)

@@ -45,7 +45,7 @@
 #include "motion_backdrop.h"
 
 #define O65M_CORE_MODULE_ID       "o65m_core"
-#define O65M_CORE_MODULE_VERSION  "1.4.8"
+#define O65M_CORE_MODULE_VERSION  "1.4.9"
 #define O65M_CORE_TICK_MS         500u
 
 #ifndef CANOPUS_TARGET_ID
@@ -84,6 +84,7 @@ static o65m_core_state_t g_core;
 #include "core_motion_vg.inc.c"
 #include "core_notify_bridge.inc.c"
 #include "core_hrv_reader.inc.c"
+#include "core_fw_version.inc.c"
 #include "core_mass_gc.inc.c"
 #include "core_screenshot.inc.c"
 
@@ -153,6 +154,7 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
                               struct canopus_ui_context_v1 *ui)
 {
     struct canopus_ui_tree_v1 *tree = (struct canopus_ui_tree_v1 *)0;
+    static char fw_ver_buf[64];
     static char glass_buf[96];
     static char motion_buf[96];
     static char notify_buf[64];
@@ -164,6 +166,8 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
     if (!ctx || !ctx->ui || !ui) return -1;
     rc = ctx->ui->tree_begin(ui, &tree);
     if (rc != CANOPUS_UI_OK || !tree) return rc;
+
+    core_fw_ver_format(fw_ver_buf, (uint32_t)sizeof(fw_ver_buf));
 
     /* 1) Liquid Glass status */
     if (g_core.conflict_fg) {
@@ -221,9 +225,16 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
     /* Section 1: Core Status */
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_section_props_v1 sec = {
-            sizeof(sec), "运行状态 v1.4.8", fg_strlen("运行状态 v1.4.8")
+            sizeof(sec), "运行状态 v1.4.9", fg_strlen("运行状态 v1.4.9")
         };
         rc = ctx->ui->section(tree, 10u, &sec);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_status_row_props_v1 st0 = {
+            sizeof(st0), "系统版本", fg_strlen("系统版本"),
+            fw_ver_buf, fg_strlen(fw_ver_buf)
+        };
+        rc = ctx->ui->status_row(tree, 31u, &st0);
     }
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_status_row_props_v1 st1 = {
@@ -355,6 +366,7 @@ static int32_t core_ui_on_open(const struct canopus_context_v1 *ctx,
     g_fg.ui_ctx    = ui;
     g_mvg.ctx      = ctx;
     g_mvg.ui_ctx   = ui;
+    core_fw_ver_refresh(ctx);
     core_hrv_refresh(ctx);
     return core_render_ui(ctx, ui);
 }
@@ -504,6 +516,8 @@ static int32_t core_activate(const struct canopus_context_v1 *ctx)
     /* Runtime conflict-yield guard: never double-hook S: or clobber legacy ABI if standalone module is active */
     g_core.conflict_fg  = core_path_exists(ctx, O65M_FG_ABI_PATH);
     g_core.conflict_mvg = core_path_exists(ctx, O65M_MVG_ABI_PATH);
+
+    core_fw_ver_refresh(ctx);
 
     /* Activate subsystems in dependency order: Glass -> Motion -> NotifyBridge */
     if (!g_core.conflict_fg) fg_subsys_activate(ctx);

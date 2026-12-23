@@ -180,3 +180,72 @@ class TestReleaseOta(unittest.TestCase):
         published = [{"tagName": tag} for tag in ["stock-3.110.078", "v3.0.0", "v2.0.1", "v1.9.9"]]
         with patch("subprocess.check_output", side_effect=["v2.0.1\nv2.0.0\nv1.9.9\n", json.dumps(published)]):
             self.assertEqual(ota.previous_release("v2.0.1"), "v1.9.9")
+
+    def _make_romfs(self, *, fw_tag=None, fw_variant=None, extra=b""):
+        root = ota.parse_romfs(
+            ota.build_romfs(
+                "quickapp",
+                __import__("scripts.patch_quickapp_romfs", fromlist=["RomfsDir", "RomfsFile"]).RomfsDir(
+                    name="",
+                    entries=[],
+                ),
+            ),
+            verify_checksums=True,
+        )[1]
+        from scripts.patch_quickapp_romfs import RomfsFile
+        root.entries.append(RomfsFile(name="rpk_info.json", data=b'{\n    "appList": []\n}\n', executable=True))
+        if extra:
+            root.entries.append(RomfsFile(name="marker.bin", data=extra, executable=False))
+        if fw_tag:
+            root.set_file(".fw_version", ota.format_fw_version(fw_tag, fw_variant), executable=False)
+        return ota.build_romfs("quickapp", root)
+
+    def test_fw_version_stamping_preserves_unchanged_and_tracks_changes(self):
+        # 1) Unchanged firmware keeps prev_fw_tag and emits no slim OTA
+        for variant in ota.VARIANTS:
+            name = f"3.110.078_o65m_{variant}.zip"
+            qa = self._make_romfs(fw_tag="v2.0.4", fw_variant=variant)
+            parts = dict(self.parts)
+            parts["vela_quickapp.bin"] = qa
+            write(self.prev / name, parts)
+            # Simulate fresh build without .fw_version yet
+            write(self.out / name, dict(parts, **{"vela_quickapp.bin": self._make_romfs()}))
+        report = ota.build_packages(self.stock, self.out, self.prev, "v2.0.4", current_fw_tag="v2.0.5")
+        for i, variant in enumerate(ota.VARIANTS):
+            self.assertEqual(report[self.names[i]]["status"], "unchanged")
+            self.assertEqual(report[self.names[i]]["fw_tag"], "v2.0.4")
+            self.assertEqual(ota.read_fw_version_tag(self.out / f"3.110.078_o65m_{variant}.zip"), "v2.0.4")
+            self.assertFalse((self.out / self.names[i]).exists())
+
+        # 2) Single-variant change stamps only changed variant (os4_private)
+        priv_name = "3.110.078_o65m_os4_private.zip"
+        priv_parts = dict(self.parts, **{"vela_quickapp.bin": self._make_romfs(), "vela_ap.bin": b"P" * 8192})
+        write(self.out / priv_name, priv_parts)
+        report = ota.build_packages(self.stock, self.out, self.prev, "v2.0.4", current_fw_tag="v2.0.5")
+        self.assertEqual(report[self.names[0]]["status"], "unchanged")
+        self.assertEqual(report[self.names[0]]["fw_tag"], "v2.0.4")
+        self.assertEqual(report[self.names[1]]["status"], "ready")
+        self.assertEqual(report[self.names[1]]["fw_tag"], "v2.0.5")
+        self.assertEqual(ota.read_fw_version_tag(self.out / "3.110.078_o65m_os4.zip"), "v2.0.4")
+        self.assertEqual(ota.read_fw_version_tag(self.out / priv_name), "v2.0.5")
+
+        # 3) Resource-only change stamps current_fw_tag and emits slim OTA with vela_quickapp.patch
+        os4_name = "3.110.078_o65m_os4.zip"
+        os4_parts = dict(self.parts, **{"vela_quickapp.bin": self._make_romfs(), "vela_app.bin": b"R" * 8192})
+        write(self.out / os4_name, os4_parts)
+        report = ota.build_packages(self.stock, self.out, self.prev, "v2.0.4", current_fw_tag="v2.0.5")
+        self.assertEqual(report[self.names[0]]["status"], "ready")
+        self.assertEqual(report[self.names[0]]["fw_tag"], "v2.0.5")
+        self.assertEqual(report[self.names[0]]["resource_mode"], "delta")
+        self.assertEqual(ota.read_fw_version_tag(self.out / os4_name), "v2.0.5")
+        with zipfile.ZipFile(self.out / self.names[0]) as z:
+            self.assertIn("vela_app.patch", z.namelist())
+            self.assertIn("vela_quickapp.patch", z.namelist())
+
+        # 4) Legacy base without .fw_version gets stamped with current_fw_tag and emits slim OTA
+        write(self.prev / os4_name, dict(self.parts, **{"vela_quickapp.bin": self._make_romfs()}))
+        write(self.out / os4_name, dict(self.parts, **{"vela_quickapp.bin": self._make_romfs()}))
+        report = ota.build_packages(self.stock, self.out, self.prev, "v2.0.4", current_fw_tag="v2.0.5")
+        self.assertEqual(report[self.names[0]]["status"], "ready")
+        self.assertEqual(report[self.names[0]]["fw_tag"], "v2.0.5")
+        self.assertEqual(ota.read_fw_version_tag(self.out / os4_name), "v2.0.5")

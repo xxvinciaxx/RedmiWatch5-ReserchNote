@@ -166,6 +166,12 @@ struct PatchRomfsArgs {
     /// Embed canopus_store_bridge.wasm into /quickapp and auto-launch via /quickapp/u.sh
     #[arg(long, value_name = "WASM")]
     inject_canopus_store_bridge: Option<PathBuf>,
+    /// Embed firmware release tag stamp into /quickapp/.fw_version (e.g. v2.1.10)
+    #[arg(long, value_name = "TAG")]
+    fw_tag: Option<String>,
+    /// Optional firmware variant written to /quickapp/.fw_version (e.g. os4 or os4_private)
+    #[arg(long, value_name = "VARIANT")]
+    fw_variant: Option<String>,
     /// Keep orphaned .rpk files not in rpk_info.json
     #[arg(long)]
     no_prune_orphans: bool,
@@ -205,6 +211,9 @@ struct BuildAllArgs {
     /// Path to canopus_store_bridge.wasm (pre-baked into /quickapp/ on all Canopus variants)
     #[arg(long)]
     store_bridge: PathBuf,
+    /// Optional firmware release tag stamped into /quickapp/.fw_version per variant
+    #[arg(long, value_name = "TAG")]
+    fw_tag: Option<String>,
 }
 
 fn resolve_ap_options(a: &PatchApArgs) -> Result<ApPatchOptions> {
@@ -488,6 +497,7 @@ fn cmd_patch_romfs(args: PatchRomfsArgs) -> Result<()> {
         || args.inject_ui_boost.is_some()
         || args.inject_hrv_daemon.is_some()
         || args.inject_canopus_supervisor.is_some()
+        || args.fw_tag.is_some()
         || !args.no_prune_orphans)
     {
         bail!("No modification specified");
@@ -515,6 +525,8 @@ fn cmd_patch_romfs(args: PatchRomfsArgs) -> Result<()> {
         canopus_i18n_path: args.inject_canopus_i18n,
         canopus_init_wasm_path: args.inject_canopus_init,
         canopus_store_bridge_wasm_path: args.inject_canopus_store_bridge,
+        fw_tag: args.fw_tag,
+        fw_variant: args.fw_variant,
         prune_orphans: !args.no_prune_orphans,
     };
 
@@ -586,6 +598,8 @@ enum ApKind {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum RomfsKind {
     DebloatCanopusCleanWithHrv,
+    DebloatCanopusOs4WithTag,
+    DebloatCanopusOs4PrivateWithTag,
 }
 
 struct VariantSpec {
@@ -658,9 +672,20 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
         ApKind::Os4Private,
     ];
 
-    let romfs_kinds = [
-        RomfsKind::DebloatCanopusCleanWithHrv,
-    ];
+    let has_fw_tag = args
+        .fw_tag
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some();
+    let romfs_kinds: Vec<RomfsKind> = if has_fw_tag {
+        vec![
+            RomfsKind::DebloatCanopusOs4WithTag,
+            RomfsKind::DebloatCanopusOs4PrivateWithTag,
+        ]
+    } else {
+        vec![RomfsKind::DebloatCanopusCleanWithHrv]
+    };
 
     let ((ap_entries_res, sensor_entry_res), romfs_entries_res) = rayon::join(
         || {
@@ -689,6 +714,15 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
             let pairs: Vec<(RomfsKind, PrecompressedEntry)> = romfs_kinds
                 .par_iter()
                 .map(|&rk| {
+                    let (fw_tag, fw_variant) = match rk {
+                        RomfsKind::DebloatCanopusCleanWithHrv => (None, None),
+                        RomfsKind::DebloatCanopusOs4WithTag => {
+                            (args.fw_tag.clone(), Some("os4".to_string()))
+                        }
+                        RomfsKind::DebloatCanopusOs4PrivateWithTag => {
+                            (args.fw_tag.clone(), Some("os4_private".to_string()))
+                        }
+                    };
                     let opts = RomfsTransformOptions {
                         debloat: true,
                         inject_paths: vec![args.rpk.clone()],
@@ -699,6 +733,8 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
                         canopus_i18n_path: args.canopus_i18n.clone(),
                         canopus_init_wasm_path: Some(args.canopus_init.clone()),
                         canopus_store_bridge_wasm_path: Some(args.store_bridge.clone()),
+                        fw_tag,
+                        fw_variant,
                         ..Default::default()
                     };
                     let (buf, _) = transform_quickapp_romfs(&stock_qa, &opts)?;
@@ -715,7 +751,8 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
     let romfs_entries = romfs_entries_res?;
 
     println!(
-        "Patched & pre-compressed 2 unique AP + 1 Sensor + 1 shared ROMFS blob in {:.2}s",
+        "Patched & pre-compressed 2 unique AP + 1 Sensor + {} ROMFS blob(s) in {:.2}s",
+        romfs_entries.len(),
         t_patch.elapsed().as_secs_f64()
     );
 
@@ -727,12 +764,20 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
         VariantSpec {
             filename: "3.110.078_o65m_os4-base.zip",
             ap_kind: ApKind::Os4Clean,
-            romfs_kind: RomfsKind::DebloatCanopusCleanWithHrv,
+            romfs_kind: if has_fw_tag {
+                RomfsKind::DebloatCanopusOs4WithTag
+            } else {
+                RomfsKind::DebloatCanopusCleanWithHrv
+            },
         },
         VariantSpec {
             filename: "3.110.078_o65m_os4_private-base.zip",
             ap_kind: ApKind::Os4Private,
-            romfs_kind: RomfsKind::DebloatCanopusCleanWithHrv,
+            romfs_kind: if has_fw_tag {
+                RomfsKind::DebloatCanopusOs4PrivateWithTag
+            } else {
+                RomfsKind::DebloatCanopusCleanWithHrv
+            },
         },
     ];
 
@@ -790,6 +835,45 @@ mod release_tests {
             args.extend([flag, path]);
         }
         assert!(Cli::try_parse_from(&args).is_ok());
+    }
+
+    #[test]
+    fn fw_tag_cli_flags_parse() {
+        let patch = Cli::try_parse_from([
+            "o65m-pack",
+            "patch-romfs",
+            "--no-prune-orphans",
+            "--fw-tag",
+            "v2.1.10",
+            "--fw-variant",
+            "os4_private",
+            "--dry-run",
+            "in.zip",
+        ]);
+        assert!(patch.is_ok());
+
+        let build = Cli::try_parse_from([
+            "o65m-pack",
+            "build-all",
+            "stock.zip",
+            "-o",
+            "out",
+            "--rpk",
+            "hrv.rpk",
+            "--hrv-daemon",
+            "hrv.wasm",
+            "--canopus-supervisor",
+            "supervisor.elf",
+            "--canopus-icon",
+            "icon.bin",
+            "--canopus-init",
+            "init.wasm",
+            "--store-bridge",
+            "store.wasm",
+            "--fw-tag",
+            "v2.1.10",
+        ]);
+        assert!(build.is_ok());
     }
 
     #[test]

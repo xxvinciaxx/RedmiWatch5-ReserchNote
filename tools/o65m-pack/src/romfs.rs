@@ -511,6 +511,17 @@ pub fn compute_rom_rev(payloads: &[(&str, &[u8])]) -> Vec<u8> {
     rev.into_bytes()
 }
 
+pub fn format_fw_version(tag: &str, variant: Option<&str>) -> Vec<u8> {
+    let mut out = format!("tag={}\n", tag.trim());
+    if let Some(v) = variant {
+        let vt = v.trim();
+        if !vt.is_empty() {
+            out.push_str(&format!("variant={vt}\n"));
+        }
+    }
+    out.into_bytes()
+}
+
 pub fn build_u_sh(
     has_ui_boost: bool,
     has_canopus: bool,
@@ -820,6 +831,8 @@ pub struct RomfsTransformOptions {
     pub canopus_i18n_path: Option<PathBuf>,
     pub canopus_init_wasm_path: Option<PathBuf>,
     pub canopus_store_bridge_wasm_path: Option<PathBuf>,
+    pub fw_tag: Option<String>,
+    pub fw_variant: Option<String>,
     pub prune_orphans: bool,
 }
 
@@ -838,6 +851,8 @@ impl Default for RomfsTransformOptions {
             canopus_i18n_path: None,
             canopus_init_wasm_path: None,
             canopus_store_bridge_wasm_path: None,
+            fw_tag: None,
+            fw_variant: None,
             prune_orphans: true,
         }
     }
@@ -1188,6 +1203,22 @@ pub fn transform_quickapp_romfs(
         notes.push(format!("  + Generated /quickapp/u.sh ({len} B)"));
     }
 
+    if let Some(ref raw_tag) = opts.fw_tag {
+        let tag = raw_tag.trim();
+        if !tag.is_empty() {
+            let var_opt = opts.fw_variant.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let ver_bytes = format_fw_version(tag, var_opt);
+            root.set_file(".fw_version", ver_bytes, false);
+            let desc = match var_opt {
+                Some(v) => format!("{tag} ({v})"),
+                None => tag.to_string(),
+            };
+            notes.push(format!(
+                "  + Embedded firmware version stamp: /quickapp/.fw_version ({desc})"
+            ));
+        }
+    }
+
     // 6. Update rpk_info.json
     let mut new_info = Map::new();
     new_info.insert("appList".to_string(), Value::Array(app_list));
@@ -1315,5 +1346,45 @@ mod tests {
         assert_eq!(r1.len(), 17);
         assert!(r1.ends_with(b"\n"));
         assert_ne!(r1, r2);
+    }
+
+    #[test]
+    fn fw_version_stamp_is_deterministic_and_independent_of_rom_rev() {
+        assert_eq!(
+            format_fw_version(" v2.1.10 ", Some(" os4_private ")),
+            b"tag=v2.1.10\nvariant=os4_private\n"
+        );
+        assert_eq!(format_fw_version("v2.1.10", None), b"tag=v2.1.10\n");
+        assert_eq!(format_fw_version("v2.1.10", Some("   ")), b"tag=v2.1.10\n");
+
+        let mut root = RomfsDir {
+            name: String::new(),
+            executable: true,
+            entries: vec![RomfsEntry::File(RomfsFile {
+                name: "rpk_info.json".to_string(),
+                data: b"{\n    \"appList\": []\n}\n".to_vec(),
+                executable: true,
+            })],
+        };
+        let rev_before = compute_rom_rev(&[("canopus_supervisor.elf", b"sup")]);
+        root.set_file(".rom_rev", rev_before.clone(), false);
+        let base_img = build_romfs("quickapp", &root, DATA_ALIGN, IMAGE_PAD_ALIGN).unwrap();
+
+        let opts = RomfsTransformOptions {
+            fw_tag: Some("v2.1.10".to_string()),
+            fw_variant: Some("os4".to_string()),
+            prune_orphans: false,
+            ..Default::default()
+        };
+        let (out1, _) = transform_quickapp_romfs(&base_img, &opts).unwrap();
+        let (out2, _) = transform_quickapp_romfs(&out1, &opts).unwrap();
+        assert_eq!(out1, out2);
+
+        let (_, parsed_root, _) = parse_romfs(&out1, true).unwrap();
+        assert_eq!(
+            parsed_root.get_file(".fw_version").unwrap().data,
+            b"tag=v2.1.10\nvariant=os4\n"
+        );
+        assert_eq!(parsed_root.get_file(".rom_rev").unwrap().data, rev_before);
     }
 }
