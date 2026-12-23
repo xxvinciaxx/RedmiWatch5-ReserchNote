@@ -2143,7 +2143,9 @@ static void mvg_poll_system_status_island(void)
 {
     int32_t bright;
     int32_t vol;
-    uint8_t mute_buf[8];
+    /* FW_SYS_STATE_GET (0x60b52d4c) writes 8 bytes via `stm.w r4, {r0, r1}`,
+     * which faults with UNALIGNED UsageFault on Cortex-M55 if not 4-byte aligned. */
+    uint8_t mute_buf[8] __attribute__((aligned(4)));
     uint8_t muted;
 
     if (!g_mvg.status_island_enabled || !g_mvg.screen_on || g_mvg.overlay_root) return;
