@@ -367,6 +367,7 @@ def _build_u_sh(
     has_canopus: bool,
     has_canopus_icon: bool,
     has_canopus_init: bool,
+    has_canopus_i18n: bool = False,
     has_hrv_daemon: bool = False,
     has_store_bridge: bool = False,
 ) -> bytes:
@@ -454,6 +455,9 @@ def _build_u_sh(
             "  if [ -f /data/canopus/manager_icon.bin ]; then",
             "    rm /data/canopus/manager_icon.bin",
             "  fi",
+            "  if [ -f /data/canopus/i18n.bin ]; then",
+            "    rm /data/canopus/i18n.bin",
+            "  fi",
             "  if [ -f /data/quickapp/files/com.hrv.o65m/hrv_daemon.override.wasm ]; then",
             "    rm /data/quickapp/files/com.hrv.o65m/hrv_daemon.override.wasm",
             "  fi",
@@ -479,6 +483,14 @@ def _build_u_sh(
                 [
                     "if [ ! -f /data/canopus/manager_icon.bin ]; then",
                     "  cp /quickapp/manager_icon.bin /data/canopus/manager_icon.bin",
+                    "fi",
+                ]
+            )
+        if has_canopus_i18n:
+            lines.extend(
+                [
+                    "if [ ! -f /data/canopus/i18n.bin ]; then",
+                    "  cp /quickapp/canopus_i18n.bin /data/canopus/i18n.bin",
                     "fi",
                 ]
             )
@@ -641,6 +653,7 @@ def transform_quickapp_romfs(
     hrv_daemon_wasm_path: Optional[str] = None,
     canopus_supervisor_path: Optional[str] = None,
     canopus_icon_path: Optional[str] = None,
+    canopus_i18n_path: Optional[str] = None,
     canopus_init_wasm_path: Optional[str] = None,
     prune_orphans: bool = True,
 ) -> Tuple[bytes, List[str]]:
@@ -739,8 +752,8 @@ def transform_quickapp_romfs(
         notes.append(f"  + Injected custom RPK: {pkg} v{ver_name} (code {ver_code}, {len(rpk_data):,} B) as {fname}")
 
     # 5. Embed offline dynamic 333.3MHz UI boost and/or Canopus Supervisor into /quickapp/
-    if (canopus_icon_path or canopus_init_wasm_path) and not canopus_supervisor_path:
-        raise ValueError("Canopus icon/init requires canopus_supervisor_path")
+    if (canopus_icon_path or canopus_i18n_path or canopus_init_wasm_path) and not canopus_supervisor_path:
+        raise ValueError("Canopus icon/i18n/init requires canopus_supervisor_path")
 
     if ui_boost_wasm_path:
         with open(ui_boost_wasm_path, "rb") as f:
@@ -774,6 +787,14 @@ def transform_quickapp_romfs(
             root.set_file("manager_icon.bin", icon_data, executable=False)
             notes.append(f"  + Embedded Canopus icon: /quickapp/manager_icon.bin ({len(icon_data):,} B)")
 
+        if canopus_i18n_path:
+            with open(canopus_i18n_path, "rb") as f:
+                i18n_data = f.read()
+            if len(i18n_data) < 12 or i18n_data[:4] != b"CI18":
+                raise ValueError(f"Invalid Canopus i18n pack header (magic != CI18): {canopus_i18n_path}")
+            root.set_file("canopus_i18n.bin", i18n_data, executable=False)
+            notes.append(f"  + Embedded Canopus i18n pack: /quickapp/canopus_i18n.bin ({len(i18n_data):,} B)")
+
         if canopus_init_wasm_path:
             with open(canopus_init_wasm_path, "rb") as f:
                 init_wasm = f.read()
@@ -790,6 +811,7 @@ def transform_quickapp_romfs(
                 "hrv_daemon.wasm",
                 "canopus_supervisor.elf",
                 "manager_icon.bin",
+                "canopus_i18n.bin",
                 "cpc_boot_init.wasm",
                 "canopus_store_bridge.wasm",
             ):
@@ -807,6 +829,7 @@ def transform_quickapp_romfs(
             has_canopus=bool(canopus_supervisor_path),
             has_canopus_icon=bool(canopus_icon_path),
             has_canopus_init=bool(canopus_init_wasm_path),
+            has_canopus_i18n=bool(canopus_i18n_path),
             has_hrv_daemon=bool(hrv_daemon_wasm_path),
         )
         root.set_file("u.sh", u_sh, executable=True)
@@ -886,6 +909,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="Embed canopus_supervisor.elf into /quickapp and auto-load via /quickapp/u.sh",
     )
     p.add_argument("--inject-canopus-icon", metavar="BIN", help="Embed manager_icon.bin into /quickapp")
+    p.add_argument("--inject-canopus-i18n", metavar="BIN", help="Embed canopus_i18n.bin into /quickapp")
     p.add_argument("--inject-canopus-init", metavar="WASM", help="Embed cpc_boot_init.wasm into /quickapp")
     p.add_argument("--no-prune-orphans", action="store_true", help="Keep orphaned .rpk files not in rpk_info.json")
     p.add_argument("--dry-run", action="store_true", help="Build and verify in memory without writing output")
@@ -950,6 +974,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         hrv_daemon_wasm_path=args.inject_hrv_daemon,
         canopus_supervisor_path=args.inject_canopus_supervisor,
         canopus_icon_path=args.inject_canopus_icon,
+        canopus_i18n_path=args.inject_canopus_i18n,
         canopus_init_wasm_path=args.inject_canopus_init,
         prune_orphans=not args.no_prune_orphans,
     )

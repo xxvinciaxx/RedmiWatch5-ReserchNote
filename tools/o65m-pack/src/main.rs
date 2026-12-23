@@ -151,6 +151,9 @@ struct PatchRomfsArgs {
     /// Embed manager_icon.bin into /quickapp
     #[arg(long, value_name = "BIN")]
     inject_canopus_icon: Option<PathBuf>,
+    /// Embed canopus_i18n.bin into /quickapp (copied to /data/canopus/i18n.bin on boot)
+    #[arg(long, value_name = "BIN")]
+    inject_canopus_i18n: Option<PathBuf>,
     /// Embed cpc_boot_init.wasm into /quickapp
     #[arg(long, value_name = "WASM")]
     inject_canopus_init: Option<PathBuf>,
@@ -187,6 +190,9 @@ struct BuildAllArgs {
     /// Path to manager_icon.bin
     #[arg(long)]
     canopus_icon: PathBuf,
+    /// Optional path to canopus_i18n.bin (Canopus Manager CI18 language pack)
+    #[arg(long)]
+    canopus_i18n: Option<PathBuf>,
     /// Path to cpc_boot_init.wasm
     #[arg(long)]
     canopus_init: PathBuf,
@@ -491,6 +497,7 @@ fn cmd_patch_romfs(args: PatchRomfsArgs) -> Result<()> {
         hrv_daemon_wasm_path: args.inject_hrv_daemon,
         canopus_supervisor_path: args.inject_canopus_supervisor,
         canopus_icon_path: args.inject_canopus_icon,
+        canopus_i18n_path: args.inject_canopus_i18n,
         canopus_init_wasm_path: args.inject_canopus_init,
         canopus_store_bridge_wasm_path: args.inject_canopus_store_bridge,
         prune_orphans: !args.no_prune_orphans,
@@ -667,6 +674,7 @@ fn cmd_build_all(args: BuildAllArgs) -> Result<()> {
                         hrv_daemon_wasm_path: Some(args.hrv_daemon.clone()),
                         canopus_supervisor_path: Some(args.canopus_supervisor.clone()),
                         canopus_icon_path: Some(args.canopus_icon.clone()),
+                        canopus_i18n_path: args.canopus_i18n.clone(),
                         canopus_init_wasm_path: Some(args.canopus_init.clone()),
                         canopus_store_bridge_wasm_path: Some(args.store_bridge.clone()),
                         ..Default::default()

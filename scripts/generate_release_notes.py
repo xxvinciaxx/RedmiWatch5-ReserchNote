@@ -36,6 +36,7 @@ FIRMWARE_PATH_LABELS: list[tuple[str, str, str]] = [
     ("assets/", "固件内置视听/图标资源 (assets/)", "Firmware-baked visual/audio assets (assets/)"),
     ("canopus/canopus_supervisor.elf", "Canopus Supervisor 核心", "Canopus Supervisor core"),
     ("canopus/manager_icon.bin", "Canopus Manager 图标", "Canopus Manager icon"),
+    ("canopus/canopus_i18n.bin", "Canopus 多语言资源包", "Canopus i18n pack"),
     ("debug_bridge/hrv_daemon.c", "内置 HRV 守护进程 (hrv_daemon.wasm)", "Pre-baked HRV daemon (hrv_daemon.wasm)"),
     ("debug_bridge/hrv_daemon.wasm", "内置 HRV 守护进程 (hrv_daemon.wasm)", "Pre-baked HRV daemon (hrv_daemon.wasm)"),
     ("debug_bridge/ui_boost.c", "内置 UI 升频守护进程 (ui_boost.wasm)", "Pre-baked UI Boost daemon (ui_boost.wasm)"),
@@ -522,7 +523,7 @@ def render_release_notes(
 - `com.canopus.store.release.*.rpk` & `canopus_manifest.json`：Canopus 模块商店快应用与清单索引。
 - `com.hrv.o65m.release.*.rpk`：独立 HRV 监测快应用前端（已全线预装于固件中，配合 `hrv_daemon.wasm`）。
 - `com.dbg.o65m.release.*.rpk`：独立「调试桥」快应用（配合 `os4_private` 使用）。
-- `o65m_dev_runtime.zip`：底层开发运行时合集包（内含 `hrv_daemon.wasm`、`cpc_boot_init.wasm`、`canopus_store_bridge.wasm`、`debug_agent.wasm`、`canopus_supervisor.elf`、`manager_icon.bin`、`boot.sh.example`）。
+- `o65m_dev_runtime.zip`：底层开发运行时合集包（内含 `hrv_daemon.wasm`、`cpc_boot_init.wasm`、`canopus_store_bridge.wasm`、`debug_agent.wasm`、`canopus_supervisor.elf`、`manager_icon.bin`、`canopus_i18n.bin`、`boot.sh.example`）。
 - `vital_flow_cycling_hr_120917345996.bin` & `SHA256SUMS.txt`：骑行心率表盘与全量文件校验和。
 
 ```bash
@@ -550,7 +551,7 @@ Both variants include HyperOS 4 hybrid assets (829 zero-decompression hot-UI/wid
 
 ### Companion Assets
 - QuickApps: `com.canopus.store.release.*.rpk`, `com.hrv.o65m.release.*.rpk`, `com.dbg.o65m.release.*.rpk`
-- Developer runtime bundle: `o65m_dev_runtime.zip` (bundles all 5 WASM daemons, `canopus_supervisor.elf`, `manager_icon.bin`, and `boot.sh.example`)
+- Developer runtime bundle: `o65m_dev_runtime.zip` (bundles all 5 WASM daemons, `canopus_supervisor.elf`, `manager_icon.bin`, `canopus_i18n.bin`, and `boot.sh.example`)
 - Watchface & checksums: `vital_flow_cycling_hr_120917345996.bin`, `canopus_manifest.json`, `SHA256SUMS.txt`
 
 </details>

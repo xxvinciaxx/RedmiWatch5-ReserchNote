@@ -14,6 +14,7 @@ exports_tmp/
 *.bin
 !hrv_quickapp/**/*.bin
 !canopus/manager_icon.bin
+!canopus/canopus_i18n.bin
 fwbins/
 3.110.078/
 

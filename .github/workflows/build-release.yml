@@ -125,6 +125,12 @@ jobs:
           PY
           ls -lh out/*.wasm
 
+      - name: Download freshly built Canopus Supervisor & i18n pack
+        uses: actions/download-artifact@v5
+        with:
+          name: canopus-supervisor
+          path: out_canopus_supervisor
+
       - name: Patch & repack 2 HyperOS 4 base firmware variants in parallel + cycling watchface
         run: |
           RPK_FILE=$(ls in_rpk/*.rpk | head -n 1)
@@ -133,8 +139,9 @@ jobs:
             -o out \
             --rpk "$RPK_FILE" \
             --hrv-daemon out/hrv_daemon.wasm \
-            --canopus-supervisor canopus/canopus_supervisor.elf \
+            --canopus-supervisor out_canopus_supervisor/canopus_supervisor.elf \
             --canopus-icon canopus/manager_icon.bin \
+            --canopus-i18n out_canopus_supervisor/canopus_i18n.bin \
             --canopus-init out/cpc_boot_init.wasm \
             --store-bridge out/canopus_store_bridge.wasm
           python3 scripts/patch_watchface_cycling_hr.py \
@@ -246,8 +253,9 @@ jobs:
               (Path("release_assets/cpc_boot_init.wasm"), "cpc_boot_init.wasm"),
               (Path("release_assets/canopus_store_bridge.wasm"), "canopus_store_bridge.wasm"),
               (Path("release_assets/debug_agent.wasm"), "debug_agent.wasm"),
-              (Path("canopus/canopus_supervisor.elf"), "canopus_supervisor.elf"),
+              (Path("out_canopus_supervisor/canopus_supervisor.elf"), "canopus_supervisor.elf"),
               (Path("canopus/manager_icon.bin"), "manager_icon.bin"),
+              (Path("out_canopus_supervisor/canopus_i18n.bin"), "canopus_i18n.bin"),
               (Path("debug_bridge/boot.sh.example"), "boot.sh.example"),
           ]
           for src, _ in bundle_files:
@@ -257,8 +265,8 @@ jobs:
           with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
               for src, arcname in bundle_files:
                   zf.write(src, arcname=arcname)
-          # Remove the 5 loose WASM files from top-level release_assets/ (bundled into o65m_dev_runtime.zip)
-          for src, _ in bundle_files[:5]:
+          # Remove the 4 loose WASM files from top-level release_assets/ (bundled into o65m_dev_runtime.zip)
+          for src, _ in bundle_files[:4]:
               src.unlink()
           print(f"Bundled {len(bundle_files)} dev runtime files into {out_zip} ({out_zip.stat().st_size} bytes)")
           PY
@@ -564,13 +572,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang lld llvm
 
-      - name: Build canopus-cli & compile Canopus modules
+      - name: Build canopus-cli, Canopus Supervisor & Canopus modules
         run: |
           cargo build --release --manifest-path _canopus/Cargo.toml -p canopus-cli
           export CANOPUS_ROOT="$PWD/_canopus"
           CANOPUS_BIN="$PWD/_canopus/target/release/canopus"
           "$CANOPUS_BIN" doctor
-          mkdir -p out_canopus
+          mkdir -p _canopus/target/debug out_canopus_supervisor out_canopus
+          ln -sf "$CANOPUS_BIN" _canopus/target/debug/canopus
+          (cd _canopus && CANOPUS_TARGET=redmi-watch-5-esim-3.110.078 sh scripts/build_canopus_supervisor.sh)
+          cp _canopus/watchfaces/canopus-installer/build/redmi-watch-5-esim-3.110.078/canopus_supervisor.elf out_canopus_supervisor/canopus_supervisor.elf
+          cp _canopus/watchfaces/canopus-installer-prod/redmi-watch-5-esim/canopus_i18n.bin out_canopus_supervisor/canopus_i18n.bin
+          ls -lh out_canopus_supervisor/
           VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/cpu-freq-o65m/Canopus.toml", "rb"))["module"]["version"])')
           "$CANOPUS_BIN" build --manifest canopus/modules/cpu-freq-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/cpu-freq-o65m/Canopus.toml \
@@ -600,6 +613,15 @@ jobs:
           "$CANOPUS_BIN" package --manifest canopus/modules/sleep-h4-o65m/Canopus.toml \
             --output "out_canopus/sleep_h4-${SLEEP_H4_VER}.canopus"
           ls -lh out_canopus/
+
+      - name: Upload Canopus Supervisor & i18n artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: canopus-supervisor
+          path: |
+            out_canopus_supervisor/canopus_supervisor.elf
+            out_canopus_supervisor/canopus_i18n.bin
+          if-no-files-found: error
 
       - name: Upload Canopus module artifact
         uses: actions/upload-artifact@v6
