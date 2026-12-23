@@ -412,11 +412,23 @@ export default {
   },
 
   refreshGlassBg() {
-    o65mCore.captureGlass({ out: 'store_glass.png', w: 108, h: 128, r: 6, tint: '1AFFFFFF' }).then((res) => {
-      if (res && res.ok && res.uri) {
-        if (this.pageVisible) this.glassBgUri = res.uri
-      }
-    })
+    const startLiveCapture = () => {
+      o65mCore.captureGlass({ out: 'store_glass.png', w: 108, h: 128, r: 6, tint: '1AFFFFFF' }).then((res) => {
+        if (res && res.ok && res.uri) {
+          if (this.pageVisible) this.glassBgUri = res.uri
+        }
+      })
+    }
+    if (!this.glassBgUri) {
+      o65mCore.findCachedGlass({ out: 'store_glass.png' }).then((cachedUri) => {
+        if (this.pageVisible && cachedUri && !this.glassBgUri) {
+          this.glassBgUri = cachedUri
+        }
+        if (this.pageVisible) startLiveCapture()
+      })
+      return
+    }
+    startLiveCapture()
   },
 
   openSettings() {

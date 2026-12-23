@@ -96,15 +96,27 @@ export default {
     o65mCore.consumePendingAction(null, { currentUri: 'pages/settings' }).then((act) => {
       if (act && act.uri === 'pages/index') router.back()
     })
-    o65mCore.probe().then((res) => {
-      if (!this.pageVisible) return
-      this.coreOnline = Boolean(res && res.ok)
-      if (this.coreOnline) {
-        o65mCore.captureGlass({ out: 'store_glass.png', w: 108, h: 128, r: 6, tint: '1AFFFFFF' }).then((g) => {
-          if (g && g.ok && g.uri) this.glassBgUri = g.uri
-        })
-      }
-    })
+    const runProbeAndGlass = () => {
+      o65mCore.probe().then((res) => {
+        if (!this.pageVisible) return
+        this.coreOnline = Boolean(res && res.ok)
+        if (this.coreOnline) {
+          o65mCore.captureGlass({ out: 'store_glass.png', w: 108, h: 128, r: 6, tint: '1AFFFFFF' }).then((g) => {
+            if (this.pageVisible && g && g.ok && g.uri) this.glassBgUri = g.uri
+          })
+        }
+      })
+    }
+    if (!this.glassBgUri) {
+      o65mCore.findCachedGlass({ out: 'store_glass.png' }).then((cachedUri) => {
+        if (this.pageVisible && cachedUri && !this.glassBgUri) {
+          this.glassBgUri = cachedUri
+        }
+        if (this.pageVisible) runProbeAndGlass()
+      })
+    } else {
+      runProbeAndGlass()
+    }
   },
 
   onGlassBgError() {

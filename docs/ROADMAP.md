@@ -22,7 +22,7 @@
 | 增量分发 | 同档代码与资源差分 | 已完成 | 按分区跳过未变化内容，QuickApp 压缩择小，按代码和资源的共同来源版本发布，完整增量达到 25 MiB 时仅提供全量包 |
 | OTA 一致性 | `/quickapp/.rom_rev` 首启热覆盖自动清理 | 已完成 | 开机通过 NSH `cmp` 检测新固件，首启自动清理旧 `/data` 热覆盖与图标缓存，避免旧版遮蔽 OTA 更新，同时保留同版本开发热调试 |
 | 固件变体与资产收口 | 2 变体 HyperOS 4 杂交架构 + OS 4 `breath.res` 合并收口 | 已完成 | 退役纯 OS 3 与独立 `os4_lab`，收口为 `os4`（公开主力版，标配 829 枚零解压热图标 + 255 KB 字体缓存）与 `os4_private`（极客满血版，吸收全部原 Lab 高阶优化）；通过 EGMI 去重与无损裁剪将 `breath.res` 从 `19.25 MiB` 压至 `2.97 MiB` 内置入包，告别 `ext_res` 联网拉取 |
-| 核心引擎与快应用 SDK | `o65m_core v1.4.5` + `o65m_core_sdk.js` + 三款自研快应用分层适配 | 已完成 | 落地超级岛 2.0 声明式交互浮窗（圆角屏 `336px` 适配 + 进度条 + 双操作键）、软墓碑/托管后台/限时租约（视频播放器黑名单）与 6 小时传输残留自动 GC；`canopus_store v1.2.1`（修复 `<stack>` 异步背景置顶锁死与卡片右侧裁切）、`debug_quickapp v1.3.1`（修复同源锁死与左上角标题裁切）、`hrv_quickapp v2.0.11` 已同步固定背景层与 PNG 校验回退 |
+| 核心引擎与快应用 SDK | `o65m_core v1.4.6` + `o65m_core_sdk.js` + 三款自研快应用分层适配 | 已完成 | 落地超级岛 2.0 声明式交互浮窗（圆角屏 `336px` 适配 + 进度条 + 双操作键）、软墓碑/托管后台/限时租约（视频播放器黑名单）与 6 小时传输残留自动 GC；`o65m_core v1.4.6` 新增零 `opendir` 已追踪包名 `500 ms` 直查快路径，`canopus_store v1.2.2` 新增 `findCachedGlass()` 液态玻璃首帧缓存预显与 `80 ms` ACK 轮询（非固件更新，无需重刷固件） |
 | CI/CD 基础设施 | GitHub Actions 原生 Node 24 迁移与商店门禁 | 已完成 | 全仓工作流动作全面升级至原生 Node 24 主版本（`checkout@v5` / `setup-python@v6` / `setup-node@v6` / `cache@v5` / `upload-artifact@v6` / `download-artifact@v7` / `wrangler-action@v4` / Docker Actions v4/v6/v7），新增商店清单与模块资源完整性单测 |
 
 ## 二、进行中 / 待真机实测（In Progress）

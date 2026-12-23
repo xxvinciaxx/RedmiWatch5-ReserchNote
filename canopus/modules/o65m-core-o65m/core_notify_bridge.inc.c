@@ -41,7 +41,7 @@ typedef struct {
 /* --------------------------------------------------------------------------
  * Constants & Quotas
  * -------------------------------------------------------------------------- */
-#define NB_VERSION_STR          "0.1.2"
+#define NB_VERSION_STR          "0.1.3"
 #define NB_QA_FILES_ROOT        "/data/quickapp/files"
 #define NB_GLOBAL_IPC_DIR       "/data/canopus/m.o65m_core"
 #define NB_CMD_FILENAME         "notify_cmd.json"
@@ -1303,9 +1303,10 @@ static void nb_on_poll_tick(const struct canopus_context_v1 *ctx,
     if (g_nb.pill_timeout_ms && nb_mono_ms() - g_nb.pill_open_ms >= g_nb.pill_timeout_ms)
         nb_dismiss_active();
 
-    /* 1) Poll global IPC dir and tracked QuickApp dirs */
+    /* 1) Poll global IPC dir + fast-path direct open() for tracked/built-in QuickApps (500ms, no opendir) */
     (void)nb_consume_dir(NB_GLOBAL_IPC_DIR, "global");
     if ((g_nb.tick_count % NB_SCAN_DIV) == 0u) {
+        /* Full directory discovery every ~4.0s for newly installed third-party QuickApps */
         void *d = CALL_FW(fn_opendir_t, FW_NUTTX_OPENDIR)(NB_QA_FILES_ROOT);
         if (d) {
             const uint8_t *ent;
@@ -1326,6 +1327,41 @@ static void nb_on_poll_tick(const struct canopus_context_v1 *ctx,
                 }
             }
             (void)CALL_FW(fn_closedir_t, FW_NUTTX_CLOSEDIR)(d);
+        }
+    } else {
+        static const char *const k_builtin_pkgs[] = {
+            "com.canopus.store",
+            "com.hrv.o65m",
+            "com.dbg.o65m"
+        };
+        uint32_t j;
+        char pkg_dir[sizeof(NB_QA_FILES_ROOT) + NB_PKG_MAX];
+        /* Fast-path: direct open("notify_cmd.json") on every already-seen QuickApp package */
+        for (i = 0u; i < NB_MAX_PKG_TRACK; i++) {
+            const char *name = g_nb.pkgs[i].pkg;
+            if (!g_nb.pkgs[i].in_use || name[0] == '\0' || nb_streq(name, "global")) continue;
+            if (nb_strlen(name) >= NB_PKG_MAX) continue;
+            {
+                uint32_t p = nb_append_str(pkg_dir, 0u, sizeof(pkg_dir), NB_QA_FILES_ROOT "/");
+                (void)nb_append_str(pkg_dir, p, sizeof(pkg_dir), name);
+                (void)nb_consume_dir(pkg_dir, name);
+            }
+        }
+        /* Also direct-poll built-in SDK packages on cold boot before their first IPC message */
+        for (j = 0u; j < (uint32_t)(sizeof(k_builtin_pkgs) / sizeof(k_builtin_pkgs[0])); j++) {
+            const char *bpkg = k_builtin_pkgs[j];
+            uint8_t seen = 0u;
+            for (i = 0u; i < NB_MAX_PKG_TRACK; i++) {
+                if (g_nb.pkgs[i].in_use && nb_streq(g_nb.pkgs[i].pkg, bpkg)) {
+                    seen = 1u;
+                    break;
+                }
+            }
+            if (!seen) {
+                uint32_t p = nb_append_str(pkg_dir, 0u, sizeof(pkg_dir), NB_QA_FILES_ROOT "/");
+                (void)nb_append_str(pkg_dir, p, sizeof(pkg_dir), bpkg);
+                (void)nb_consume_dir(pkg_dir, bpkg);
+            }
         }
     }
 
