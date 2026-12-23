@@ -498,8 +498,8 @@ def render_release_notes(
 
 | 全量固件包 | 同档增量包（需核对代码和资源基线） | 核心特性与定位 | 适合人群 |
 | :--- | :--- | :--- | :--- |
-| `3.110.078_o65m_os4.zip` | {slim_label('os4')} | 原厂调频 / 无调试后门 / RIL 日志保留 / **829 枚全量零解压热图标 + 255KB 字体缓存 + 内置精简 OS 4 呼吸** | **公开主力版（90% 用户推荐）**：最稳最省电且极致流畅 |
-| `3.110.078_o65m_os4_private.zip` | {slim_label('os4_private')} | 主力版全部特性 + **8ms 触控轮询 + Tileview 零透明混合 + 激进遥测/RIL 裁剪** + `boot.sh` 调试钩子 + 骑行心率广播 | **极客满血版**：追求极限跟手与调试能力 |
+| `3.110.078_o65m_os4.zip` | {slim_label('os4')} | 原厂调频与 16ms 触控 / 无调试后门 / **829 枚零解压热图标 + 255KB 字体缓存 + 深度续航治理（AP 深睡解锁 + `offline_log`/DVFS/RIL 日志静音）** | **公开主力版（90% 用户推荐）**：最稳最省电且极致流畅 |
+| `3.110.078_o65m_os4_private.zip` | {slim_label('os4_private')} | 主力版全部特性 + **Tileview 零透明混合 + 激进遥测裁剪** + `boot.sh` 调试钩子 + 骑行心率广播（亮屏调频改由商店 `cpu_freq v2.0.0` 按需开启） | **极客满血版**：兼顾续航、流畅与调试能力 |
 
 #### 2. Canopus 模块商店（推荐：表端一键下载、校验并安装插件）
 
@@ -513,7 +513,7 @@ def render_release_notes(
 
 - `o65m_core-{v.get('o65m_core', '?')}.canopus`：**HyperOS 4 核心引擎（四合一）**（实时液态玻璃 + 60 帧超级岛 2.0 声明式交互浮窗 + 软墓碑/分层后台租约 + 6h 传输残留自动 GC + 内置 HRV 摘要）
 - `video_player-{v.get('video_player', '?')}.canopus`：**硬件视频播放器与快应用播放服务**（Hantro x170 硬解 + VG-Lite + File IPC）
-- `cpu_freq-{v.get('cpu_freq', '?')}.canopus`：**CPU 频率控制**（`200 / 250 / 333.3 / 500 MHz` + `动态 / 常驻`）
+- `cpu_freq-{v.get('cpu_freq', '?')}.canopus`：**CPU 频率控制**（`200 / 250 / 500 MHz` 原生 `cpufreq_qos` + `动态 / 常驻`，100% 兼容 eSIM）
 - `scrollbar-{v.get('scrollbar', '?')}.canopus`：**原生滚动条增强**
 - `rec_export-{v.get('rec_export', '?')}.canopus`：**录音机高速导出服务**（`bt-net` 100–150 KB/s 直推 `rec_export_server/rec_server.py`）
 - `sleep_h4-{v.get('sleep_h4', '?')}.canopus`：**HyperOS 4 睡眠（前端测试）**
@@ -538,20 +538,20 @@ docker pull ghcr.io/xxvinciaxx/redmiwatch5-hrv-server:latest
 
 ### Firmware Variants (2 HyperOS 4 Hybrid Builds — Former Lab Merged)
 Both variants include HyperOS 4 hybrid assets (829 zero-decompression hot-UI/widget icons + 255KB FreeType cache + built-in 2.97 MiB OS 4 `breath.res`), built-in low-power HRV, full GNSS/GPS fixes, Canopus plugin runtime, and debloating:
-- `3.110.078_o65m_os4.zip`{slim_label('os4', ' + ')} — Primary daily driver (stock CPU frequency, no debug hook, 255KB FT cache, 829 uncompressed hot icons, best eSIM/battery stability)
-- `3.110.078_o65m_os4_private.zip`{slim_label('os4_private', ' + ')} — Power-user full-featured build (absorbs former Lab tweaks: 8ms touch poll, tileview opa skip, telemetry/RIL removal, `boot.sh` debug hook, cycling HR broadcast)
+- `3.110.078_o65m_os4.zip`{slim_label('os4', ' + ')} — Primary daily driver (stock CPU frequency & 16ms touch poll, no debug hook, 255KB FT cache, 829 uncompressed hot icons, AP deep-sleep & kmsg/offline_log/DVFS/RIL power optimization)
+- `3.110.078_o65m_os4_private.zip`{slim_label('os4_private', ' + ')} — Power-user full-featured build (tileview opa skip, telemetry removal, `boot.sh` debug hook, cycling HR broadcast; stock 16ms touch poll & full low-power suite; optional wake boost via standalone `cpu_freq v2.0.0`)
 
 ### Canopus Modules Included
 - `o65m_core-{v.get('o65m_core', '?')}.canopus` — Unified HyperOS 4 core engine (Q12 frosted glass, VelaMotion 60 FPS, QuickApp notify bridge, HRV reader; `vglite_demo` retired)
 - `video_player-{v.get('video_player', '?')}.canopus` — H.264/AAC hardware video player & QuickApp File IPC service
-- `cpu_freq-{v.get('cpu_freq', '?')}.canopus` — CPU frequency & DVFS policy controller (`200/250/333.3/500 MHz`)
+- `cpu_freq-{v.get('cpu_freq', '?')}.canopus` — Standalone native `cpufreq_qos` controller (`200/250/500 MHz`, 100% eSIM-safe)
 - `scrollbar-{v.get('scrollbar', '?')}.canopus` — Native LVGL scrollbar enhancer
 - `rec_export-{v.get('rec_export', '?')}.canopus` — High-speed stock voice recording exporter (`bt-net` HTTP PUT)
 - `sleep_h4-{v.get('sleep_h4', '?')}.canopus` — HyperOS 4 Sleep frontend (preview)
 
 ### Companion Assets
 - QuickApps: `com.canopus.store.release.*.rpk`, `com.hrv.o65m.release.*.rpk`, `com.dbg.o65m.release.*.rpk`
-- Developer runtime bundle: `o65m_dev_runtime.zip` (bundles all 5 WASM daemons, `canopus_supervisor.elf`, `manager_icon.bin`, `canopus_i18n.bin`, and `boot.sh.example`)
+- Developer runtime bundle: `o65m_dev_runtime.zip` (bundles all 4 WASM daemons, `canopus_supervisor.elf`, `manager_icon.bin`, `canopus_i18n.bin`, and `boot.sh.example`)
 - Watchface & checksums: `vital_flow_cycling_hr_120917345996.bin`, `canopus_manifest.json`, `SHA256SUMS.txt`
 
 </details>

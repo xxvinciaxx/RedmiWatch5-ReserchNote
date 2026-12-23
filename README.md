@@ -1,6 +1,6 @@
 # REDMI Watch 5 eSIM (`o65m`) 强化固件与原生插件生态
 
-> 基于 [sensen1234/RedmiWatch5-ReserchNote](https://github.com/sensen1234/RedmiWatch5-ReserchNote) 持续演进（Apache-2.0），当前主线版本 **`v1.4.21`**。
+> 基于 [sensen1234/RedmiWatch5-ReserchNote](https://github.com/sensen1234/RedmiWatch5-ReserchNote) 持续演进（Apache-2.0），当前主线版本 **`v2.1.3`**。
 >
 > [!WARNING]
 > **仅限 REDMI Watch 5 eSIM（`miwear.watch.o65m`，固件 `3.110.078`）**，蓝牙版或其他型号切勿刷入。
@@ -13,25 +13,26 @@
 - **开发计划与进度**：[`https://canopus-store-o65m.pages.dev/roadmap/`](https://canopus-store-o65m.pages.dev/roadmap/)
 - **报 Bug / 提建议（免登录）**：[`https://canopus-store-o65m.pages.dev/feedback/`](https://canopus-store-o65m.pages.dev/feedback/)
 
-## 核心亮点一览（`v1.4.21`）
+## 核心亮点一览（`v2.1.3`）
 
 - **解除限制 + GPS 彻底可用**：应用/表盘安装上限从 20 提升到 256，释放额外可用空间；彻底修复第三方快应用 GPS 搜不到星、海拔不刷新及 eSIM 异常掉线问题。
 - **表端模块商店，一键装原生插件**：刷机后无需电脑，在手表打开「模块商店」即可在线安装和更新各类原生扩展。
-- **全线收口为 2 款 HyperOS 4 杂交固件（原 `os4_lab` 已验证合并）**：仅保留 **`os4`（公开主力版）** 与 **`os4_private`（极客满血版）** 两款，全线标配全量 HyperOS 4 视听与原生 App 资源（含 **829 枚全量零解压热图标 + 255 KB 字体缓存 + 内置 2.97 MiB 精简 OS 4 呼吸动画**）、低功耗 24h HRV 后台与完整 GNSS 修复，并提供 `< 25 MiB` 的 `*_code_slim.zip` 同档增量包。
-- **超越原厂的 `o65m_core v1.4.0` 核心引擎与快应用 SDK**：四合一原生引擎集齐 **Q12 实时液态玻璃、VelaMotion 60 FPS VG-Lite 矢量动效、超级岛 2.0 声明式交互浮窗（支持进度条与双快捷按钮）、软墓碑/分层后台租约（屏蔽重度视频播放器常驻）与 6 小时传输残留自动 GC**，并配套官方 `o65m_core_sdk.js` 及三款自研快应用分层参考样例。
+- **全线收口为 2 款 HyperOS 4 杂交固件（原 `os4_lab` 已验证合并）**：仅保留 **`os4`（公开主力版）** 与 **`os4_private`（极客满血版）** 两款，全线标配全量 HyperOS 4 视听与原生 App 资源（含 **829 枚全量零解压热图标 + 255 KB 字体缓存 + 内置 2.97 MiB 精简 OS 4 呼吸动画**）、上游 Canopus Supervisor + 多语言包（`canopus_i18n.bin`）、低功耗 24h HRV 后台与完整 GNSS 修复，并提供 `< 25 MiB` 的 `*_code_slim.zip` 同档增量包。
+- **超越原厂的 `o65m_core v1.4.5` 核心引擎与快应用 SDK**：四合一原生引擎集齐 **Q12 实时液态玻璃、VelaMotion 60 FPS VG-Lite 矢量动效、超级岛 2.0 声明式交互浮窗（支持进度条、双快捷按钮与媒体活态岛）、软墓碑/分层后台租约（取代固件级快应用后台保活）、隐藏原生截屏与 6 小时传输残留自动 GC**，并配套官方 `o65m_core_sdk.js` 及三款自研快应用分层参考样例。
+- **全链路深度续航治理（`v2.1.2 ~ v2.1.3`）**：Canopus Supervisor 升级事件驱动低功耗定时器，彻底解除原 10 ms 定时器锁死 XRing AP `10.1 ms` 深睡门槛的问题；固件全线关闭 `offline_log`（消除 `log_service` 每次 kmsg `fsync()` 与 5 MB `gzip`）、静音 `dvfs_cpufreq_notifier` 调频日志、设置 `OFONO_RIL_TRACE=0`，移除固件级快应用后台保活/8 ms 触控轮询，并由独立模块 `cpu_freq v2.0.0`（原生 `cpufreq_qos`，100% eSIM 安全）承接按需亮屏调频。
 - **手表看视频 & 录音高速导出**：内置硬件视频播放服务（支持本地 MP4、IPTV 与在线直播流畅播放）；录音机支持直连安卓手机 Termux 高速导出（提速 5–8 倍，支持断点续传）。
 - **防变砖安全模式**：内置开机错峰启动与三连异常重启自动熔断，遇到插件冲突会自动退回纯净原厂系统开机，不会变砖。
 
 
 ## 相较于原厂 HyperOS 3 与原厂 HyperOS 4 的核心优化
 
-| 维度 | 原厂 HyperOS 3 (`3.110.078`) | 原厂 HyperOS 4 (`q65` / `grasslte`) | 本项目强化版（`o65m` 杂交 + `o65m_core v1.4.0`） |
+| 维度 | 原厂 HyperOS 3 (`3.110.078`) | 原厂 HyperOS 4 (`q65` / `grasslte`) | 本项目强化版（`o65m` 杂交 + `o65m_core v1.4.5`） |
 | :--- | :--- | :--- | :--- |
 | **交互与动效** | 仅基础通知弹窗，无系统级液态玻璃 | 全新图标/字体/音效，无第三方超级岛浮窗开放能力 | **超越原厂 OS 4**：实时 Q12 液态玻璃 + **60 FPS VG-Lite 超级岛 2.0 声明式交互浮窗**（不打断前台、支持进度条与双操作键）+ 全局 LVGL 弹簧物理曲线 + 媒体活态常驻岛 |
-| **流畅度与渲染** | 全量图标 RLE 实时解压，默认小字体缓存 | 依赖新一代芯片算力 | **全线标配 829 枚高频控件/图标零 CPU 解压 + 255 KB FreeType 字体缓存**；极客版再叠加息屏零唤醒 **500 MHz `ui_boost` 动态升频 + 8 ms 触控轮询 + Tileview 零透明混合** |
+| **流畅度与续航** | 全量图标 RLE 实时解压，默认小字体缓存；`offline_log` 频繁 `fsync` + `OFONO_RIL_TRACE=1` | 依赖新一代芯片算力 | **全线标配 829 枚零解压热图标 + 255 KB 字体缓存 + AP 深睡解锁 + `offline_log`/DVFS/RIL 冗余日志静音**；保留原厂 16 ms 低功耗触控，亮屏 `200/250/500 MHz` 由商店独立 `cpu_freq v2.0.0`（原生 `cpufreq_qos`）按需控制，极客版叠加 Tileview 零透明混合与遥测裁剪 |
 | **空间与资源效率** | 应用/表盘上限 20 个，预留 350 MB，`breath.res` 臃肿占 19.25 MiB | 资源分区独立 | 上限扩至 **256 个**、释放预留至 32 MB；通过 EGMI 索引去重与无损裁剪将 OS 4 `breath.res` 压至 **2.97 MiB**（狂省 16.28 MiB），并内置 **6 小时传输残留自动 GC** |
 | **快应用后台与生态** | 仅原厂音乐有 60s 后台槽位，普通快应用退后台即死，无 `@system.notification` | 同样对第三方快应用严格封闭 | **超越原厂 OS 4**：Canopus 原生 C/Rust 插件生态 + 官方 `o65m_core_sdk.js` **软墓碑 / 16 槽零功耗托管后台 / 限时租约（屏蔽视频播放器偷电）**，兼顾多任务与续航 |
-| **健康与专业数据** | 仅基础心率/压力，无开放 HRV 原始记录 | 封闭生态，不支持导出至专业训练平台 | 内置低功耗独立沙箱 **`hrv_daemon.wasm`**（双通道 PPG 融合 + 息屏 5s/15s 自适应休眠），配套 Docker 趋势看板一键导出 **Intervals.icu / Apple Health / Health Connect** |
+| **健康与专业数据** | 仅基础心率/压力，无开放 HRV 原始记录 | 封闭生态，不支持导出至专业训练平台 | 内置低功耗独立沙箱 **`hrv_daemon.wasm`**（默认节能单路 PPG / 睡眠 30m · 清醒 60m + 息屏 `screen_status0` `poll()` 零唤醒，可切双路融合），配套 Docker 趋势看板一键导出 **Intervals.icu / Apple Health / Health Connect** |
 | **定位、影音与实用性** | 第三方快应用 GPS 丢帧/海拔锁死；蓝牙导录音极慢；无硬件视频播放 | 同平台受限，无第三方硬件视频服务 | 彻底修复 GNSS 静止/海拔/EPO；内置 **Hantro x170 硬件视频播放服务**（本地 MP4 / IPTV / B 站流媒体）与 **`rec_export` 高速录音导出**（提速 5–8 倍，支持断点续传） |
 
 ## 按身份选择入口

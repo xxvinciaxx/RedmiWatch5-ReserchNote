@@ -11,17 +11,18 @@
 | 定位与导航 | GNSS 全套修复（GPS 零值过滤 + 海拔 + EPO） | 已发布 (`v1.2.13`) | 实机窗边 14 秒定位成功，修复快应用 `system.geolocation` 静止/无 GST 时丢帧与海拔锁死 |
 | 防变砖保护 | 两级安全模式 + 错峰启动 | 已发布 (`v1.2.0+`) | +30s 错峰启动、单组件 `.loading` 自愈、90 秒内连续 2 次异常重启自动熔断至纯净原厂状态 |
 | Canopus 生态 | Supervisor + Native Manager + 模块商店 | 已发布 | 完整移植 Canopus 至 `o65m`，支持表端 `com.canopus.store` 一键校验安装与 Cloudflare Pages 主源分发 |
-| 影音与导出 | `video_player v2.1.7` + `iptv_quickapp` | 已发布 | Hantro x170 硬解 + VG-Lite 渲染 + File IPC 嵌入式硬解播放服务（`v2.1.7` 放开本地与网络流 `options` 并新增 `outputWidth`/`outputHeight`/`extBufNum`，通过硬件下采样零固件 Patch 解锁 B 站 360P `640×360`） |
+| 影音与导出 | `video_player v2.1.8` + `iptv_quickapp` | 已发布 | Hantro x170 硬解 + VG-Lite 渲染 + File IPC 嵌入式硬解播放服务（`v2.1.7` 放开本地与网络流 `options` 并新增 `outputWidth`/`outputHeight`/`extBufNum`，通过硬件下采样零固件 Patch 解锁 B 站 360P `640×360`） |
 | 影音与导出 | `rec_export v1.3.0` + Termux 明文 HTTP 影音中转站 | 已完成 (`v1.3.0`) | `100 KB/s` 稳态限速 + `500 ms` 批次冷却防 `bt-net` IOB 溢出，跳过 `Expect: 100-continue`，新增手表端直改电脑 IP 子页、大文件断点续传（`curl -C` + `.part` + 已传秒过）、「仅导出失败的录音」持久化重试（`PUSH_FAILED`/`LIST_FAILED`）、`/videos/`（Range 206）明文视频托管与 `/proxy` TLS 卸载代理 |
 | 性能与体验 | `cpu_freq v2.0.0`（独立原生调频）+ `scrollbar` | 已发布 | 亮屏持续/动态 `200/250/500 MHz` 全部迁入 Canopus 原生模块（直接调用 `cpufreq_qos`，固件不再内置 `ui_boost.wasm`）、原生 LVGL 滚动条解锁 |
 | 健康监测 | `hrv_daemon.wasm` + `com.hrv.o65m` + 趋势看板 | 已发布 | 独立沙箱 HRV 后台引擎（息屏 `screen_status0` `poll()` 零唤醒 + 默认单路 PPG / 睡眠 `30m` · 清醒 `60m` 整点搭便车对齐）+ 零后台薄 UI 快应用 + Docker 一键趋势看板 |
+| 深度续航治理 | AP 深睡解锁 + 原厂日志/轮询裁剪 + 上游 Canopus (`v2.1.2 ~ v2.1.3`) | 已发布 (`v2.1.3`) | 上游 Canopus Supervisor + `canopus_i18n.bin` 接入并改用事件驱动低功耗定时器（解除原 10 ms 定时器触发 XRing AP `10.1 ms` 深睡门槛锁死）；全线固件关闭 `offline_log`（消除 `fsync` 写盘与 5 MB `gzip`）、静音 `dvfs_cpufreq_notifier` 调频日志、全线 `OFONO_RIL_TRACE=0`，移除固件级快应用后台保活/8 ms 触控轮询/后台心率广播 |
 | 待机续航 | `debug_agent.wasm` + `com.dbg.o65m v1.1.0` 按需唤醒 & `hrv_daemon` 低功耗 | 已完成 | 修复调试桥常驻 5s 重连导致夜间/摘表 `m1_pm_bt` 占锁与 `1.8%–4.9%/h` 异常掉电：改为开机默认待命休眠（息屏 `poll(-1)` 零唤醒）、快应用一键唤醒/休眠 + 可选开机自连 + `5s→60s` 退避与 5 分钟自动休眠兜底，并拉长 `hrv_daemon` 息屏轮询周期 |
 | 安装器架构 | Canopus 安装器通用 `[resources]` 流式落盘 | 已合入 `feat/o65m` | 8 KB 分块流式拷贝与回读校验，移除慢速联网 `ReFetch` |
 | 协作与文档 | 双端文档站 + Coding Agent 全仓上下文指南 | 已完成 | 提供 `/user/`、`/dev/`、`/agent/`、`/roadmap/` 与免登录反馈墙，方便外部开发者直接用 Coding Agent 上手 |
 | 增量分发 | 同档代码与资源差分 | 已完成 | 按分区跳过未变化内容，QuickApp 压缩择小，按代码和资源的共同来源版本发布，完整增量达到 25 MiB 时仅提供全量包 |
 | OTA 一致性 | `/quickapp/.rom_rev` 首启热覆盖自动清理 | 已完成 | 开机通过 NSH `cmp` 检测新固件，首启自动清理旧 `/data` 热覆盖与图标缓存，避免旧版遮蔽 OTA 更新，同时保留同版本开发热调试 |
 | 固件变体与资产收口 | 2 变体 HyperOS 4 杂交架构 + OS 4 `breath.res` 合并收口 | 已完成 | 退役纯 OS 3 与独立 `os4_lab`，收口为 `os4`（公开主力版，标配 829 枚零解压热图标 + 255 KB 字体缓存）与 `os4_private`（极客满血版，吸收全部原 Lab 高阶优化）；通过 EGMI 去重与无损裁剪将 `breath.res` 从 `19.25 MiB` 压至 `2.97 MiB` 内置入包，告别 `ext_res` 联网拉取 |
-| 核心引擎与快应用 SDK | `o65m_core v1.4.0` + `o65m_core_sdk.js` + 三款自研快应用分层适配 | 已完成 | 落地超级岛 2.0 声明式交互浮窗（圆角屏 `336px` 适配 + 进度条 + 双操作键）、软墓碑/托管后台/限时租约（视频播放器黑名单）与 6 小时传输残留自动 GC；`canopus_store v1.2.1`（修复 `<stack>` 异步背景置顶锁死与卡片右侧裁切）、`debug_quickapp v1.3.1`（修复同源锁死与左上角标题裁切）、`hrv_quickapp` 已同步固定背景层与 PNG 校验回退 |
+| 核心引擎与快应用 SDK | `o65m_core v1.4.5` + `o65m_core_sdk.js` + 三款自研快应用分层适配 | 已完成 | 落地超级岛 2.0 声明式交互浮窗（圆角屏 `336px` 适配 + 进度条 + 双操作键）、软墓碑/托管后台/限时租约（视频播放器黑名单）与 6 小时传输残留自动 GC；`canopus_store v1.2.1`（修复 `<stack>` 异步背景置顶锁死与卡片右侧裁切）、`debug_quickapp v1.3.1`（修复同源锁死与左上角标题裁切）、`hrv_quickapp v2.0.11` 已同步固定背景层与 PNG 校验回退 |
 | CI/CD 基础设施 | GitHub Actions 原生 Node 24 迁移与商店门禁 | 已完成 | 全仓工作流动作全面升级至原生 Node 24 主版本（`checkout@v5` / `setup-python@v6` / `setup-node@v6` / `cache@v5` / `upload-artifact@v6` / `download-artifact@v7` / `wrangler-action@v4` / Docker Actions v4/v6/v7），新增商店清单与模块资源完整性单测 |
 
 ## 二、进行中 / 待真机实测（In Progress）
@@ -33,7 +34,7 @@
 | **P1** | HyperOS 4 实时 Q12 液态玻璃引擎（`frosted_glass v1.1.0` + `o65m_frosted_glass.h`） | 已默认启用精确白名单系统浮层拦截（`gaussian_blur_1/2.bin`）与零拷贝预览标记 | 真机复测系统级模糊浮层效果与小部件滑动稳定性 |
 | **P1** | 快应用托管通知与灵动胶囊桥（`notify_bridge v0.1.0` + `notify_client.js`） | 初版代码与开发者协议已合入（含 `quickapp_launch_app` `0x60A49E85` 路由唤醒与 `motion_vg v0.5.0` `show_pill_ex`） | 真机验证定时提醒、实时倒计时胶囊与点击唤醒快应用路由 |
 | **P1** | VelaMotion 硬件矢量 + 弹簧物理动效引擎（`motion_vg v0.5.0` + `svg2vmot.py`） | 真机 60 FPS，已接入 H4 共享动效与 uORB 系统事件灵动药丸（充电/高心率） | 已合入 `o65m_core v1.4.5`（`version_code = 14`，非固件更新、无需重刷固件）：在 v1.4.4（媒体岛切歌刷新、超级岛弹簧收尾抖动修复、三连击截屏）基础上移除媒体超级岛歌名前手表字体缺失的 `♪`/`‖` 符号，消除标题开头缺字方块 `□` |
-| **P1** | HyperOS 4 睡眠 + HRV 一体化原生应用（`sleep_h4 v2.0.0`） | 已完成阶段一：睡眠分期/效率 + 夜间 HRV 窗口切片 + 60s 手动测 HRV + 本地 Docker 局域网导出 | 真机验证后推进阶段二：探索原厂同步 V6 协议拼接，逐步退役独立 `hrv_quickapp` |
+| **P1** | HyperOS 4 睡眠 + HRV 一体化原生应用（`sleep_h4 v2.0.1`） | 已完成阶段一：睡眠分期/效率 + 夜间 HRV 窗口切片 + 60s 手动测 HRV + 本地 Docker 局域网导出 | 真机验证后推进阶段二：探索原厂同步 V6 协议拼接，逐步退役独立 `hrv_quickapp` |
 | **P1** | 全量原厂 App HyperOS 4 纯资源替换（`q65` → `o65m`）+ 资源 `DDELTA50` 增量热更 | 已完成：血氧 `432×200` / 压力 `280×280` / 心率 `368×240` 升级为原生尺寸无损 LZ4→RLE（彻底消除缩放窄条与色带摩尔纹）；`vela_app.bin` 易变 `.res` 固定尾置，打通 `< 25 MiB` 的 `vPrev → vCurr` 代码+资源混合 `code_slim` 热更 | 首次刷入全量包落地新尾置布局后，后续小版本迭代实测 `code_slim` 一键连带更新资源 |
 
 ## 三、后续规划（Planned / Backlog）

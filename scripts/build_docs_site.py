@@ -938,14 +938,14 @@ def render_releases_page(github_repo: str, ver: str) -> str:
     )
     full_items = [
         (
-            "公开主力版（HyperOS 4 杂交 · 原厂调频 + 全量热图标零解压）",
+            "公开主力版（HyperOS 4 杂交 · 深度续航治理 + 全量热图标零解压）",
             "3.110.078_o65m_os4.zip",
-            "全套 HyperOS 4 视听与原生 App 资源（含 829 枚零解压热图标 + 255KB 字体缓存 + 内置精简 OS 4 呼吸）+ 低功耗 HRV + GNSS 完整修复 + Canopus 商店，原厂调频无调试，最稳最省电。",
+            "全套 HyperOS 4 视听与原生 App 资源（含 829 枚零解压热图标 + 255KB 字体缓存 + 内置精简 OS 4 呼吸）+ 上游低功耗 Canopus（解锁 AP 深睡）+ 关闭离线/DVFS/RIL 冗余日志 + 节能 HRV + GNSS 完整修复，最稳最省电。",
         ),
         (
-            "极客满血版（HyperOS 4 杂交 · 500MHz 升频 + 8ms 触控 + 调试桥）",
+            "极客满血版（HyperOS 4 杂交 · 深度续航治理 + Tileview 优化 + 调试桥）",
             "3.110.078_o65m_os4_private.zip",
-            "在主力版基础上集成全部已验证高阶优化：8ms 触控轮询、Tileview 零透明混合、激进遥测/RIL 裁剪、调试桥钩子与骑行心率广播（原 Lab 实验版已正式合并至此）。",
+            "在主力版全部低功耗优化基础上叠加 Tileview 零透明混合、激进遥测裁剪、按需唤醒调试桥钩子与骑行心率广播（已恢复原厂 16ms 触控保续航；亮屏升频改由商店独立模块 cpu_freq v2.0.0 按需开启）。",
         ),
     ]
     full_cards = []
