@@ -760,7 +760,7 @@ def apply_patches(ap_bytes: bytes, args: argparse.Namespace) -> Tuple[bytearray,
 
     # IMPORTANT: Apply RCS_POWER_LOG_OFF AFTER RCS_BOOT_HOOK_OFF because the boot-hook
     # replacement blocks preserve `power_log &` at offset 0x112EF9E.
-    if args.disable_telemetry:
+    if args.disable_power_log:
         notes.append(
             patch_bytes(
                 buf,
@@ -770,6 +770,7 @@ def apply_patches(ap_bytes: bytes, args: argparse.Namespace) -> Tuple[bytearray,
                 "Disable power_log daemon in rcS (`power_log &` -> `#power_log `)",
             )
         )
+    if args.disable_telemetry:
         for off, expect, stub, label in TELEMETRY_STUBS:
             ret_val = 1 if stub == RET1_STUB else 0
             notes.append(
@@ -1078,7 +1079,12 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     p.add_argument(
         "--disable-telemetry",
         action="store_true",
-        help="Disable power_log daemon in rcS + stub event_track_* & log_uploader_* functions",
+        help="Stub event_track_* & log_uploader_* telemetry functions (preserves power_log)",
+    )
+    p.add_argument(
+        "--disable-power-log",
+        action="store_true",
+        help="Opt-in: disable power_log daemon in rcS (stops /data/log/power/tdp*.log)",
     )
     p.add_argument(
         "--disable-ril-trace",
@@ -1193,6 +1199,7 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
             args.qapp_bg_timers,
             args.disable_onetrack,
             args.disable_telemetry,
+            args.disable_power_log,
             args.disable_ril_trace,
             args.disable_offline_log,
             args.silence_dvfs_log,
@@ -1242,6 +1249,7 @@ def main() -> int:
             args.qapp_bg_timers,
             args.disable_onetrack,
             args.disable_telemetry,
+            args.disable_power_log,
             args.disable_ril_trace,
             args.disable_offline_log,
             args.silence_dvfs_log,

@@ -311,6 +311,7 @@ pub struct ApPatchOptions {
     pub qapp_bg_timers: bool,
     pub disable_onetrack: bool,
     pub disable_telemetry: bool,
+    pub disable_power_log: bool,
     pub disable_ril_trace: bool,
     pub disable_offline_log: bool,
     pub silence_dvfs_log: bool,
@@ -344,6 +345,7 @@ impl ApPatchOptions {
             qapp_bg_timers: false,
             disable_onetrack: true,
             disable_telemetry: false,
+            disable_power_log: false,
             disable_ril_trace: false,
             disable_offline_log: false,
             silence_dvfs_log: false,
@@ -384,6 +386,7 @@ impl ApPatchOptions {
             || self.qapp_bg_timers
             || self.disable_onetrack
             || self.disable_telemetry
+            || self.disable_power_log
             || self.disable_ril_trace
             || self.disable_offline_log
             || self.silence_dvfs_log
@@ -847,7 +850,7 @@ pub fn apply_ap_patches_unchecked(
         )?);
     }
 
-    if opts.disable_telemetry {
+    if opts.disable_power_log {
         notes.push(patch_bytes(
             &mut buf,
             RCS_POWER_LOG_OFF,
@@ -856,6 +859,9 @@ pub fn apply_ap_patches_unchecked(
             "Disable power_log daemon in rcS (`power_log &` -> `#power_log `)",
             BASE_ADDR,
         )?);
+    }
+
+    if opts.disable_telemetry {
         for &(off, expect, stub, label) in TELEMETRY_STUBS {
             let ret_val = if stub == RET1_STUB { 1 } else { 0 };
             notes.push(patch_bytes(
@@ -1051,6 +1057,7 @@ mod tests {
             RCS_BOOT_HOOK_EXPECT.len()
         );
         assert_eq!(RCS_MODEM_NEW.len(), RCS_MODEM_EXPECT.len());
+        assert_eq!(RCS_POWER_LOG_NEW.len(), RCS_POWER_LOG_EXPECT.len());
     }
 
     #[test]

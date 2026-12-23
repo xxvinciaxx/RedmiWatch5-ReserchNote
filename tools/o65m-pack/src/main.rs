@@ -88,6 +88,8 @@ struct PatchApArgs {
     #[arg(long)]
     disable_telemetry: bool,
     #[arg(long)]
+    disable_power_log: bool,
+    #[arg(long)]
     disable_ril_trace: bool,
     #[arg(long)]
     disable_offline_log: bool,
@@ -268,6 +270,9 @@ fn resolve_ap_options(a: &PatchApArgs) -> Result<ApPatchOptions> {
     }
     if a.disable_telemetry {
         opts.disable_telemetry = true;
+    }
+    if a.disable_power_log {
+        opts.disable_power_log = true;
     }
     if a.disable_ril_trace {
         opts.disable_ril_trace = true;
@@ -610,7 +615,8 @@ fn ap_opts_for(kind: ApKind) -> ApPatchOptions {
             // Power-user / geek full-featured build:
             // one-tap cycling HR watchface, debug boot hook, stock 16ms touch poll (power-optimized),
             // 255KB FreeType cache (CPU freq handled by standalone cpu_freq Canopus module),
-            // tileview opa skip, telemetry/power_log/log_uploader removal, OFONO_RIL_TRACE=0,
+            // tileview opa skip, telemetry/log_uploader removal (keeping power_log enabled for
+            // tdp*.log battery profiling), OFONO_RIL_TRACE=0,
             // offline_log disabled, and dvfs_cpufreq_notifier syslog silenced.
             o.enable_boot_hook = true;
             o.ft_cache_255k = true;
@@ -798,6 +804,7 @@ mod release_tests {
             assert!(!opts.hr_broadcast_bg && !opts.hr_broadcast_top);
             assert_eq!(opts.disable_tileview_opa, kind == ApKind::Os4Private);
             assert_eq!(opts.disable_telemetry, kind == ApKind::Os4Private);
+            assert!(!opts.disable_power_log);
             assert!(opts.disable_ril_trace && opts.disable_offline_log && opts.silence_dvfs_log);
         }
     }

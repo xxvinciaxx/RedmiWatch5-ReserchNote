@@ -30,7 +30,7 @@
 | 快应用 GPS 零值过滤修复 | `vela_ap.bin` (`sensor_gps_topic_cb @ 0x60D699A0`) | NOP 4 处 `< FLT_MIN` 分支（12 B），保留经纬度零值与 6 项 `NaN/Inf` 检查 |
 | 海拔刷新 & EPO 修复 | `vela_ap.bin` (`0x60D69AE0`) / `vela_sensor.bin` | 解除静态海拔缓存锁死；修复 `gnss_epo_6h_aiding` 重复打开与 FD 泄漏 |
 | `/quickapp` ROMFS 精简 | `vela_quickapp.bin` | 清理 17 个冗余轻应用与 3 个重复包（省约 `6.49 MB`），禁用 `onetrack` 遥测，预内置上游 `canopus_supervisor.elf` 与 `canopus_i18n.bin` |
-| 离线日志与调频/RIL 日志静音 | `vela_ap.bin` (`rc.sysinit @ 0x616EE5E3`、`dvfs_cpufreq_notifier @ 0x60F6374A`、`rcS @ 0x616EEB61`) | 注释 `offline_log start &`（消除 `log_service` 每次 `/dev/kmsg` 唤醒调用 `fsync()` 及 5 MB `gzip`）、NOP 调频 `syslog()`（`00 bf 00 bf`）、全线 `OFONO_RIL_TRACE=0` |
+| 离线日志与调频/RIL 日志静音 | `vela_ap.bin` (`rc.sysinit @ 0x616EE5E3`、`dvfs_cpufreq_notifier @ 0x60F6374A`、`rcS @ 0x616EEB61`) | 注释 `offline_log start &`（消除 `log_service` 每次 `/dev/kmsg` 唤醒调用 `fsync()` 及 5 MB `gzip`）、NOP 调频 `syslog()`（`00 bf 00 bf`）、全线 `OFONO_RIL_TRACE=0`；`os4` 与 `os4_private` 均保留 `power_log`（`/data/log/power/tdp*.log`）用于实测续航（仅传 `--disable-power-log` 时才禁用） |
 | 低功耗休眠基线收口（`v2.1.2+`） | `vela_ap.bin` + `Canopus (feat/o65m)` | 实测 `pm_ap.c`（`0x60FF9D6A: cmp r0, #0x65`）存在 `10.1 ms`（101 ticks）AP 深睡门槛；Supervisor 已将 10 ms libuv 定时器改为事件驱动 + 250/1000 ms 低频，同时固件移除 `qapp_bg_keepalive` / `qapp_bg_timers` / `ui_poll_8ms` / `hr_broadcast_bg` |
 
 #### 同档增量与 HRV 版本
