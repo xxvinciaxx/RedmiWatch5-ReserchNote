@@ -22,7 +22,7 @@
 | 增量分发 | 同档代码与资源差分 | 已完成 | 按分区跳过未变化内容，QuickApp 压缩择小，按代码和资源的共同来源版本发布，完整增量达到 25 MiB 时仅提供全量包 |
 | OTA 一致性 | `/quickapp/.rom_rev` 首启热覆盖自动清理 | 已完成 | 开机通过 NSH `cmp` 检测新固件，首启自动清理旧 `/data` 热覆盖与图标缓存，避免旧版遮蔽 OTA 更新，同时保留同版本开发热调试 |
 | 固件变体与资产收口 | 2 变体 HyperOS 4 杂交架构 + OS 4 `breath.res` 合并收口 | 已完成 | 退役纯 OS 3 与独立 `os4_lab`，收口为 `os4`（公开主力版，标配 829 枚零解压热图标 + 255 KB 字体缓存）与 `os4_private`（极客满血版，吸收全部原 Lab 高阶优化）；通过 EGMI 去重与无损裁剪将 `breath.res` 从 `19.25 MiB` 压至 `2.97 MiB` 内置入包，告别 `ext_res` 联网拉取 |
-| 核心引擎与快应用 SDK | `o65m_core v1.4.6` + `o65m_core_sdk.js` + 三款自研快应用分层适配 | 已完成 | 落地超级岛 2.0 声明式交互浮窗（圆角屏 `336px` 适配 + 进度条 + 双操作键）、软墓碑/托管后台/限时租约（视频播放器黑名单）与 6 小时传输残留自动 GC；`o65m_core v1.4.6` 新增零 `opendir` 已追踪包名 `500 ms` 直查快路径，`canopus_store v1.2.2` 新增 `findCachedGlass()` 液态玻璃首帧缓存预显与 `80 ms` ACK 轮询（非固件更新，无需重刷固件） |
+| 核心引擎与快应用 SDK | `o65m_core v1.4.7` + `o65m_core_sdk.js` + 三款自研快应用分层适配 | 已完成 | `o65m_core v1.4.7` 全面闭环社区反馈 #1：新增超级岛实时毛玻璃背景、下滑展开/上滑收起与关闭手势、静音/音量/亮度状态弹岛、双击媒体岛直达音乐 App 与快应用 `op: "media"` 音乐进度条适配（非固件更新，商店直接升级即可）；同步修复 `port_q65_assets.py` 音乐图标偏大问题（反馈 #5，随下版固件生效） |
 | CI/CD 基础设施 | GitHub Actions 原生 Node 24 迁移与商店门禁 | 已完成 | 全仓工作流动作全面升级至原生 Node 24 主版本（`checkout@v5` / `setup-python@v6` / `setup-node@v6` / `cache@v5` / `upload-artifact@v6` / `download-artifact@v7` / `wrangler-action@v4` / Docker Actions v4/v6/v7），新增商店清单与模块资源完整性单测 |
 
 ## 二、进行中 / 待真机实测（In Progress）
@@ -42,12 +42,7 @@
 - **HyperOS 4 原生健康套件 Stage 2（桌面原厂入口接管）**：在 `sleep_h4` 真机稳定后，评估通过 Canopus 接管 `com.xiaomi.miwear.sleep` 桌面入口（压力/呼吸已由固件内置 OS 4 原生资源直接替代，对应独立模块与 `ext_res` 已下架清理），彻底消除双图标且不改动 `vela_ap.bin` 代码段。
 - **HRV 数据开放导出与生态对接（已完成基础导出引擎）**：已落地零依赖 `scripts/hrv_open_export.py` 与看板 `/api/export` 一键导出，支持标准 CSV / JSON、Intervals.icu Wellness CSV、Apple Health XML 与 Android Health Connect JSON（含离线直转手表 `hrv_history.jsonl`）；后续继续推进 CanopusConnect 手机端直连同步。
 - **`o65m` 原生表盘 `MASS` 大资源离线通道**：探索利用原生表盘 `MASS` 高速通道下发大体积资源包，由常驻 Supervisor / Manager 在本地搬运至 `/data/canopus/m.<id>/`。
-- **社区反馈闭环（反馈 #1 剩余子项待推进）**：已通过 `o65m_core` 补丁修复「切歌作者名/暂停状态不刷新」与「展开收起流畅度 + 可打断动画」（非固件更新，无需重刷）；以下 7 项子需求仍待固件符号确认、资源调整或方案设计：
-  1. 音乐页面播放 / 上一首 / 下一首图标尺寸缩小（位于 `media.res` / `music.bin` 资源包，非 `o65m_core` 源码）；
-  2. 超级岛实时背景模糊（需在浮窗渲染前截取底层缓冲并裁剪圆角 `lv_img`，避免自捕获闪烁）；
-  3. 超级岛手势调整为下滑展开、上滑收起、收起态再上滑关闭（待核对 `3.110.078` LVGL v9 手势/指针事件）；
-  4. 静音、调音量、调亮度时弹出超级岛（待核对 `3.110.078` 对应 uORB / RAM Hook）；
-  5. 播放音乐时双击打开系统音乐应用（待核对 `3.110.078` 系统音乐 `app_id`/URI）；
-  6. 超级岛音乐进度条（UI 组件已具备，待核对 `get_active_music_info` 的播放进度与总时长字段偏移）；
-  7. 快应用音乐显示适配（当前可通过 `mini_window` 携带进度与双按钮部分支持，待设计专用 `media` IPC 模式）。
+- **社区反馈闭环（反馈 #1 / #5 已完成，#6 已给出硬件可行性结论）**：
+  - **反馈 #1 & #5（全部 7 项已完成）**：`o65m_core v1.4.7` 落地超级岛实时毛玻璃背景、下滑展开 / 上滑收起及关闭手势、静音 / 音量 / 亮度状态弹岛、双击媒体岛直达系统音乐 App（`0x00150000`）及快应用 `op: "media"` 音乐进度条协议（`o65m_core_sdk.js` `updateMediaIsland()` / `clearMediaIsland()`，非固件更新，商店直接升级即可）；`scripts/port_q65_assets.py` 修复 `media.res` 播放 / 切歌 / 音量图标按原版字形框等比缩放（随下一版固件生效）。
+  - **反馈 #6（移植 S5E 支付宝「碰一下」贴板 — `wontfix`）**：经逆向核验 `vela_ap.bin`，`o65m` 原厂支付宝静态编译在固件内，且 NFC 栈仅实现 POS 刷卡端卡模拟（CE/eSE）模式，缺少「碰一下」无源贴板所需的主动 NFC NDEF 读卡器（PCD）链路；S5E 原生支付宝亦跨 SoC / ABI / NFC-HAL / TEE 安全芯片边界，无法移植。
 - **持续收集反馈**：通过本站 [反馈与许愿池](/feedback/) 持续收集普通用户的 Bug 报告与高票功能建议，按优先级排入迭代。

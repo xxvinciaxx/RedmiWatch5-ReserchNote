@@ -130,10 +130,39 @@
 #ifndef FW_MEDIA_PLAYER_CONTROL
 #define FW_MEDIA_PLAYER_CONTROL        0x609fc239u /* media_player_control(cmd, param): 1=play,2=pause,5=prev,6=next */
 #endif
+#ifndef FW_LV_INDEV_GET_POINT
+#define FW_LV_INDEV_GET_POINT          0x60a0a921u /* lv_indev_get_point(indev, int32_t pt[2]) */
+#endif
+#ifndef FW_LV_INDEV_GET_GESTURE_DIR
+#define FW_LV_INDEV_GET_GESTURE_DIR    0x60a0a961u /* lv_indev_get_gesture_dir(indev): 4=TOP, 8=BOTTOM */
+#endif
+#ifndef FW_APP_PAGE_MGR
+#define FW_APP_PAGE_MGR                0x61a7cb30u /* lvx page mgr vtable (+4 = open_page(req_44b)) */
+#endif
+#ifndef FW_SCREEN_GET_BRIGHTNESS
+#define FW_SCREEN_GET_BRIGHTNESS       0x60f0b38du /* Pure RAM read *(int32_t *)(0x61bd5d08+0xc4), 31..255 */
+#endif
+#ifndef FW_MEDIA_GET_VOLUME
+#define FW_MEDIA_GET_VOLUME            0x609f9b15u /* Pure RAM read *(uint8_t *)(0x61b89da0+0x380) */
+#endif
+#ifndef FW_SYS_STATE_GET
+#define FW_SYS_STATE_GET               0x60b52d4du /* sys_state_get(uint8_t out[8], uint32_t key): key 4 = mute (2=muted) */
+#endif
 #define MVG_NO_ISLAND_NOTIFY_PATH      "/data/no_island_notify"
 #define MVG_NO_SPRING_ANIM_PATH        "/data/no_spring_anim"
 #define MVG_NO_MEDIA_ISLAND_PATH       "/data/no_media_island"
+#define MVG_NO_STATUS_ISLAND_PATH      "/data/no_status_island"
 #define MVG_STYLE_WIDTH                1u
+#define MVG_STYLE_CLIP_CORNER          13u
+#define MVG_EVENT_PRESSED              1u
+#define MVG_EVENT_RELEASED             8u
+#define MVG_EVENT_GESTURE              13u
+#define MVG_DIR_TOP                    4u
+#define MVG_DIR_BOTTOM                 8u
+#define MVG_PAGE_ID_MEDIA              0x00150000u /* com.xiaomi.wear.media */
+#define MVG_PILL_BLUR_X0               24          /* 384px wide strip centered on 432px screen */
+#define MVG_PILL_BLUR_W                384u
+#define MVG_PILL_BLUR_H                300u
 #define MVG_LABEL_LONG_WRAP            0u
 #define MVG_MEDIA_CMD_PLAY             1u
 #define MVG_MEDIA_CMD_PAUSE            2u
@@ -153,6 +182,12 @@ typedef void    (*fn_lv_timer_cb_t)(void *);
 typedef int32_t (*fn_lv_anim_path_cb_t)(const void *);
 typedef const uint8_t *(*fn_get_active_music_info_t)(void);
 typedef void    (*fn_media_player_control_t)(uint32_t, uint32_t);
+typedef void    (*fn_lv_indev_get_point_t)(const void *, int32_t *);
+typedef uint32_t (*fn_lv_indev_get_gesture_dir_t)(const void *);
+typedef int     (*fn_open_page_t)(void *);
+typedef int32_t (*fn_screen_get_brightness_t)(void);
+typedef uint32_t (*fn_media_get_volume_t)(void);
+typedef void    (*fn_sys_state_get_t)(uint8_t *, uint32_t);
 
 #define MVG_FRAME_MS                   16u   /* 60 FPS target */
 #define MVG_IPC_POLL_MS                500u
@@ -265,6 +300,7 @@ typedef struct {
     void                            *pill_root;
     void                            *pill_box;
     void                            *pill_inner;
+    void                            *pill_blur_img;
     void                            *pill_glint;
     void                            *pill_badge;
     void                            *pill_dot;
@@ -283,6 +319,13 @@ typedef struct {
     void                            *pill_btn_x_lbl;
     uint8_t                          pill_is_media_mode;
     uint8_t                          pill_media_playing;
+    uint8_t                          pill_media_is_qa;
+    uint8_t                          pill_is_status_toast;
+    uint8_t                          pill_touch_active;
+    uint8_t                          pill_swipe_consumed;
+    int32_t                          pill_touch_y;
+    uint32_t                         pill_last_media_tap_ms;
+    uint32_t                         pill_qa_media_ms;
     void                            *pill_timer;
     o65m_spring_t                    pill_sp_w;
     o65m_spring_t                    pill_sp_h;
@@ -336,6 +379,13 @@ typedef struct {
     char                             media_last_title[64];
     char                             media_last_artist[64];
 
+    /* HyperIsland 2.0 System Status Pop-up (Mute / Volume / Brightness) */
+    uint8_t                          status_island_enabled;
+    uint8_t                          status_island_inited;
+    uint8_t                          status_last_mute;
+    int32_t                          status_last_bright;
+    int32_t                          status_last_vol;
+
     /* VG-Lite hardware buffers & per-draw static path/matrix slots */
     vg_lite_buffer_t                 gpu_buf;
     uint32_t                         gpu_allocated;
@@ -343,6 +393,9 @@ typedef struct {
     vg_lite_buffer_t                 backdrop_buf;
     uint32_t                         backdrop_buf_allocated;
     mvg_lv_image_dsc_t               backdrop_dsc;
+    vg_lite_buffer_t                 pill_blur_buf;
+    uint32_t                         pill_blur_allocated;
+    mvg_lv_image_dsc_t               pill_blur_dsc;
     uint32_t                         path_slots[MVG_MAX_DRAW_SLOTS][O65M_VMOT_SLOT_WORDS];
     vg_lite_path_t                   path_objs[MVG_MAX_DRAW_SLOTS];
     vg_lite_matrix_t                 mat_slots[MVG_MAX_DRAW_SLOTS];
@@ -802,6 +855,7 @@ static void mvg_close_pill(void)
         g_mvg.pill_root        = (void *)0;
         g_mvg.pill_box         = (void *)0;
         g_mvg.pill_inner       = (void *)0;
+        g_mvg.pill_blur_img    = (void *)0;
         g_mvg.pill_glint       = (void *)0;
         g_mvg.pill_badge       = (void *)0;
         g_mvg.pill_dot         = (void *)0;
@@ -827,8 +881,17 @@ static void mvg_close_pill(void)
     g_mvg.pill_persistent    = 0u;
     g_mvg.pill_is_long_text  = 0u;
     g_mvg.pill_has_secondary = 0u;
-    g_mvg.pill_is_media_mode = 0u;
-    g_mvg.pill_progress      = -1;
+    if (g_mvg.pill_blur_allocated) {
+        (void)o65m_vg_lite_free(&g_mvg.pill_blur_buf);
+        g_mvg.pill_blur_allocated = 0u;
+    }
+    g_mvg.pill_is_media_mode     = 0u;
+    g_mvg.pill_media_is_qa       = 0u;
+    g_mvg.pill_is_status_toast   = 0u;
+    g_mvg.pill_touch_active      = 0u;
+    g_mvg.pill_swipe_consumed    = 0u;
+    g_mvg.pill_last_media_tap_ms = 0u;
+    g_mvg.pill_progress          = -1;
     g_mvg.pill_last_w        = -1;
     g_mvg.pill_last_h        = -1;
     g_mvg.pill_last_y        = -9999;
@@ -891,6 +954,13 @@ static void mvg_island_apply_layout(int32_t w, int32_t h, int32_t y)
         CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_inner, MVG_ALIGN_CENTER, 0, 0);
         CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
             g_mvg.pill_inner, MVG_STYLE_RADIUS, (uint32_t)ir, 0u);
+        if (g_mvg.pill_blur_img) {
+            int32_t inner_x = ((int32_t)MVG_SCREEN_W - iw) / 2;
+            int32_t inner_y = y + 1;
+            CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(
+                g_mvg.pill_blur_img, MVG_ALIGN_TOP_LEFT,
+                MVG_PILL_BLUR_X0 - inner_x, -inner_y);
+        }
     }
     if (g_mvg.pill_glint) {
         int32_t gw = iw - 72;
@@ -994,7 +1064,8 @@ static void mvg_island_set_state(uint32_t next_state)
         }
     } else if (next_state == MVG_ISLAND_EXPANDED) {
         tw = 336.0f;
-        th = g_mvg.pill_is_long_text ? 268.0f : (g_mvg.pill_is_media_mode ? 186.0f : 172.0f);
+        th = g_mvg.pill_is_long_text ? 268.0f :
+             (g_mvg.pill_is_media_mode ? (g_mvg.pill_progress >= 0 ? 196.0f : 186.0f) : 172.0f);
         ty = 24.0f;
         g_mvg.pill_closing = 0u;
         if (g_mvg.pill_label && g_mvg.pill_header_buf[0]) {
@@ -1058,14 +1129,116 @@ static void mvg_pill_tick(void *timer)
     }
 }
 
+static void *mvg_lv_indev_active(void)
+{
+    return *(void **)((uint8_t *)(uintptr_t)0x61b8d9b8u + 0x50u);
+}
+
+static void mvg_launch_system_music_app(void)
+{
+    uint8_t req[44];
+    fn_open_page_t open_page = *(fn_open_page_t *)(uintptr_t)(FW_APP_PAGE_MGR + 4u);
+    if (!open_page) return;
+    mvg_zero(req, (uint32_t)sizeof(req));
+    *(uint32_t *)(req + 4u) = MVG_PAGE_ID_MEDIA;
+    (void)open_page(req);
+}
+
+static void mvg_island_handle_swipe(uint32_t dir)
+{
+    if (!g_mvg.pill_box) return;
+    if (dir == MVG_DIR_BOTTOM) {
+        if (g_mvg.pill_state == MVG_ISLAND_COMPACT || g_mvg.pill_state == MVG_ISLAND_BANNER || g_mvg.pill_closing) {
+            mvg_island_set_state(MVG_ISLAND_EXPANDED);
+            o65m_spring_impulse(&g_mvg.pill_sp_h, 240.0f);
+            g_mvg.pill_swipe_consumed = 1u;
+        }
+    } else if (dir == MVG_DIR_TOP) {
+        if (g_mvg.pill_state == MVG_ISLAND_EXPANDED) {
+            mvg_island_set_state(g_mvg.pill_persistent ? MVG_ISLAND_COMPACT : MVG_ISLAND_HIDDEN);
+            o65m_spring_impulse(&g_mvg.pill_sp_y, -160.0f);
+            g_mvg.pill_swipe_consumed = 1u;
+        } else if (g_mvg.pill_state == MVG_ISLAND_COMPACT || g_mvg.pill_state == MVG_ISLAND_BANNER) {
+            if (g_mvg.pill_is_media_mode) g_mvg.media_dismissed = 1u;
+            g_mvg.pill_cb = 0;
+            g_mvg.pill_cb_ud = 0;
+            mvg_island_set_state(MVG_ISLAND_HIDDEN);
+            o65m_spring_impulse(&g_mvg.pill_sp_y, -260.0f);
+            g_mvg.pill_swipe_consumed = 1u;
+        }
+    }
+}
+
+static void mvg_island_on_body_touch(void *lv_event)
+{
+    uint32_t code;
+    void *indev;
+    int32_t pt[2];
+
+    if (!g_mvg.pill_box || !lv_event) return;
+    code = CALL_FW(fn_lv_event_get_code_t, FW_LV_EVENT_GET_CODE)(lv_event);
+    indev = mvg_lv_indev_active();
+    if (!indev) return;
+
+    if (code == MVG_EVENT_PRESSED) {
+        pt[0] = 0; pt[1] = 0;
+        CALL_FW(fn_lv_indev_get_point_t, FW_LV_INDEV_GET_POINT)(indev, pt);
+        g_mvg.pill_touch_y = pt[1];
+        g_mvg.pill_touch_active = 1u;
+        g_mvg.pill_swipe_consumed = 0u;
+    } else if (code == MVG_EVENT_GESTURE) {
+        uint32_t dir = CALL_FW(fn_lv_indev_get_gesture_dir_t, FW_LV_INDEV_GET_GESTURE_DIR)(indev);
+        if (dir == MVG_DIR_TOP || dir == MVG_DIR_BOTTOM) {
+            mvg_island_handle_swipe(dir);
+            g_mvg.pill_touch_active = 0u;
+        }
+    } else if (code == MVG_EVENT_RELEASED) {
+        if (g_mvg.pill_touch_active && !g_mvg.pill_swipe_consumed) {
+            int32_t dy;
+            pt[0] = 0; pt[1] = 0;
+            CALL_FW(fn_lv_indev_get_point_t, FW_LV_INDEV_GET_POINT)(indev, pt);
+            dy = pt[1] - g_mvg.pill_touch_y;
+            if (dy >= 24) {
+                mvg_island_handle_swipe(MVG_DIR_BOTTOM);
+            } else if (dy <= -24) {
+                mvg_island_handle_swipe(MVG_DIR_TOP);
+            }
+        }
+        g_mvg.pill_touch_active = 0u;
+    }
+}
+
 static void mvg_island_on_body_click(void *lv_event)
 {
     (void)lv_event;
     if (!g_mvg.pill_box) return;
+    if (g_mvg.pill_swipe_consumed) {
+        g_mvg.pill_swipe_consumed = 0u;
+        return;
+    }
     /* Interrupt an in-flight close animation smoothly, preserving spring velocity */
     if (g_mvg.pill_closing) {
         mvg_island_set_state(g_mvg.pill_persistent ? MVG_ISLAND_COMPACT : MVG_ISLAND_BANNER);
         return;
+    }
+    /* Double-tap music pill (<= 420 ms) -> launch system Music app or QuickApp player */
+    if (g_mvg.pill_is_media_mode) {
+        uint32_t now = mvg_now_ms();
+        if (g_mvg.pill_last_media_tap_ms != 0u && (now - g_mvg.pill_last_media_tap_ms) <= 420u) {
+            g_mvg.pill_last_media_tap_ms = 0u;
+            if (g_mvg.pill_media_is_qa && g_mvg.pill_cb) {
+                o65m_mvg_pill_cb_t cb = g_mvg.pill_cb;
+                void *ud = g_mvg.pill_cb_ud;
+                uint32_t pid = g_mvg.pill_active_id;
+                mvg_island_set_state(MVG_ISLAND_COMPACT);
+                cb(pid, O65M_MVG_PILL_EV_TAP, ud);
+            } else {
+                mvg_island_set_state(MVG_ISLAND_COMPACT);
+                mvg_launch_system_music_app();
+            }
+            return;
+        }
+        g_mvg.pill_last_media_tap_ms = now;
     }
     if (g_mvg.pill_state == MVG_ISLAND_COMPACT || g_mvg.pill_state == MVG_ISLAND_BANNER) {
         mvg_island_set_state(MVG_ISLAND_EXPANDED);
@@ -1075,6 +1248,53 @@ static void mvg_island_on_body_click(void *lv_event)
         } else {
             mvg_island_set_state(MVG_ISLAND_HIDDEN);
         }
+    }
+}
+
+static void mvg_upscale_pill_blur(uint8_t *dst, uint32_t dst_stride, const uint8_t *src_108x128)
+{
+    uint32_t y, x;
+    /* Source strip: sx in [6..102) -> dx in [0..384), sy in [0..75) -> dy in [0..300) (4x bilinear + obsidian glass tint) */
+    for (y = 0u; y < MVG_PILL_BLUR_H; y++) {
+        uint32_t sy0 = y >> 2;
+        uint32_t sy1 = (sy0 + 1u < O65M_FG_DEFAULT_H) ? (sy0 + 1u) : (O65M_FG_DEFAULT_H - 1u);
+        uint32_t fy  = y & 3u;
+        uint32_t iy  = 4u - fy;
+        const uint8_t *row0 = src_108x128 + sy0 * O65M_FG_DEFAULT_W * 4u;
+        const uint8_t *row1 = src_108x128 + sy1 * O65M_FG_DEFAULT_W * 4u;
+        uint8_t *drow = dst + y * dst_stride;
+        for (x = 0u; x < MVG_PILL_BLUR_W; x++) {
+            uint32_t sx0 = 6u + (x >> 2);
+            uint32_t sx1 = (sx0 + 1u < O65M_FG_DEFAULT_W) ? (sx0 + 1u) : (O65M_FG_DEFAULT_W - 1u);
+            uint32_t fx  = x & 3u;
+            uint32_t ix  = 4u - fx;
+            const uint8_t *p00 = row0 + sx0 * 4u;
+            const uint8_t *p10 = row0 + sx1 * 4u;
+            const uint8_t *p01 = row1 + sx0 * 4u;
+            const uint8_t *p11 = row1 + sx1 * 4u;
+            uint32_t w00 = ix * iy, w10 = fx * iy, w01 = ix * fy, w11 = fx * fy;
+            uint32_t b = (p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11) >> 4;
+            uint32_t g = (p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11) >> 4;
+            uint32_t r = (p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11) >> 4;
+            /* Obsidian frosted glass tint: 52% blurred scene + 48% #090C12 for razor-sharp white CJK text */
+            drow[x * 4u + 0u] = (uint8_t)((b * 133u + 0x12u * 123u) >> 8);
+            drow[x * 4u + 1u] = (uint8_t)((g * 133u + 0x0Cu * 123u) >> 8);
+            drow[x * 4u + 2u] = (uint8_t)((r * 133u + 0x09u * 123u) >> 8);
+            drow[x * 4u + 3u] = 255u;
+        }
+    }
+}
+
+static void mvg_island_set_progress(int32_t progress_pct)
+{
+    if (progress_pct > 100) progress_pct = 100;
+    if (progress_pct < -1) progress_pct = -1;
+    if (progress_pct == g_mvg.pill_progress) return;
+    g_mvg.pill_progress = progress_pct;
+    if (g_mvg.pill_box && g_mvg.pill_state != MVG_ISLAND_HIDDEN) {
+        mvg_island_apply_layout(mvg_round_i32(g_mvg.pill_sp_w.value),
+                                mvg_round_i32(g_mvg.pill_sp_h.value),
+                                mvg_round_i32(g_mvg.pill_sp_y.value));
     }
 }
 
@@ -1183,6 +1403,48 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
     top = CALL_FW(fn_lv_layer_top_t, FW_LV_LAYER_TOP)((void *)0);
     if (!top) return -1;
 
+    /* Capture live frosted glass backdrop behind the floating capsule BEFORE creating pill_box */
+    {
+        uint8_t have_blur = 0u;
+        if (g_fg.sys_hook_enabled && !g_core.conflict_fg) {
+            o65m_fg_params_t bp;
+            o65m_fg_params_default(&bp);
+            bp.radius = 6u;
+            bp.rim_highlight = 0u;
+            bp.dark_lift = 0u;
+            if (fg_api_capture_and_blur(g_mvg.backdrop_bgra, O65M_FG_DEFAULT_W, O65M_FG_DEFAULT_H, &bp) == 0) {
+                mvg_zero(&g_mvg.pill_blur_buf, (uint32_t)sizeof(g_mvg.pill_blur_buf));
+                g_mvg.pill_blur_buf.width    = MVG_PILL_BLUR_W;
+                g_mvg.pill_blur_buf.height   = MVG_PILL_BLUR_H;
+                g_mvg.pill_blur_buf.format   = VG_LITE_BGRA8888;
+                g_mvg.pill_blur_buf.mem_mode = VG_LITE_LINEAR;
+                if (o65m_vg_lite_allocate(&g_mvg.pill_blur_buf) == VG_LITE_SUCCESS &&
+                    g_mvg.pill_blur_buf.memory && g_mvg.pill_blur_buf.stride >= (int32_t)(MVG_PILL_BLUR_W * 4u)) {
+                    g_mvg.pill_blur_allocated = 1u;
+                    mvg_upscale_pill_blur((uint8_t *)g_mvg.pill_blur_buf.memory,
+                                          (uint32_t)g_mvg.pill_blur_buf.stride,
+                                          g_mvg.backdrop_bgra);
+                    mvg_dcache_clean_invalidate(g_mvg.pill_blur_buf.memory,
+                                                (uint32_t)g_mvg.pill_blur_buf.stride * MVG_PILL_BLUR_H);
+                    mvg_zero(&g_mvg.pill_blur_dsc, (uint32_t)sizeof(g_mvg.pill_blur_dsc));
+                    g_mvg.pill_blur_dsc.magic     = MVG_LV_IMG_MAGIC;
+                    g_mvg.pill_blur_dsc.cf        = MVG_LV_CF_ARGB8888;
+                    g_mvg.pill_blur_dsc.flags     = MVG_LV_IMG_FLAGS_ZERO_COPY;
+                    g_mvg.pill_blur_dsc.w         = MVG_PILL_BLUR_W;
+                    g_mvg.pill_blur_dsc.h         = MVG_PILL_BLUR_H;
+                    g_mvg.pill_blur_dsc.stride    = (uint16_t)g_mvg.pill_blur_buf.stride;
+                    g_mvg.pill_blur_dsc.data_size = (uint32_t)g_mvg.pill_blur_buf.stride * MVG_PILL_BLUR_H;
+                    g_mvg.pill_blur_dsc.data      = (const uint8_t *)g_mvg.pill_blur_buf.memory;
+                    have_blur = 1u;
+                } else if (g_mvg.pill_blur_allocated) {
+                    (void)o65m_vg_lite_free(&g_mvg.pill_blur_buf);
+                    g_mvg.pill_blur_allocated = 0u;
+                }
+            }
+        }
+        (void)have_blur;
+    }
+
     (void)mvg_utf8_truncate_1line(g_mvg.pill_title_buf, sizeof(g_mvg.pill_title_buf), banner_text, 10u);
     (void)mvg_utf8_truncate_1line(g_mvg.pill_header_buf, sizeof(g_mvg.pill_header_buf), expanded_header, 11u);
     (void)mvg_utf8_copy_full(g_mvg.pill_sub_buf, sizeof(g_mvg.pill_sub_buf),
@@ -1209,9 +1471,15 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
     CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_CLEAR_FLAG)(box, MVG_FLAG_SCROLLABLE);
     CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_ADD_FLAG)(box, MVG_FLAG_CLICKABLE);
     CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
+        box, mvg_island_on_body_touch, MVG_EVENT_PRESSED, (void *)0);
+    CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
+        box, mvg_island_on_body_touch, MVG_EVENT_RELEASED, (void *)0);
+    CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
+        box, mvg_island_on_body_touch, MVG_EVENT_GESTURE, (void *)0);
+    CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
         box, mvg_island_on_body_click, MVG_PILL_LV_EVENT_CLICKED, (void *)0);
 
-    /* 2. Inner OLED obsidian glass body */
+    /* 2. Inner OLED obsidian / live frosted glass body */
     inner = CALL_FW(fn_lv_obj_create_t, FW_LV_OBJ_CREATE)(box, (const void *)0);
     if (!inner) { mvg_close_pill(); return -3; }
     g_mvg.pill_inner = inner;
@@ -1219,12 +1487,30 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
     CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(inner, 102, 30);
     CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(inner, MVG_ALIGN_CENTER, 0, 0);
     CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(inner, MVG_STYLE_RADIUS, 15u, 0u);
+    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(inner, MVG_STYLE_CLIP_CORNER, 1u, 0u);
     CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(inner, MVG_STYLE_BG_COLOR, 0x090C12u, 0u);
-    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(inner, MVG_STYLE_BG_OPA, 244u, 0u);
+    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
+        inner, MVG_STYLE_BG_OPA, g_mvg.pill_blur_allocated ? 64u : 244u, 0u);
     CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_CLEAR_FLAG)(inner, MVG_FLAG_SCROLLABLE);
     CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_ADD_FLAG)(inner, MVG_FLAG_CLICKABLE);
     CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
+        inner, mvg_island_on_body_touch, MVG_EVENT_PRESSED, (void *)0);
+    CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
+        inner, mvg_island_on_body_touch, MVG_EVENT_RELEASED, (void *)0);
+    CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
+        inner, mvg_island_on_body_touch, MVG_EVENT_GESTURE, (void *)0);
+    CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
         inner, mvg_island_on_body_click, MVG_PILL_LV_EVENT_CLICKED, (void *)0);
+
+    if (g_mvg.pill_blur_allocated) {
+        void *bimg = CALL_FW(fn_lv_image_create_t, FW_LV_IMAGE_CREATE)(inner, (const void *)0);
+        if (bimg) {
+            g_mvg.pill_blur_img = bimg;
+            CALL_FW(fn_lv_image_set_src_t, FW_LV_IMAGE_SET_SRC)(bimg, &g_mvg.pill_blur_dsc);
+            CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_CLEAR_FLAG)(bimg, MVG_FLAG_CLICKABLE);
+            CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bimg, MVG_ALIGN_TOP_LEFT, 0, 0);
+        }
+    }
 
     /* 3. Top liquid-glass specular catchlight */
     glint = CALL_FW(fn_lv_obj_create_t, FW_LV_OBJ_CREATE)(inner, (const void *)0);
@@ -1357,12 +1643,15 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
     o65m_spring_init(&g_mvg.pill_sp_w, 104.0f, O65M_SPRING_LIQUID);
     o65m_spring_init(&g_mvg.pill_sp_h, 32.0f,  O65M_SPRING_LIQUID);
     o65m_spring_init(&g_mvg.pill_sp_y, -54.0f, O65M_SPRING_LIQUID);
-    g_mvg.pill_sp_w.damping = 24.0f;
-    g_mvg.pill_sp_w.epsilon = 0.40f;
-    g_mvg.pill_sp_h.damping = 26.0f;
-    g_mvg.pill_sp_h.epsilon = 0.40f;
-    g_mvg.pill_sp_y.damping = 26.0f;
-    g_mvg.pill_sp_y.epsilon = 0.40f;
+    g_mvg.pill_sp_w.stiffness = 280.0f;
+    g_mvg.pill_sp_w.damping   = 26.0f;
+    g_mvg.pill_sp_w.epsilon   = 0.25f;
+    g_mvg.pill_sp_h.stiffness = 280.0f;
+    g_mvg.pill_sp_h.damping   = 26.0f;
+    g_mvg.pill_sp_h.epsilon   = 0.25f;
+    g_mvg.pill_sp_y.stiffness = 280.0f;
+    g_mvg.pill_sp_y.damping   = 26.0f;
+    g_mvg.pill_sp_y.epsilon   = 0.25f;
     o65m_spring_impulse(&g_mvg.pill_sp_w, 320.0f);
     o65m_spring_impulse(&g_mvg.pill_sp_y, 180.0f);
 
@@ -1719,8 +2008,10 @@ static void mvg_refresh_media_island_text(const char *title, const char *artist,
     }
 }
 
-static int32_t mvg_show_media_island(const char *song_title, const char *artist,
-                                     uint8_t is_playing, uint8_t start_expanded)
+static int32_t mvg_show_media_island_ex(const char *song_title, const char *artist,
+                                        uint8_t is_playing, int32_t progress_pct,
+                                        uint32_t accent_rgb, uint8_t start_expanded,
+                                        uint8_t is_qa, o65m_mvg_pill_cb_t cb, void *user_data)
 {
     static char m_banner[64];
     static char m_hdr[64];
@@ -1728,17 +2019,20 @@ static int32_t mvg_show_media_island(const char *song_title, const char *artist,
     int32_t rc;
     void *bmid, *bmid_lbl;
 
+    if (!accent_rgb) accent_rgb = 0xA78BFAu;
     mvg_format_media_buffers(song_title, artist, is_playing,
                              m_banner, sizeof(m_banner),
                              m_hdr, sizeof(m_hdr),
                              m_sub, sizeof(m_sub));
 
-    rc = mvg_show_island_ex(m_banner, m_hdr, m_sub, 2600u, 0xA78BFAu, -1, 1u,
-                            (o65m_mvg_pill_cb_t)0, (void *)0);
+    rc = mvg_show_island_ex(m_banner, m_hdr, m_sub, 2600u, accent_rgb, progress_pct, 1u,
+                            cb, user_data);
     if (rc <= 0 || !g_mvg.pill_inner) return rc;
 
     g_mvg.pill_is_media_mode = 1u;
     g_mvg.pill_media_playing = is_playing ? 1u : 0u;
+    g_mvg.pill_media_is_qa   = is_qa ? 1u : 0u;
+    if (is_qa) g_mvg.pill_qa_media_ms = mvg_now_ms();
 
     /* Reconfigure bottom row to 3 tactile media buttons: [上一首] [暂停/播放] [下一首] */
     if (g_mvg.pill_btn_pri) {
@@ -1820,6 +2114,112 @@ static int32_t mvg_show_media_island(const char *song_title, const char *artist,
     return rc;
 }
 
+static int32_t mvg_show_media_island(const char *song_title, const char *artist,
+                                     uint8_t is_playing, uint8_t start_expanded)
+{
+    return mvg_show_media_island_ex(song_title, artist, is_playing, -1, 0xA78BFAu,
+                                    start_expanded, 0u, (o65m_mvg_pill_cb_t)0, (void *)0);
+}
+
+static int32_t mvg_show_or_update_qa_media_island(const char *song_title, const char *artist,
+                                                  uint8_t is_playing, int32_t progress_pct,
+                                                  uint32_t accent_rgb,
+                                                  o65m_mvg_pill_cb_t cb, void *user_data)
+{
+    if (g_mvg.pill_is_media_mode && g_mvg.pill_media_is_qa &&
+        g_mvg.pill_state != MVG_ISLAND_HIDDEN && !g_mvg.pill_closing) {
+        mvg_refresh_media_island_text(song_title, artist, is_playing);
+        mvg_island_set_progress(progress_pct);
+        g_mvg.pill_cb = cb;
+        g_mvg.pill_cb_ud = user_data;
+        g_mvg.pill_qa_media_ms = mvg_now_ms();
+        return (int32_t)g_mvg.pill_active_id;
+    }
+    return mvg_show_media_island_ex(song_title, artist, is_playing, progress_pct,
+                                    accent_rgb, 0u, 1u, cb, user_data);
+}
+
+static void mvg_poll_system_status_island(void)
+{
+    int32_t bright;
+    int32_t vol;
+    uint8_t mute_buf[8];
+    uint8_t muted;
+
+    if (!g_mvg.status_island_enabled || !g_mvg.screen_on || g_mvg.overlay_root) return;
+
+    bright = CALL_FW(fn_screen_get_brightness_t, FW_SCREEN_GET_BRIGHTNESS)();
+    vol    = (int32_t)CALL_FW(fn_media_get_volume_t, FW_MEDIA_GET_VOLUME)();
+    mvg_zero(mute_buf, (uint32_t)sizeof(mute_buf));
+    CALL_FW(fn_sys_state_get_t, FW_SYS_STATE_GET)(mute_buf, 4u);
+    muted = (mute_buf[0] == 2u) ? 1u : 0u;
+
+    if (!g_mvg.status_island_inited) {
+        g_mvg.status_last_bright   = bright;
+        g_mvg.status_last_vol      = vol;
+        g_mvg.status_last_mute     = muted;
+        g_mvg.status_island_inited = 1u;
+        return;
+    }
+
+    /* Do not interrupt an Expanded Card the user is actively reading */
+    if (g_mvg.pill_state == MVG_ISLAND_EXPANDED && !g_mvg.pill_is_status_toast) {
+        g_mvg.status_last_bright = bright;
+        g_mvg.status_last_vol    = vol;
+        g_mvg.status_last_mute   = muted;
+        return;
+    }
+
+    if (muted != g_mvg.status_last_mute) {
+        g_mvg.status_last_mute = muted;
+        if (mvg_show_island(muted ? "已开启静音" : "已关闭静音",
+                            muted ? "静音模式 · 来电与通知仅振动" : "响铃模式已恢复",
+                            2000u, muted ? 0xF59E0Bu : 0x34D399u, -1, 0u,
+                            (o65m_mvg_pill_cb_t)0, (void *)0) > 0) {
+            g_mvg.pill_is_status_toast = 1u;
+        }
+        return;
+    }
+
+    if (bright >= 31 && bright <= 255) {
+        int32_t diff = bright - g_mvg.status_last_bright;
+        if (diff < 0) diff = -diff;
+        if (diff >= 6) {
+            static char br_txt[32];
+            int32_t pct = ((bright - 31) * 100) / (255 - 31);
+            uint32_t pos;
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
+            g_mvg.status_last_bright = bright;
+            pos = mvg_append_str(br_txt, 0u, sizeof(br_txt), "屏幕亮度 ");
+            pos = mvg_append_u32(br_txt, pos, sizeof(br_txt), (uint32_t)pct);
+            (void)mvg_append_str(br_txt, pos, sizeof(br_txt), "%");
+            if (mvg_show_island(br_txt, "HyperOS 超级岛 · 亮度调节",
+                                2000u, 0xFBBF24u, pct, 0u,
+                                (o65m_mvg_pill_cb_t)0, (void *)0) > 0) {
+                g_mvg.pill_is_status_toast = 1u;
+            }
+            return;
+        }
+    }
+
+    if (vol != g_mvg.status_last_vol && vol >= 0 && vol <= 100) {
+        static char vol_txt[32];
+        int32_t pct = (vol <= 15) ? ((vol * 100) / 15) : vol;
+        uint32_t pos;
+        if (pct > 100) pct = 100;
+        g_mvg.status_last_vol = vol;
+        pos = mvg_append_str(vol_txt, 0u, sizeof(vol_txt), "媒体音量 ");
+        pos = mvg_append_u32(vol_txt, pos, sizeof(vol_txt), (uint32_t)pct);
+        (void)mvg_append_str(vol_txt, pos, sizeof(vol_txt), "%");
+        if (mvg_show_island(vol_txt, "HyperOS 超级岛 · 音量调节",
+                            2000u, 0x38BDF8u, pct, 0u,
+                            (o65m_mvg_pill_cb_t)0, (void *)0) > 0) {
+            g_mvg.pill_is_status_toast = 1u;
+        }
+    }
+}
+
 static void mvg_poll_media_live_island(void)
 {
     const uint8_t *info;
@@ -1828,6 +2228,11 @@ static void mvg_poll_media_live_island(void)
     const char *artist;
 
     if (!g_mvg.media_island_enabled || !g_mvg.screen_on || g_mvg.overlay_root) return;
+    /* Preserve active QuickApp media island until dismissed or stale (> 10 min) */
+    if (g_mvg.pill_is_media_mode && g_mvg.pill_media_is_qa &&
+        g_mvg.pill_state != MVG_ISLAND_HIDDEN) {
+        if ((mvg_now_ms() - g_mvg.pill_qa_media_ms) < 600000u) return;
+    }
     info = CALL_FW(fn_get_active_music_info_t, FW_GET_ACTIVE_MUSIC_INFO)();
     if (!mvg_ptr_valid(info)) return;
 
@@ -3013,6 +3418,8 @@ static void mvg_subsys_ensure_init(const struct canopus_context_v1 *ctx)
         g_mvg.spring_anim_enabled       = 1u;
         /* HyperIsland 2.0 Live Media Activity Hub: default ON (piggybacks 500ms fg tick) */
         g_mvg.media_island_enabled      = 1u;
+        /* HyperIsland 2.0 System Status Pop-up (Mute / Volume / Brightness): default ON */
+        g_mvg.status_island_enabled     = 1u;
         if (ctx && ctx->fs && ctx->fs->open && ctx->fs->close) {
             int32_t kfd = ctx->fs->open(ctx, MVG_NO_EVENTS_PATH, CANOPUS_FS_READ);
             if (kfd >= 0) {
@@ -3033,6 +3440,11 @@ static void mvg_subsys_ensure_init(const struct canopus_context_v1 *ctx)
             if (kfd >= 0) {
                 (void)ctx->fs->close(ctx, kfd);
                 g_mvg.media_island_enabled = 0u;
+            }
+            kfd = ctx->fs->open(ctx, MVG_NO_STATUS_ISLAND_PATH, CANOPUS_FS_READ);
+            if (kfd >= 0) {
+                (void)ctx->fs->close(ctx, kfd);
+                g_mvg.status_island_enabled = 0u;
             }
         }
         g_mvg.initialized        = 1u;
@@ -3084,6 +3496,7 @@ static void mvg_subsys_tick(const struct canopus_context_v1 *ctx)
             (void)mvg_spring_hook_install();
         }
     }
+    mvg_poll_system_status_island();
     mvg_poll_media_live_island();
     mvg_poll_ipc(ctx, 0, (void *)0);
 }

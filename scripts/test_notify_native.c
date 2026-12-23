@@ -27,6 +27,21 @@ static int32_t mvg_show_island(const char *title, const char *sub, uint32_t dura
     assert(progress >= -1 && progress <= 100);
     return fail_show ? -1 : ++next_pill;
 }
+static int media_calls, media_last_progress, media_last_playing;
+static char media_last_title[64], media_last_artist[64];
+static int32_t mvg_show_or_update_qa_media_island(const char *title, const char *artist,
+                                                  uint8_t is_playing, int32_t progress_pct,
+                                                  uint32_t accent_rgb,
+                                                  o65m_mvg_pill_cb_t cb, void *user_data) {
+    (void)accent_rgb; (void)cb; (void)user_data;
+    assert(progress_pct >= -1 && progress_pct <= 100);
+    media_calls++;
+    media_last_playing = (int)is_playing;
+    media_last_progress = progress_pct;
+    snprintf(media_last_title, sizeof(media_last_title), "%s", title ? title : "");
+    snprintf(media_last_artist, sizeof(media_last_artist), "%s", artist ? artist : "");
+    return fail_show ? -1 : ++next_pill;
+}
 static void mvg_island_configure_mini_window(const char *a, const char *b, uint8_t expanded) {
     (void)a; (void)b; (void)expanded;
 }
@@ -307,6 +322,20 @@ int main(void) {
     nb_subsys_clear_all();
 
     test_island(&ctx);
+
+    /* QuickApp Media Live Island (op: "media") with progress bar & dismiss */
+    strcpy(files[CMD], "{\"seq\":200,\"op\":\"media\",\"id\":\"qa_music\",\"active\":true,"
+           "\"title\":\"晴天\",\"artist\":\"周杰伦\",\"playing\":true,\"progress\":64,"
+           "\"uri\":\"pages/player\",\"params\":{\"track\":1}}");
+    assert(nb_consume_dir("/test", "app"));
+    assert(strstr(files[STATUS], "\"ok\":true"));
+    assert(media_calls == 1 && media_last_playing == 1 && media_last_progress == 64);
+    assert(!strcmp(media_last_title, "晴天") && !strcmp(media_last_artist, "周杰伦"));
+    strcpy(files[CMD], "{\"seq\":201,\"op\":\"media\",\"id\":\"qa_music\",\"active\":false}");
+    assert(nb_consume_dir("/test", "app"));
+    assert(strstr(files[STATUS], "\"ok\":true"));
+    assert(dismissed > 0);
+
     test_gc(&ctx);
 
     /* All 16 maximum-size tasks, split reads and an interrupted next save. */

@@ -948,6 +948,65 @@ static int nb_consume_dir(const char *dir, const char *pkg)
         return 1;
     }
 
+    if (nb_streq(op, "media")) {
+        int64_t val = 0;
+        int32_t progress = -1;
+        uint32_t accent = 0xA78BFAu;
+        uint8_t active = (uint8_t)nb_json_get_bool(s_ipc_buf, "active", 1u);
+        uint8_t playing = (uint8_t)nb_json_get_bool(s_ipc_buf, "playing", 1u);
+
+        id[0] = '\0';
+        (void)nb_json_get_str(s_ipc_buf, "id", id, sizeof(id));
+        if (id[0] == '\0') nb_strcopy(id, sizeof(id), "media");
+
+        if (!active) {
+            if (g_nb.active_pill_id > 0 && nb_streq(g_nb.tap_pkg, pkg) &&
+                (nb_streq(id, "*") || nb_streq(g_nb.tap_id, id))) {
+                nb_dismiss_active();
+            }
+            nb_write_status(dir, (uint32_t)seq64, NB_ERR_OK, op);
+            return 1;
+        }
+
+        s_title[0] = s_body[0] = s_uri[0] = s_params[0] = '\0';
+        (void)nb_json_get_str(s_ipc_buf, "title", s_title, sizeof(s_title));
+        if (!nb_json_get_str(s_ipc_buf, "artist", s_body, sizeof(s_body)) || s_body[0] == '\0') {
+            (void)nb_json_get_str(s_ipc_buf, "body", s_body, sizeof(s_body));
+        }
+        (void)nb_json_get_str(s_ipc_buf, "uri", s_uri, sizeof(s_uri));
+        (void)nb_json_get_raw_obj(s_ipc_buf, "params", s_params, sizeof(s_params));
+        if (nb_json_get_i64(s_ipc_buf, "progress", &val) && val >= 0 && val <= 100) {
+            progress = (int32_t)val;
+        }
+        if (nb_json_get_i64(s_ipc_buf, "accentRgb", &val) && val > 0) {
+            accent = (uint32_t)val;
+        }
+
+        nb_strcopy(g_nb.tap_pkg, sizeof(g_nb.tap_pkg), pkg);
+        nb_strcopy(g_nb.tap_id, sizeof(g_nb.tap_id), id);
+        nb_strcopy(g_nb.tap_uri, sizeof(g_nb.tap_uri), s_uri);
+        nb_strcopy(g_nb.tap_params, sizeof(g_nb.tap_params), s_params);
+        g_nb.tap_sec_uri[0] = '\0';
+        g_nb.tap_sec_params[0] = '\0';
+        g_nb.tap_sec_cancel_task = 0u;
+
+        g_nb.active_pill_id = mvg_show_or_update_qa_media_island(
+            s_title[0] ? s_title : pkg,
+            s_body[0] ? s_body : (const char *)0,
+            playing, progress, accent, nb_on_pill_event, (void *)0);
+        if (g_nb.active_pill_id <= 0) {
+            nb_forget_pill();
+            nb_write_status(dir, (uint32_t)seq64, NB_ERR_STORAGE, op);
+            return 1;
+        }
+        g_nb.active_pill_task_idx = -1;
+        g_nb.pill_is_live = 1u;
+        g_nb.pill_open_ms = nb_mono_ms();
+        g_nb.pill_timeout_ms = 0u;
+        nb_write_status(dir, (uint32_t)seq64, NB_ERR_OK, op);
+        return 1;
+    }
+
     if (!nb_json_get_str(s_ipc_buf, "id", id, sizeof(id)) || id[0] == '\0') {
         nb_write_status(dir, (uint32_t)seq64, NB_ERR_PARSE, op);
         return 1;

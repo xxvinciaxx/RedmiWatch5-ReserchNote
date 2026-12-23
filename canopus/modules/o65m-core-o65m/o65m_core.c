@@ -45,7 +45,7 @@
 #include "motion_backdrop.h"
 
 #define O65M_CORE_MODULE_ID       "o65m_core"
-#define O65M_CORE_MODULE_VERSION  "1.4.6"
+#define O65M_CORE_MODULE_VERSION  "1.4.7"
 #define O65M_CORE_TICK_MS         500u
 
 #ifndef CANOPUS_TARGET_ID
@@ -115,6 +115,7 @@ enum {
     CORE_EV_TOGGLE_SPRING_ANIM = 110u,
     CORE_EV_TOGGLE_MEDIA_ISLAND = 111u,
     CORE_EV_TEST_MEDIA_ISLAND  = 112u,
+    CORE_EV_TOGGLE_STATUS_ISLAND = 113u,
 };
 
 static int32_t core_add_switch(const struct canopus_context_v1 *ctx,
@@ -220,7 +221,7 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
     /* Section 1: Core Status */
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_section_props_v1 sec = {
-            sizeof(sec), "运行状态 v1.4.6", fg_strlen("运行状态 v1.4.6")
+            sizeof(sec), "运行状态 v1.4.7", fg_strlen("运行状态 v1.4.7")
         };
         rc = ctx->ui->section(tree, 10u, &sec);
     }
@@ -268,8 +269,13 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
     }
     if (rc == CANOPUS_UI_OK) {
         rc = core_add_switch(ctx, tree, 19u,
-                             "媒体常驻岛", "顶部药丸切歌暂停",
+                             "媒体常驻岛", "下滑展开 · 双击进音乐",
                              CORE_EV_TOGGLE_MEDIA_ISLAND, g_mvg.media_island_enabled);
+    }
+    if (rc == CANOPUS_UI_OK) {
+        rc = core_add_switch(ctx, tree, 30u,
+                             "状态变化超级岛", "静音 / 音量 / 亮度弹窗",
+                             CORE_EV_TOGGLE_STATUS_ISLAND, g_mvg.status_island_enabled);
     }
     if (rc == CANOPUS_UI_OK) {
         rc = core_add_switch(ctx, tree, 20u,
@@ -382,6 +388,9 @@ static int32_t core_ui_on_event(const struct canopus_context_v1 *ctx,
             g_mvg.media_island_enabled = 1u;
             g_mvg.media_dismissed = 0u;
         }
+    } else if (event->event_id == CORE_EV_TOGGLE_STATUS_ISLAND) {
+        g_mvg.status_island_enabled = g_mvg.status_island_enabled ? 0u : 1u;
+        g_mvg.status_island_inited = 0u;
     } else if (event->event_id == CORE_EV_TEST_MEDIA_ISLAND) {
         const uint8_t *info = CALL_FW(fn_get_active_music_info_t, FW_GET_ACTIVE_MUSIC_INFO)();
         int has_real = (mvg_ptr_valid(info) && info[1] != '\0');

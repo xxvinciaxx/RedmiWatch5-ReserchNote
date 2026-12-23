@@ -143,7 +143,7 @@ export class O65mCoreClient {
 
   _sendCmd(payload, timeoutMs = ACK_TIMEOUT_MS) {
     // Never replay transient UI commands after a suspended app or offline bridge resumes.
-    if (['glass_capture', 'motion_demo', 'mini_window', 'send', 'bg_lease'].indexOf(payload.op) >= 0) {
+    if (['glass_capture', 'motion_demo', 'mini_window', 'send', 'bg_lease', 'media'].indexOf(payload.op) >= 0) {
       payload.validUntil = Math.ceil((Date.now() + timeoutMs) / 1000)
     }
     const generation = ['glass_capture', 'motion_demo', 'probe'].indexOf(payload.op) >= 0 ? pageGeneration : null
@@ -564,6 +564,43 @@ export class O65mCoreClient {
     } catch (e) {
       return null
     }
+  }
+
+  /**
+   * Show or seamlessly update a QuickApp Media Live Island (HyperIsland 2.0)
+   * with track title, artist, play/pause state, and optional 0..100 progress bar.
+   * Double-tapping the island launches `uri` with `params` back into this QuickApp.
+   */
+  updateMediaIsland({
+    id = 'media',
+    title = '',
+    artist = '',
+    playing = true,
+    progress = -1,
+    accentRgb = 0xA78BFA,
+    uri = '',
+    params = null
+  } = {}) {
+    const payload = {
+      op: 'media',
+      id,
+      active: true,
+      title,
+      artist,
+      playing: Boolean(playing),
+      accentRgb
+    }
+    if (Number.isFinite(Number(progress)) && Number(progress) >= 0 && Number(progress) <= 100) {
+      payload.progress = Math.round(Number(progress))
+    }
+    if (uri) payload.uri = String(uri)
+    if (params && typeof params === 'object') payload.params = params
+    return this._sendCmd(payload)
+  }
+
+  /** Dismiss an active QuickApp Media Live Island. */
+  clearMediaIsland(id = 'media') {
+    return this._sendCmd({ op: 'media', id, active: false })
   }
 
   /** Clear saved soft-tombstone snapshot. */

@@ -162,6 +162,20 @@ DIFF_DIM_SKIP: Set[Tuple[str, str]] = {
     ("heartrate.res", "hr_L_anim_14.bin"),
     ("heartrate.res", "hr_L_anim_15.bin"),
 }
+
+# Cross-dimension icons whose q65 source has much tighter transparent padding than stock o65m
+# (e.g. media.res play/pause/prev/next are 96x96 with ~50% fill on o65m vs 74x74 with ~70% fill on q65).
+# Instead of upscaling the entire q65 canvas (which inflates visible glyphs ~1.45x), match the visible
+# non-transparent glyph bounding box to stock o65m's exact visual dimensions while preserving q65 art.
+DIFF_DIM_GLYPH_MATCH = {
+    ("media.res", "media_resume.bin"),
+    ("media.res", "media_pause.bin"),
+    ("media.res", "media_select_last.bin"),
+    ("media.res", "media_select_next.bin"),
+    ("media.res", "minus.bin"),
+    ("media.res", "plus.bin"),
+}
+
 for _i in range(1, 11):
     # voice.res `1..10.bin` (80x80) collides by basename with q65 `aivs/listener/1..10.bin` (432x128)
     DIFF_DIM_SKIP.add(("voice.res", f"{_i}.bin"))
@@ -519,6 +533,58 @@ def transcode_q65_to_o65m_entry(
     rw, rh, _, rflags = decode_lvgl_v9_i8_any(new_pay)
     if (rw, rh) != (ow, oh) or rflags != (LV_IMAGE_FLAGS_COMPRESSED if compress else 0):
         raise ValueError(f"Round-trip verification failed: expected {(ow, oh, compress)}, got {(rw, rh, rflags)}")
+    return new_pay
+
+
+def transcode_q65_match_o65m_glyph_box(
+    q_pay: bytes,
+    o_pay: bytes,
+) -> Optional[bytes]:
+    """Port a q65 icon onto o65m's canvas while matching stock o65m's exact visible glyph bounds.
+
+    Fixes oversized media player controls (`media_resume/pause/select_last/select_next`, `plus/minus`)
+    where q65's tighter canvas padding would otherwise upscale the visible icon by ~1.45x.
+    """
+    from PIL import Image
+
+    o_dec = decode_lvgl_v9_i8_body(o_pay)
+    if o_dec is None:
+        return None
+    ow, oh, _, ofl, _ = o_dec
+    compress = ofl == LV_IMAGE_FLAGS_COMPRESSED
+
+    o_img = decode_lvgl_v9_i8_to_pil(o_pay)
+    q_img = decode_lvgl_v9_i8_to_pil(q_pay)
+    if o_img is None or q_img is None:
+        return None
+
+    o_box = o_img.getbbox()
+    q_box = q_img.getbbox()
+    if o_box is None or q_box is None:
+        return transcode_q65_to_o65m_entry(q_pay, o_pay)
+
+    o_vis_w = max(1, o_box[2] - o_box[0])
+    o_vis_h = max(1, o_box[3] - o_box[1])
+    q_crop = q_img.crop(q_box)
+    q_vis_w, q_vis_h = q_crop.size
+
+    scale = min(o_vis_w / q_vis_w, o_vis_h / q_vis_h)
+    new_w = max(1, min(ow, int(round(q_vis_w * scale))))
+    new_h = max(1, min(oh, int(round(q_vis_h * scale))))
+    resized = q_crop.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+    o_cx = (o_box[0] + o_box[2]) / 2.0
+    o_cy = (o_box[1] + o_box[3]) / 2.0
+    dx = max(0, min(ow - new_w, int(round(o_cx - new_w / 2.0))))
+    dy = max(0, min(oh - new_h, int(round(o_cy - new_h / 2.0))))
+
+    canvas = Image.new("RGBA", (ow, oh), (0, 0, 0, 0))
+    canvas.paste(resized, (dx, dy), resized)
+    new_pay = encode_lvgl_v9_i8(canvas, compress=compress)
+
+    rw, rh, _, rflags = decode_lvgl_v9_i8_any(new_pay)
+    if (rw, rh) != (ow, oh) or rflags != (LV_IMAGE_FLAGS_COMPRESSED if compress else 0):
+        raise ValueError(f"Glyph-matched round-trip failed: expected {(ow, oh, compress)}, got {(rw, rh, rflags)}")
     return new_pay
 
 
@@ -1114,8 +1180,11 @@ def patch_egmi(
                 scale_max = max(ow / qw, qw / ow, oh / qh, qh / oh)
                 if (node.name, q_base) not in DIFF_DIM_ALLOW and (ar_diff > 1.35 or scale_max > 2.2):
                     continue
-                crop_box = Q65_ANIM_CROP_BOXES.get((node.name, q_base))
-                new_pay = transcode_q65_to_o65m_entry(q_pay, o_pay, crop_box=crop_box)
+                if (node.name, q_base) in DIFF_DIM_GLYPH_MATCH:
+                    new_pay = transcode_q65_match_o65m_glyph_box(q_pay, o_pay)
+                else:
+                    crop_box = Q65_ANIM_CROP_BOXES.get((node.name, q_base))
+                    new_pay = transcode_q65_to_o65m_entry(q_pay, o_pay, crop_box=crop_box)
                 if new_pay is None:
                     continue
                 payload_delta += len(new_pay) - len(o_pay)
