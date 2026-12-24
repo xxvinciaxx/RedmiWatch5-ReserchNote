@@ -22,7 +22,7 @@
 | 增量分发 | 同档代码与资源差分 | 已完成 | 按分区跳过未变化内容，QuickApp 压缩择小，按代码和资源的共同来源版本发布，完整增量达到 25 MiB 时仅提供全量包 |
 | OTA 一致性 | `/quickapp/.rom_rev` 首启热覆盖自动清理 | 已完成 | 开机通过 NSH `cmp` 检测新固件，首启自动清理旧 `/data` 热覆盖与图标缓存，避免旧版遮蔽 OTA 更新，同时保留同版本开发热调试 |
 | 固件变体与资产收口 | 2 变体 HyperOS 4 杂交架构 + OS 4 `breath.res` 合并收口 | 已完成 | 退役纯 OS 3 与独立 `os4_lab`，收口为 `os4`（公开主力版，标配 829 枚零解压热图标 + 255 KB 字体缓存）与 `os4_private`（极客满血版，吸收全部原 Lab 高阶优化）；通过 EGMI 去重与无损裁剪将 `breath.res` 从 `19.25 MiB` 压至 `2.97 MiB` 内置入包，告别 `ext_res` 联网拉取 |
-| 核心引擎与快应用 SDK | `o65m_core v1.4.9` + `o65m_core_sdk.js` + 三款自研快应用分层适配 | 已完成 | `o65m_core v1.4.9` 新增系统发布标签/变体只读追踪（配合 `o65m-pack` / `release_ota.py` 写入 `/quickapp/.fw_version`）；`v1.4.8` 修复静音状态轮询的 4 字节栈对齐隐患；`v1.4.7` 已全面闭环社区反馈 #1（超级岛实时毛玻璃背景、下滑展开/上滑收起与关闭手势、静音/音量/亮度状态弹岛、双击媒体岛直达音乐 App 与快应用 `op: "media"` 音乐进度条适配，非固件更新，商店直接升级即可）；同步修复 `port_q65_assets.py` 音乐图标偏大问题（反馈 #5，随下版固件生效） |
+| 核心引擎与快应用 SDK | `o65m_core v1.4.10` + `o65m_core_sdk.js` + 三款自研快应用分层适配 | 已完成 | `o65m_core v1.4.10` 修复超级岛毛玻璃圆角裁切（反馈 #8，非固件更新，商店直接升级）；`scripts/port_q65_assets.py` 新增天气背景抖动量化与云层柔化（反馈 #7，随下版固件重打包生效）；`v1.4.9` 新增系统发布标签/变体只读追踪（配合 `o65m-pack` / `release_ota.py` 写入 `/quickapp/.fw_version`）；`v1.4.8` 修复静音状态轮询的 4 字节栈对齐隐患；`v1.4.7` 已全面闭环社区反馈 #1（超级岛实时毛玻璃背景、下滑展开/上滑收起与关闭手势、静音/音量/亮度状态弹岛、双击媒体岛直达音乐 App 与快应用 `op: "media"` 音乐进度条适配，非固件更新，商店直接升级即可）；同步修复 `port_q65_assets.py` 音乐图标偏大问题（反馈 #5，随下版固件生效） |
 | CI/CD 基础设施 | GitHub Actions 原生 Node 24 迁移与商店门禁 | 已完成 | 全仓工作流动作全面升级至原生 Node 24 主版本（`checkout@v5` / `setup-python@v6` / `setup-node@v6` / `cache@v5` / `upload-artifact@v6` / `download-artifact@v7` / `wrangler-action@v4` / Docker Actions v4/v6/v7），新增商店清单与模块资源完整性单测 |
 
 ## 二、进行中 / 待真机实测（In Progress）

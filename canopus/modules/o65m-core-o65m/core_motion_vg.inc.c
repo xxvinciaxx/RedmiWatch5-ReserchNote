@@ -954,12 +954,23 @@ static void mvg_island_apply_layout(int32_t w, int32_t h, int32_t y)
         CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_inner, MVG_ALIGN_CENTER, 0, 0);
         CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
             g_mvg.pill_inner, MVG_STYLE_RADIUS, (uint32_t)ir, 0u);
-        if (g_mvg.pill_blur_img) {
+        if (g_mvg.pill_blur_img && g_mvg.pill_blur_allocated && g_mvg.pill_blur_buf.memory) {
             int32_t inner_x = ((int32_t)MVG_SCREEN_W - iw) / 2;
             int32_t inner_y = y + 1;
-            CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(
-                g_mvg.pill_blur_img, MVG_ALIGN_TOP_LEFT,
-                MVG_PILL_BLUR_X0 - inner_x, -inner_y);
+            uint32_t bw = ((uint32_t)iw <= MVG_PILL_BLUR_W) ? (uint32_t)iw : MVG_PILL_BLUR_W;
+            uint32_t bh = ((uint32_t)ih <= MVG_PILL_BLUR_H) ? (uint32_t)ih : MVG_PILL_BLUR_H;
+            uint32_t br = (ir > 0) ? (uint32_t)ir : 0u;
+            mvg_render_pill_blur_rounded((uint8_t *)g_mvg.pill_blur_buf.memory,
+                                         (uint32_t)g_mvg.pill_blur_buf.stride,
+                                         g_mvg.backdrop_bgra,
+                                         inner_x, inner_y, bw, bh, br);
+            mvg_dcache_clean_invalidate(g_mvg.pill_blur_buf.memory,
+                                        (uint32_t)g_mvg.pill_blur_buf.stride * bh);
+            g_mvg.pill_blur_dsc.w         = (uint16_t)bw;
+            g_mvg.pill_blur_dsc.h         = (uint16_t)bh;
+            g_mvg.pill_blur_dsc.data_size = (uint32_t)g_mvg.pill_blur_buf.stride * bh;
+            CALL_FW(fn_lv_image_set_src_t, FW_LV_IMAGE_SET_SRC)(g_mvg.pill_blur_img, &g_mvg.pill_blur_dsc);
+            CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_blur_img, MVG_ALIGN_TOP_LEFT, 0, 0);
         }
     }
     if (g_mvg.pill_glint) {
@@ -1251,36 +1262,96 @@ static void mvg_island_on_body_click(void *lv_event)
     }
 }
 
-static void mvg_upscale_pill_blur(uint8_t *dst, uint32_t dst_stride, const uint8_t *src_108x128)
+static void mvg_render_pill_blur_rounded(uint8_t *dst, uint32_t dst_stride,
+                                         const uint8_t *src_108x128,
+                                         int32_t inner_x, int32_t inner_y,
+                                         uint32_t bw, uint32_t bh, uint32_t ir)
 {
     uint32_t y, x;
-    /* Source strip: sx in [6..102) -> dx in [0..384), sy in [0..75) -> dy in [0..300) (4x bilinear + obsidian glass tint) */
-    for (y = 0u; y < MVG_PILL_BLUR_H; y++) {
-        uint32_t sy0 = y >> 2;
-        uint32_t sy1 = (sy0 + 1u < O65M_FG_DEFAULT_H) ? (sy0 + 1u) : (O65M_FG_DEFAULT_H - 1u);
-        uint32_t fy  = y & 3u;
-        uint32_t iy  = 4u - fy;
-        const uint8_t *row0 = src_108x128 + sy0 * O65M_FG_DEFAULT_W * 4u;
-        const uint8_t *row1 = src_108x128 + sy1 * O65M_FG_DEFAULT_W * 4u;
+    uint32_t r2;
+    uint32_t lim_out, lim_in, span;
+    if (bw > MVG_PILL_BLUR_W) bw = MVG_PILL_BLUR_W;
+    if (bh > MVG_PILL_BLUR_H) bh = MVG_PILL_BLUR_H;
+    if (ir > bw / 2u) ir = bw / 2u;
+    if (ir > bh / 2u) ir = bh / 2u;
+    r2      = ir * 2u;
+    lim_out = (r2 + 1u) * (r2 + 1u);
+    lim_in  = (r2 > 1u) ? (r2 - 1u) * (r2 - 1u) : 0u;
+    span    = (lim_out > lim_in) ? (lim_out - lim_in) : 1u;
+
+    for (y = 0u; y < bh; y++) {
+        int32_t full_y = inner_y + (int32_t)y;
+        uint32_t ady = 0u;
+        uint32_t sy0, sy1, fy, iy;
+        const uint8_t *row0, *row1;
         uint8_t *drow = dst + y * dst_stride;
-        for (x = 0u; x < MVG_PILL_BLUR_W; x++) {
-            uint32_t sx0 = 6u + (x >> 2);
-            uint32_t sx1 = (sx0 + 1u < O65M_FG_DEFAULT_W) ? (sx0 + 1u) : (O65M_FG_DEFAULT_W - 1u);
-            uint32_t fx  = x & 3u;
-            uint32_t ix  = 4u - fx;
-            const uint8_t *p00 = row0 + sx0 * 4u;
-            const uint8_t *p10 = row0 + sx1 * 4u;
-            const uint8_t *p01 = row1 + sx0 * 4u;
-            const uint8_t *p11 = row1 + sx1 * 4u;
-            uint32_t w00 = ix * iy, w10 = fx * iy, w01 = ix * fy, w11 = fx * fy;
-            uint32_t b = (p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11) >> 4;
-            uint32_t g = (p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11) >> 4;
-            uint32_t r = (p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11) >> 4;
+
+        if (full_y < 0) full_y = 0;
+        if (full_y >= (int32_t)MVG_SCREEN_H) full_y = (int32_t)MVG_SCREEN_H - 1;
+        sy0  = (uint32_t)full_y >> 2;
+        if (sy0 >= O65M_FG_DEFAULT_H) sy0 = O65M_FG_DEFAULT_H - 1u;
+        sy1  = (sy0 + 1u < O65M_FG_DEFAULT_H) ? (sy0 + 1u) : (O65M_FG_DEFAULT_H - 1u);
+        fy   = (uint32_t)full_y & 3u;
+        iy   = 4u - fy;
+        row0 = src_108x128 + sy0 * O65M_FG_DEFAULT_W * 4u;
+        row1 = src_108x128 + sy1 * O65M_FG_DEFAULT_W * 4u;
+
+        if (y < ir) {
+            ady = r2 - (y * 2u + 1u);
+        } else if (y >= bh - ir) {
+            ady = (y * 2u + 1u) - (bh - ir) * 2u;
+        }
+
+        for (x = 0u; x < bw; x++) {
+            uint8_t alpha = 255u;
+            int32_t full_x;
+            uint32_t sx0, sx1, fx, ix;
+            const uint8_t *p00, *p10, *p01, *p11;
+            uint32_t w00, w10, w01, w11, b, g, r;
+
+            if (ady > 0u) {
+                uint32_t adx = 0u;
+                if (x < ir) {
+                    adx = r2 - (x * 2u + 1u);
+                } else if (x >= bw - ir) {
+                    adx = (x * 2u + 1u) - (bw - ir) * 2u;
+                }
+                if (adx > 0u) {
+                    uint32_t d2 = adx * adx + ady * ady;
+                    if (d2 >= lim_out) {
+                        drow[x * 4u + 0u] = 0u;
+                        drow[x * 4u + 1u] = 0u;
+                        drow[x * 4u + 2u] = 0u;
+                        drow[x * 4u + 3u] = 0u;
+                        continue;
+                    }
+                    if (d2 > lim_in) {
+                        alpha = (uint8_t)((255u * (lim_out - d2)) / span);
+                    }
+                }
+            }
+
+            full_x = inner_x + (int32_t)x;
+            if (full_x < 0) full_x = 0;
+            if (full_x >= (int32_t)MVG_SCREEN_W) full_x = (int32_t)MVG_SCREEN_W - 1;
+            sx0 = (uint32_t)full_x >> 2;
+            if (sx0 >= O65M_FG_DEFAULT_W) sx0 = O65M_FG_DEFAULT_W - 1u;
+            sx1 = (sx0 + 1u < O65M_FG_DEFAULT_W) ? (sx0 + 1u) : (O65M_FG_DEFAULT_W - 1u);
+            fx  = (uint32_t)full_x & 3u;
+            ix  = 4u - fx;
+            p00 = row0 + sx0 * 4u;
+            p10 = row0 + sx1 * 4u;
+            p01 = row1 + sx0 * 4u;
+            p11 = row1 + sx1 * 4u;
+            w00 = ix * iy; w10 = fx * iy; w01 = ix * fy; w11 = fx * fy;
+            b = (p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11) >> 4;
+            g = (p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11) >> 4;
+            r = (p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11) >> 4;
             /* Obsidian frosted glass tint: 52% blurred scene + 48% #090C12 for razor-sharp white CJK text */
             drow[x * 4u + 0u] = (uint8_t)((b * 133u + 0x12u * 123u) >> 8);
             drow[x * 4u + 1u] = (uint8_t)((g * 133u + 0x0Cu * 123u) >> 8);
             drow[x * 4u + 2u] = (uint8_t)((r * 133u + 0x09u * 123u) >> 8);
-            drow[x * 4u + 3u] = 255u;
+            drow[x * 4u + 3u] = alpha;
         }
     }
 }
@@ -1421,19 +1492,21 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
                 if (o65m_vg_lite_allocate(&g_mvg.pill_blur_buf) == VG_LITE_SUCCESS &&
                     g_mvg.pill_blur_buf.memory && g_mvg.pill_blur_buf.stride >= (int32_t)(MVG_PILL_BLUR_W * 4u)) {
                     g_mvg.pill_blur_allocated = 1u;
-                    mvg_upscale_pill_blur((uint8_t *)g_mvg.pill_blur_buf.memory,
-                                          (uint32_t)g_mvg.pill_blur_buf.stride,
-                                          g_mvg.backdrop_bgra);
+                    mvg_render_pill_blur_rounded((uint8_t *)g_mvg.pill_blur_buf.memory,
+                                                 (uint32_t)g_mvg.pill_blur_buf.stride,
+                                                 g_mvg.backdrop_bgra,
+                                                 ((int32_t)MVG_SCREEN_W - 102) / 2, -53,
+                                                 102u, 30u, 15u);
                     mvg_dcache_clean_invalidate(g_mvg.pill_blur_buf.memory,
-                                                (uint32_t)g_mvg.pill_blur_buf.stride * MVG_PILL_BLUR_H);
+                                                (uint32_t)g_mvg.pill_blur_buf.stride * 30u);
                     mvg_zero(&g_mvg.pill_blur_dsc, (uint32_t)sizeof(g_mvg.pill_blur_dsc));
                     g_mvg.pill_blur_dsc.magic     = MVG_LV_IMG_MAGIC;
                     g_mvg.pill_blur_dsc.cf        = MVG_LV_CF_ARGB8888;
                     g_mvg.pill_blur_dsc.flags     = MVG_LV_IMG_FLAGS_ZERO_COPY;
-                    g_mvg.pill_blur_dsc.w         = MVG_PILL_BLUR_W;
-                    g_mvg.pill_blur_dsc.h         = MVG_PILL_BLUR_H;
+                    g_mvg.pill_blur_dsc.w         = 102u;
+                    g_mvg.pill_blur_dsc.h         = 30u;
                     g_mvg.pill_blur_dsc.stride    = (uint16_t)g_mvg.pill_blur_buf.stride;
-                    g_mvg.pill_blur_dsc.data_size = (uint32_t)g_mvg.pill_blur_buf.stride * MVG_PILL_BLUR_H;
+                    g_mvg.pill_blur_dsc.data_size = (uint32_t)g_mvg.pill_blur_buf.stride * 30u;
                     g_mvg.pill_blur_dsc.data      = (const uint8_t *)g_mvg.pill_blur_buf.memory;
                     have_blur = 1u;
                 } else if (g_mvg.pill_blur_allocated) {

@@ -588,13 +588,24 @@ def transcode_q65_match_o65m_glyph_box(
     return new_pay
 
 
+def _weather_cloud_profile(entry_name: str) -> Tuple[float, float]:
+    """Return (alpha_scale, blur_radius) tuned for softer clouds and clear-vs-cloudy contrast."""
+    if entry_name.startswith("b_clear_"):
+        return (0.65, 1.6)
+    if entry_name.startswith("b_cloudy_") or entry_name.startswith("b_native_"):
+        return (1.18, 1.8)
+    return (1.0, 1.4)
+
+
 def composite_weather_bg_to_o65m_entry(
     q_sky_pay: bytes,
     q_cloud_pay: bytes,
     o_pay: bytes,
+    cloud_alpha_scale: float = 1.0,
+    cloud_blur_radius: float = 0.0,
 ) -> Optional[bytes]:
     """Flatten q65 sky gradient + transparent bg_clouds overlay into an opaque o65m I8 asset."""
-    from PIL import Image
+    from PIL import Image, ImageFilter
 
     o_dec = decode_lvgl_v9_i8_body(o_pay)
     if o_dec is None:
@@ -645,14 +656,23 @@ def composite_weather_bg_to_o65m_entry(
     if cloud_img.size != (sw, sh):
         cloud_img = cloud_img.resize((sw, sh), Image.Resampling.LANCZOS)
 
+    if cloud_blur_radius > 0.0 or cloud_alpha_scale != 1.0:
+        cr, cg, cb, ca = cloud_img.split()
+        if cloud_blur_radius > 0.0:
+            ca = ca.filter(ImageFilter.GaussianBlur(radius=cloud_blur_radius))
+        if cloud_alpha_scale != 1.0:
+            ca = ca.point(lambda a: min(255, max(0, int(round(a * cloud_alpha_scale)))))
+        cloud_img = Image.merge("RGBA", (cr, cg, cb, ca))
+
     composited = Image.alpha_composite(sky_img, cloud_img).convert("RGB").convert("RGBA")
     if composited.size != (ow, oh):
         composited = fit_pil_to_size(composited, (ow, oh))
 
-    # Quantize in RGB and force palette alpha=255 so FASTOCTREE RGBA quantization
-    # never rounds opaque sky pixels down to alpha=254.
+    # Quantize in RGB using MEDIANCUT + Floyd-Steinberg dithering to eliminate
+    # visible sky-gradient banding, and force palette alpha=255 for opaque sky pixels.
     rgb_img = composited.convert("RGB")
-    q = rgb_img.quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+    pal_img = rgb_img.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    q = rgb_img.quantize(colors=256, palette=pal_img, dither=Image.Dither.FLOYDSTEINBERG)
     raw_pal = q.getpalette() or []
     pal_bgra = bytearray(1024)
     n_colors = min(256, len(raw_pal) // 3)
@@ -686,7 +706,14 @@ def port_weather_os4_backgrounds(
         q_cloud = q_files.get(cloud_path)
         if q_sky is None or q_cloud is None:
             continue
-        new_pay = composite_weather_bg_to_o65m_entry(q_sky, q_cloud, w_entries[target_hash])
+        alpha_scale, blur_radius = _weather_cloud_profile(entry_name)
+        new_pay = composite_weather_bg_to_o65m_entry(
+            q_sky,
+            q_cloud,
+            w_entries[target_hash],
+            cloud_alpha_scale=alpha_scale,
+            cloud_blur_radius=blur_radius,
+        )
         if new_pay is not None:
             staged[target_hash] = new_pay
     return staged
