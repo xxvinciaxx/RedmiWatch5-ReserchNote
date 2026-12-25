@@ -47,6 +47,12 @@ MODULE_DISPLAY_META: dict[str, dict[str, object]] = {
         "requires_uiboost": False,
         "order": 20,
     },
+    "astrolink": {
+        "title": "Astrolink 蓝牙直连通信（测试）",
+        "description": "为快应用提供 BLE 设备发现与双向 L2CAP LE CoC 直连通道（o65m 静态适配版，激活后常驻内存）。",
+        "requires_uiboost": False,
+        "order": 40,
+    },
     "video_player": {
         "title": "硬件视频播放器",
         "description": "调用 Hantro 硬解播放 H.264/AAC 视频，支持 Wi-Fi / 蓝牙网络拉流。",

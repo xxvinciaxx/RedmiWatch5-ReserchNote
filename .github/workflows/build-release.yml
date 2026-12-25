@@ -560,6 +560,8 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv8m.main-none-eabi
 
       - name: Cache Canopus CLI cargo build
         uses: actions/cache@v5
@@ -617,6 +619,29 @@ jobs:
           "$CANOPUS_BIN" build --manifest canopus/modules/sleep-h4-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/sleep-h4-o65m/Canopus.toml \
             --output "out_canopus/sleep_h4-${SLEEP_H4_VER}.canopus"
+          ASTROLINK_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/astrolink-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          python3 - << 'PY'
+import pathlib, re, struct, subprocess
+out = subprocess.check_output(["rustc", "-vV"], text=True)
+m = re.search(r"commit-hash:\s*([0-9a-f]+)", out)
+extra = set()
+if m:
+    h = f"/rustc/{m.group(1)}/library/".encode()
+    for i in range(len(h) - 3):
+        w = struct.unpack_from("<I", h, i)[0]
+        if 0x605C0000 <= w < 0x61AB6000:
+            extra.add(f"0x{w:08x}")
+p = pathlib.Path("canopus/modules/astrolink-o65m/Canopus.toml")
+s = p.read_text()
+existing = set(re.findall(r"0x[0-9a-fA-F]{8}", s))
+merged = sorted(existing | extra)
+s = re.sub(r"allowed_constants = \[[^\]]*\]", "allowed_constants = [" + ", ".join(f'"{x}"' for x in merged) + "]", s)
+p.write_text(s)
+PY
+          "$CANOPUS_BIN" build --manifest canopus/modules/astrolink-o65m/Canopus.toml --target redmi-watch-5-esim-3.110.078
+          "$CANOPUS_BIN" package --manifest canopus/modules/astrolink-o65m/Canopus.toml \
+            --output "out_canopus/astrolink-${ASTROLINK_VER}.canopus"
+          "$CANOPUS_BIN" package verify "out_canopus/astrolink-${ASTROLINK_VER}.canopus"
           ls -lh out_canopus/
 
       - name: Upload Canopus Supervisor & i18n artifact

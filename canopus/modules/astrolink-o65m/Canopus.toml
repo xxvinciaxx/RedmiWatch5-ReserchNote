@@ -1,0 +1,18 @@
+schema = 1
+
+[module]
+id = "astrolink"
+version = "0.1.1"
+version_code = 47
+kind = "target"
+language = "rust"
+lifecycle = "resident-after-activation"
+canopus_abi = "2"
+description = "QuickApp peer BLE discovery and bidirectional LE CoC messaging"
+
+[build]
+sources = ["Cargo.toml"]
+allowed_constants = ["0x61206572", "0x61207374", "0x61346135", "0x61353864", "0x61363066", "0x61363137", "0x61662060", "0x6166206e", "0x6168732f", "0x616d0073", "0x61702f74", "0x61725f73", "0x61726269", "0x61726f74", "0x61737365", "0x61746144", "0x61746164", "0x61746e6f", "0x61762060", "0x61766e69", "0x61772d69"]
+
+[targets]
+include = ["redmi-watch-5-esim-3.110.078"]
