@@ -121,8 +121,8 @@ mod device {
         abi_minor: ABI_MINOR,
         flags: 0,
         module_id: pack(b"astrolink"),
-        module_version: pack(b"0.1.1"),
-        build_id: pack(b"astrolink-0.1.1"),
+        module_version: pack(b"0.1.2"),
+        build_id: pack(b"astrolink-0.1.2"),
         // An exact target id, or "portable-thumbv8m"; set by `canopus build`.
         target_id: pack(env!("CANOPUS_TARGET_ID").as_bytes()),
         prepare: Some(canopus_mod_prepare),

@@ -2,8 +2,8 @@ schema = 1
 
 [module]
 id = "astrolink"
-version = "0.1.1"
-version_code = 47
+version = "0.1.2"
+version_code = 48
 kind = "target"
 language = "rust"
 lifecycle = "resident-after-activation"
