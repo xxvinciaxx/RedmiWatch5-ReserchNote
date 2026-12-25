@@ -118,526 +118,526 @@ jobs:
             -Wl,--no-entry -Wl,--export=main -Wl,--allow-undefined \
             -o out/debug_agent.wasm debug_bridge/debug_agent.c
           python3 - << 'PY'
-          data = open("out/hrv_daemon.wasm", "rb").read()
-          for marker in (b"sensor_temp1", b"app_data_sleep_stage_flag0", b"daemon-sync"):
-              assert marker in data, f"Missing expected marker in hrv_daemon.wasm: {marker}"
-          print("Verified freshly built hrv_daemon.wasm:", len(data), "bytes")
+                    data = open("out/hrv_daemon.wasm", "rb").read()
+                    for marker in (b"sensor_temp1", b"app_data_sleep_stage_flag0", b"daemon-sync"):
+                        assert marker in data, f"Missing expected marker in hrv_daemon.wasm: {marker}"
+                    print("Verified freshly built hrv_daemon.wasm:", len(data), "bytes")
+                    PY
+                    ls -lh out/*.wasm
+          
+                - name: Download freshly built Canopus Supervisor & i18n pack
+                  uses: actions/download-artifact@v5
+                  with:
+                    name: canopus-supervisor
+                    path: out_canopus_supervisor
+          
+                - name: Patch & repack 2 HyperOS 4 base firmware variants in parallel + cycling watchface
+                  run: |
+                    RPK_FILE=$(ls in_rpk/*.rpk | head -n 1)
+                    tools/o65m-pack/target/release/o65m-pack build-all \
+                      3.110.078.zip \
+                      -o out \
+                      --rpk "$RPK_FILE" \
+                      --hrv-daemon out/hrv_daemon.wasm \
+                      --canopus-supervisor out_canopus_supervisor/canopus_supervisor.elf \
+                      --canopus-icon canopus/manager_icon.bin \
+                      --canopus-i18n out_canopus_supervisor/canopus_i18n.bin \
+                      --canopus-init out/cpc_boot_init.wasm \
+                      --store-bridge out/canopus_store_bridge.wasm
+                    python3 scripts/patch_watchface_cycling_hr.py \
+                      --from-firmware 3.110.078.zip \
+                      --new-id 120917345996 \
+                      --output out/vital_flow_cycling_hr_120917345996.bin
+          
+                - name: Cache HyperOS 4 grasslte mcu_res_ota.zip
+                  uses: actions/cache@v5
+                  with:
+                    path: .cache/hyperos4_mcu
+                    key: hyperos4-grasslte-mcu-OS4.0.196.0.VOFAECNXM
+          
+                - name: Cache HyperOS 4 q65 firmware (Redmi Watch 7 4.100.125)
+                  uses: actions/cache@v5
+                  with:
+                    path: .cache/hyperos4_q65
+                    key: hyperos4-q65-4.100.125
+          
+                - name: Build HyperOS 4 hybrid firmwares (os4, os4_private)
+                  env:
+                    HYPEROS4_URL: ${{ inputs.hyperos4_url }}
+                    Q65_URL: ${{ inputs.q65_url }}
+                  run: |
+                    python3 -m pip install --quiet pillow
+                    python3 -m unittest scripts.test_hrv_open_export scripts.test_build_canopus_store_manifest scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site scripts.test_generate_release_notes scripts.test_stage_pages_ota scripts.test_build_incremental_ota scripts.test_release_ota scripts.test_reuse_hrv_rpk -v
+                    EXTRA_ARGS=()
+                    if [ -n "$HYPEROS4_URL" ]; then
+                      EXTRA_ARGS+=(--grasslte-url "$HYPEROS4_URL")
+                    fi
+                    if [ -n "$Q65_URL" ]; then
+                      EXTRA_ARGS+=(--q65-url "$Q65_URL")
+                    fi
+                    # 1) Primary public daily driver (stock CPU frequency, no debug hook, 255KB FT cache,
+                    #    built-in consolidated OS 4 breath.res + 829 uncompressed widget/hot-UI assets)
+                    python3 scripts/build_hybrid_private.py \
+                      --private-zip out/3.110.078_o65m_os4-base.zip \
+                      --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
+                      --q65 .cache/hyperos4_q65/q65_fw.bin \
+                      --output out/3.110.078_o65m_os4.zip \
+                      --uncompress-widgets \
+                      "${EXTRA_ARGS[@]}"
+                    # 2) Power-user / geek full-featured build (HR broadcast, debug boot hook; CPU boost migrated to standalone cpu_freq module,
+                    #    8ms touch poll, 255KB FT cache, tileview opa skip, telemetry removal + 829 uncompressed assets)
+                    python3 scripts/build_hybrid_private.py \
+                      --private-zip out/3.110.078_o65m_os4_private-base.zip \
+                      --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
+                      --q65 .cache/hyperos4_q65/q65_fw.bin \
+                      --output out/3.110.078_o65m_os4_private.zip \
+                      --uncompress-widgets \
+                      "${EXTRA_ARGS[@]}"
+                    rm -f out/3.110.078_o65m_os4-base.zip out/3.110.078_o65m_os4_private-base.zip
+                    ls -lh out/
+          
+                - name: Build one incremental OTA per variant against its own published base
+                  env:
+                    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  run: |
+                    FW_TAG="${TAG:-dev-${GITHUB_SHA::7}}"
+                    python3 -m scripts.release_ota \
+                      --tag "${TAG:-}" \
+                      --fw-tag "$FW_TAG" \
+                      --o65m-pack tools/o65m-pack/target/release/o65m-pack \
+                      --stock 3.110.078.zip --out out --report ota_resources.json
+                    ls -lh out/3.110.078_o65m_os4*.zip
+          
+                - name: Upload firmware & watchface artifact (non-release runs, uncompressed STORE)
+                  if: env.TAG == ''
+                  uses: actions/upload-artifact@v6
+                  with:
+                    name: firmware-and-watchface
+                    path: out/*
+                    compression-level: 0
+                    retention-days: 7
+                    if-no-files-found: error
+          
+                - name: Stage in-place firmware, watchface & HRV RPK for release
+                  if: env.TAG != ''
+                  run: |
+                    mkdir -p release_assets
+                    mv out/* release_assets/
+                    cp in_rpk/*.rpk release_assets/
+          
+                - name: Download Canopus Store RPK artifact
+                  if: env.TAG != ''
+                  uses: actions/download-artifact@v7
+                  with:
+                    name: canopus-store-rpk
+                    path: release_assets
+          
+                - name: Download Debug Bridge RPK artifact
+                  if: env.TAG != ''
+                  uses: actions/download-artifact@v7
+                  with:
+                    name: debug-quickapp-rpk
+                    path: release_assets
+          
+                - name: Download Canopus module artifact
+                  if: env.TAG != ''
+                  uses: actions/download-artifact@v7
+                  with:
+                    name: canopus-modules
+                    path: release_assets
+          
+                - name: Bundle dev runtime archive & verify Canopus modules
+                  if: env.TAG != ''
+                  run: |
+                    python3 - << 'PY'
+                    from pathlib import Path
+                    import zipfile
+          
+                    bundle_files = [
+                        (Path("release_assets/hrv_daemon.wasm"), "hrv_daemon.wasm"),
+                        (Path("release_assets/cpc_boot_init.wasm"), "cpc_boot_init.wasm"),
+                        (Path("release_assets/canopus_store_bridge.wasm"), "canopus_store_bridge.wasm"),
+                        (Path("release_assets/debug_agent.wasm"), "debug_agent.wasm"),
+                        (Path("out_canopus_supervisor/canopus_supervisor.elf"), "canopus_supervisor.elf"),
+                        (Path("canopus/manager_icon.bin"), "manager_icon.bin"),
+                        (Path("out_canopus_supervisor/canopus_i18n.bin"), "canopus_i18n.bin"),
+                        (Path("debug_bridge/boot.sh.example"), "boot.sh.example"),
+                    ]
+                    for src, _ in bundle_files:
+                        if not src.is_file():
+                            raise FileNotFoundError(f"Missing dev runtime asset: {src}")
+                    out_zip = Path("release_assets/o65m_dev_runtime.zip")
+                    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+                        for src, arcname in bundle_files:
+                            zf.write(src, arcname=arcname)
+                    # Remove the 4 loose WASM files from top-level release_assets/ (bundled into o65m_dev_runtime.zip)
+                    for src, _ in bundle_files[:4]:
+                        src.unlink()
+                    print(f"Bundled {len(bundle_files)} dev runtime files into {out_zip} ({out_zip.stat().st_size} bytes)")
+                    PY
+                    CPU_FREQ_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/cpu-freq-o65m/Canopus.toml", "rb"))["module"]["version"])')
+                    test -f "release_assets/cpu_freq-${CPU_FREQ_VER}.canopus"
+                    VIDEO_PLAYER_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/video-player-o65m/Canopus.toml", "rb"))["module"]["version"])')
+                    test -f "release_assets/video_player-${VIDEO_PLAYER_VER}.canopus"
+                    SCROLLBAR_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/scrollbar-o65m/Canopus.toml", "rb"))["module"]["version"])')
+                    test -f "release_assets/scrollbar-${SCROLLBAR_VER}.canopus"
+                    REC_EXPORT_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/rec-export-o65m/Canopus.toml", "rb"))["module"]["version"])')
+                    test -f "release_assets/rec_export-${REC_EXPORT_VER}.canopus"
+                    O65M_CORE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/o65m-core-o65m/Canopus.toml", "rb"))["module"]["version"])')
+                    test -f "release_assets/o65m_core-${O65M_CORE_VER}.canopus"
+                    SLEEP_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/sleep-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
+                    test -f "release_assets/sleep_h4-${SLEEP_H4_VER}.canopus"
+          
+                - name: Build Canopus Store manifest & Cloudflare Pages bundle
+                  if: env.TAG != ''
+                  env:
+                    PAGES_BASE_URL: ${{ vars.CANOPUS_PAGES_URL || 'https://canopus-store-o65m.pages.dev' }}
+                  run: |
+                    python3 scripts/build_canopus_store_manifest.py \
+                      --repo-root . \
+                      --modules-dir release_assets \
+                      --release-tag "$TAG" \
+                      --github-repo "${GITHUB_REPOSITORY}" \
+                      --pages-base-url "$PAGES_BASE_URL" \
+                      --github-manifest release_assets/canopus_manifest.json \
+                      --pages-dir pages_dist
+                    python3 scripts/build_docs_site.py \
+                      --repo-root . \
+                      --out-dir pages_dist \
+                      --github-repo "${GITHUB_REPOSITORY}" \
+                      --version "$TAG"
+                    python3 scripts/stage_pages_ota.py \
+                      --resource-report ota_resources.json \
+                      --ota-dir release_assets \
+                      --pages-dir pages_dist \
+                      --release-tag "$TAG" \
+                      --github-repo "${GITHUB_REPOSITORY}" \
+                      --pages-base-url "$PAGES_BASE_URL"
+                    ls -lh pages_dist/ pages_dist/user/ pages_dist/dev/ pages_dist/ota/
+          
+                - name: Check Cloudflare Pages credentials
+                  if: env.TAG != ''
+                  id: cf_check
+                  env:
+                    CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+                    CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+                  run: |
+                    if [ -n "$CF_TOKEN" ] && [ -n "$CF_ACCOUNT" ]; then
+                      echo "ready=true" >> "$GITHUB_OUTPUT"
+                    else
+                      echo "ready=false" >> "$GITHUB_OUTPUT"
+                      echo "::notice::Cloudflare Pages secrets not set; skipping Pages deploy (GitHub Releases fallback remains active)"
+                    fi
+          
+                - name: Deploy static module catalog to Cloudflare Pages
+                  if: steps.cf_check.outputs.ready == 'true'
+                  uses: cloudflare/wrangler-action@v4
+                  with:
+                    apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+                    accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+                    command: pages deploy pages_dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT || 'canopus-store-o65m' }} --branch=main
+          
+                - name: Compute SHA-256 checksums
+                  if: env.TAG != ''
+                  working-directory: release_assets
+                  run: |
+                    sha256sum * > SHA256SUMS.txt
+                    cat SHA256SUMS.txt
+          
+                - name: Create or update GitHub Release
+                  if: env.TAG != ''
+                  env:
+                    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  run: |
+                    python3 scripts/generate_release_notes.py --tag "$TAG" --ota-manifest pages_dist/ota/manifest.json --output release_notes.md
+                    if gh release view "$TAG" >/dev/null 2>&1; then
+                      gh release upload "$TAG" release_assets/* --clobber
+                      gh release edit "$TAG" -F release_notes.md
+                    else
+                      gh release create "$TAG" release_assets/* --target "$GITHUB_SHA" --title "$TAG" -F release_notes.md
+                    fi
+          
+            build-rpk:
+              name: Test & Build HRV QuickApp (.rpk)
+              runs-on: ubuntu-latest
+              outputs:
+                release_tag: ${{ steps.release.outputs.tag }}
+              permissions:
+                contents: read
+              steps:
+                - name: Checkout repository
+                  uses: actions/checkout@v5
+                  with:
+                    fetch-depth: 0
+          
+                - name: Resolve firmware tag independently of the HRV app version
+                  id: release
+                  if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.publish_release == true
+                  env:
+                    REQUESTED_TAG: ${{ inputs.release_tag }}
+                  run: |
+                    TAG="$REQUESTED_TAG"
+                    if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAG="$GITHUB_REF_NAME"; fi
+                    if [[ ! "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+([-+.][A-Za-z0-9.-]+)?$ ]]; then
+                      echo "::error::Set release_tag to a firmware tag such as v1.6.3 or dispatch from that tag"
+                      exit 1
+                    fi
+                    if git show-ref --verify --quiet "refs/tags/$TAG" && [[ "$(git rev-list -1 "refs/tags/$TAG")" != "$(git rev-parse HEAD)" ]]; then
+                      echo "::error::Refusing to replace a release built from another commit"
+                      exit 1
+                    fi
+                    git check-ref-format "refs/tags/$TAG"
+                    echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          
+                - name: Setup Node.js 20
+                  uses: actions/setup-node@v6
+                  with:
+                    node-version: "20"
+          
+                - name: Run unit tests (DSP & sleep scheduler)
+                  working-directory: hrv_quickapp
+                  run: npm test
+          
+                - name: Reuse the signed HRV release if app inputs match
+                  id: hrv
+                  env:
+                    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                    TAG: ${{ steps.release.outputs.tag }}
+                  run: python3 -m scripts.reuse_hrv_rpk --tag "$TAG"
+          
+                - name: Install aiot-toolkit & prepare signing keys
+                  if: steps.hrv.outputs.reused != 'true'
+                  working-directory: hrv_quickapp
+                  env:
+                    RPK_PRIVATE_KEY: ${{ secrets.RPK_PRIVATE_KEY }}
+                    RPK_CERTIFICATE: ${{ secrets.RPK_CERTIFICATE }}
+                  run: |
+                    npm install --no-audit --no-fund --registry=https://registry.npmjs.org
+                    mkdir -p sign/release
+                    if [ -n "$RPK_PRIVATE_KEY" ] && [ -n "$RPK_CERTIFICATE" ]; then
+                      printf '%s\n' "$RPK_PRIVATE_KEY" > sign/release/private.pem
+                      printf '%s\n' "$RPK_CERTIFICATE" > sign/release/certificate.pem
+                    else
+                      echo "::notice::RPK secrets not set; generating ephemeral self-signed release certificate"
+                      openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+                        -subj "/CN=hrv.o65m.local/O=HRVWatch/C=CN" \
+                        -keyout sign/release/private.pem \
+                        -out sign/release/certificate.pem
+                    fi
+          
+                - name: Build release RPK
+                  if: steps.hrv.outputs.reused != 'true'
+                  working-directory: hrv_quickapp
+                  run: |
+                    npm run release
+                    ls -lh dist/*.rpk
+          
+                - name: Upload RPK artifact
+                  uses: actions/upload-artifact@v6
+                  with:
+                    name: hrv-quickapp-rpk
+                    path: hrv_quickapp/dist/*.rpk
+                    if-no-files-found: error
+          
+            build-store-rpk:
+              name: Test & Build Canopus Store QuickApp (.rpk)
+              runs-on: ubuntu-latest
+              permissions:
+                contents: read
+              steps:
+                - name: Checkout repository
+                  uses: actions/checkout@v5
+          
+                - name: Setup Node.js 20
+                  uses: actions/setup-node@v6
+                  with:
+                    node-version: "20"
+          
+                - name: Test QuickApp notification delivery
+                  run: node --test scripts/test_notify_client.mjs scripts/test_island_lifecycle.mjs
+          
+                - name: Run unit tests (SHA-256 & store manifest/fallback logic)
+                  working-directory: canopus_store
+                  run: npm test
+          
+                - name: Install aiot-toolkit & prepare signing keys
+                  working-directory: canopus_store
+                  env:
+                    RPK_PRIVATE_KEY: ${{ secrets.RPK_PRIVATE_KEY }}
+                    RPK_CERTIFICATE: ${{ secrets.RPK_CERTIFICATE }}
+                  run: |
+                    npm install --no-audit --no-fund --registry=https://registry.npmjs.org
+                    mkdir -p sign/release
+                    if [ -n "$RPK_PRIVATE_KEY" ] && [ -n "$RPK_CERTIFICATE" ]; then
+                      printf '%s\n' "$RPK_PRIVATE_KEY" > sign/release/private.pem
+                      printf '%s\n' "$RPK_CERTIFICATE" > sign/release/certificate.pem
+                    else
+                      echo "::notice::RPK secrets not set; generating ephemeral self-signed release certificate"
+                      openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+                        -subj "/CN=store.canopus.local/O=CanopusStore/C=CN" \
+                        -keyout sign/release/private.pem \
+                        -out sign/release/certificate.pem
+                    fi
+          
+                - name: Build release RPK
+                  working-directory: canopus_store
+                  run: |
+                    npm run release
+                    ls -lh dist/*.rpk
+          
+                - name: Upload Canopus Store RPK artifact
+                  uses: actions/upload-artifact@v6
+                  with:
+                    name: canopus-store-rpk
+                    path: canopus_store/dist/*.rpk
+                    if-no-files-found: error
+          
+            build-debug-rpk:
+              name: Test & Build Debug Bridge QuickApp (.rpk)
+              runs-on: ubuntu-latest
+              permissions:
+                contents: read
+              steps:
+                - name: Checkout repository
+                  uses: actions/checkout@v5
+          
+                - name: Setup Node.js 20
+                  uses: actions/setup-node@v6
+                  with:
+                    node-version: "20"
+          
+                - name: Run unit tests (Debug Bridge bundle & base64 helpers)
+                  working-directory: debug_quickapp
+                  run: npm test
+          
+                - name: Install aiot-toolkit & prepare signing keys
+                  working-directory: debug_quickapp
+                  env:
+                    RPK_PRIVATE_KEY: ${{ secrets.RPK_PRIVATE_KEY }}
+                    RPK_CERTIFICATE: ${{ secrets.RPK_CERTIFICATE }}
+                  run: |
+                    npm install --no-audit --no-fund --registry=https://registry.npmjs.org
+                    mkdir -p sign/release
+                    if [ -n "$RPK_PRIVATE_KEY" ] && [ -n "$RPK_CERTIFICATE" ]; then
+                      printf '%s\n' "$RPK_PRIVATE_KEY" > sign/release/private.pem
+                      printf '%s\n' "$RPK_CERTIFICATE" > sign/release/certificate.pem
+                    else
+                      echo "::notice::RPK secrets not set; generating ephemeral self-signed release certificate"
+                      openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+                        -subj "/CN=dbg.o65m.local/O=DebugBridge/C=CN" \
+                        -keyout sign/release/private.pem \
+                        -out sign/release/certificate.pem
+                    fi
+          
+                - name: Build release RPK
+                  working-directory: debug_quickapp
+                  run: |
+                    npm run release
+                    ls -lh dist/*.rpk
+          
+                - name: Upload Debug Bridge RPK artifact
+                  uses: actions/upload-artifact@v6
+                  with:
+                    name: debug-quickapp-rpk
+                    path: debug_quickapp/dist/*.rpk
+                    if-no-files-found: error
+          
+            build-canopus-module:
+              name: Build Canopus Modules (.canopus)
+              runs-on: ubuntu-latest
+              permissions:
+                contents: read
+              steps:
+                - name: Checkout repository
+                  uses: actions/checkout@v5
+          
+                - name: Checkout Canopus SDK & CLI (feat/o65m)
+                  uses: actions/checkout@v5
+                  with:
+                    repository: xxvinciaxx/Canopus
+                    ref: feat/o65m
+                    path: _canopus
+          
+                - name: Install Rust toolchain
+                  uses: dtolnay/rust-toolchain@stable
+                  with:
+                    targets: thumbv8m.main-none-eabi
+          
+                - name: Cache Canopus CLI cargo build
+                  uses: actions/cache@v5
+                  with:
+                    path: |
+                      ~/.cargo/registry
+                      ~/.cargo/git
+                      _canopus/target
+                    key: ${{ runner.os }}-canopus-cli-${{ hashFiles('_canopus/Cargo.lock') }}
+                    restore-keys: |
+                      ${{ runner.os }}-canopus-cli-
+          
+                - name: Install LLVM toolchain (clang, ld.lld, llvm-ar)
+                  run: |
+                    sudo apt-get update
+                    sudo apt-get install -y --no-install-recommends clang lld llvm
+          
+                - name: Build canopus-cli, Canopus Supervisor & Canopus modules
+                  run: |
+                    cargo build --release --manifest-path _canopus/Cargo.toml -p canopus-cli
+                    export CANOPUS_ROOT="$PWD/_canopus"
+                    CANOPUS_BIN="$PWD/_canopus/target/release/canopus"
+                    "$CANOPUS_BIN" doctor
+                    mkdir -p _canopus/target/debug out_canopus_supervisor out_canopus
+                    ln -sf "$CANOPUS_BIN" _canopus/target/debug/canopus
+                    (cd _canopus && CANOPUS_TARGET=redmi-watch-5-esim-3.110.078 sh scripts/build_canopus_supervisor.sh)
+                    cp _canopus/watchfaces/canopus-installer/build/redmi-watch-5-esim-3.110.078/canopus_supervisor.elf out_canopus_supervisor/canopus_supervisor.elf
+                    cp _canopus/watchfaces/canopus-installer-prod/redmi-watch-5-esim/canopus_i18n.bin out_canopus_supervisor/canopus_i18n.bin
+                    ls -lh out_canopus_supervisor/
+                    VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/cpu-freq-o65m/Canopus.toml", "rb"))["module"]["version"])')
+                    "$CANOPUS_BIN" build --manifest canopus/modules/cpu-freq-o65m/Canopus.toml
+                    "$CANOPUS_BIN" package --manifest canopus/modules/cpu-freq-o65m/Canopus.toml \
+                      --output "out_canopus/cpu_freq-${VER}.canopus"
+                    cp canopus/modules/video-player-o65m/symbols/*.json _canopus/targets/redmi-watch-5-esim-3.110.078/symbols/
+                    VIDEO_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/video-player-o65m/Canopus.toml", "rb"))["module"]["version"])')
+                    "$CANOPUS_BIN" build --manifest canopus/modules/video-player-o65m/Canopus.toml
+                    "$CANOPUS_BIN" package --manifest canopus/modules/video-player-o65m/Canopus.toml \
+                      --output "out_canopus/video_player-${VIDEO_VER}.canopus"
+                    SCROLL_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/scrollbar-o65m/Canopus.toml", "rb"))["module"]["version"])')
+                    "$CANOPUS_BIN" build --manifest canopus/modules/scrollbar-o65m/Canopus.toml
+                    "$CANOPUS_BIN" package --manifest canopus/modules/scrollbar-o65m/Canopus.toml \
+                      --output "out_canopus/scrollbar-${SCROLL_VER}.canopus"
+                    REC_EXPORT_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/rec-export-o65m/Canopus.toml", "rb"))["module"]["version"])')
+                    "$CANOPUS_BIN" build --manifest canopus/modules/rec-export-o65m/Canopus.toml
+                    "$CANOPUS_BIN" package --manifest canopus/modules/rec-export-o65m/Canopus.toml \
+                      --output "out_canopus/rec_export-${REC_EXPORT_VER}.canopus"
+                    # Unified core module replacing standalone frosted_glass / motion_vg / notify_bridge
+                    cp canopus/modules/o65m-core-o65m/symbols/*.json _canopus/targets/redmi-watch-5-esim-3.110.078/symbols/
+                    O65M_CORE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/o65m-core-o65m/Canopus.toml", "rb"))["module"]["version"])')
+                    CANOPUS_WERROR=1 "$CANOPUS_BIN" build --manifest canopus/modules/o65m-core-o65m/Canopus.toml
+                    "$CANOPUS_BIN" package --manifest canopus/modules/o65m-core-o65m/Canopus.toml \
+                      --output "out_canopus/o65m_core-${O65M_CORE_VER}.canopus"
+                    "$CANOPUS_BIN" package verify "out_canopus/o65m_core-${O65M_CORE_VER}.canopus"
+                    SLEEP_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/sleep-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
+                    "$CANOPUS_BIN" build --manifest canopus/modules/sleep-h4-o65m/Canopus.toml
+                    "$CANOPUS_BIN" package --manifest canopus/modules/sleep-h4-o65m/Canopus.toml \
+                      --output "out_canopus/sleep_h4-${SLEEP_H4_VER}.canopus"
+                    ASTROLINK_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/astrolink-o65m/Canopus.toml", "rb"))["module"]["version"])')
+                    python3 - << 'PY'
+          import pathlib, re, struct, subprocess
+          out = subprocess.check_output(["rustc", "-vV"], text=True)
+          m = re.search(r"commit-hash:\s*([0-9a-f]+)", out)
+          extra = set()
+          if m:
+              h = f"/rustc/{m.group(1)}/library/".encode()
+              for i in range(len(h) - 3):
+                  w = struct.unpack_from("<I", h, i)[0]
+                  if 0x605C0000 <= w < 0x61AB6000:
+                      extra.add(f"0x{w:08x}")
+          p = pathlib.Path("canopus/modules/astrolink-o65m/Canopus.toml")
+          s = p.read_text()
+          existing = set(re.findall(r"0x[0-9a-fA-F]{8}", s))
+          merged = sorted(existing | extra)
+          s = re.sub(r"allowed_constants = \[[^\]]*\]", "allowed_constants = [" + ", ".join(f'"{x}"' for x in merged) + "]", s)
+          p.write_text(s)
           PY
-          ls -lh out/*.wasm
-
-      - name: Download freshly built Canopus Supervisor & i18n pack
-        uses: actions/download-artifact@v5
-        with:
-          name: canopus-supervisor
-          path: out_canopus_supervisor
-
-      - name: Patch & repack 2 HyperOS 4 base firmware variants in parallel + cycling watchface
-        run: |
-          RPK_FILE=$(ls in_rpk/*.rpk | head -n 1)
-          tools/o65m-pack/target/release/o65m-pack build-all \
-            3.110.078.zip \
-            -o out \
-            --rpk "$RPK_FILE" \
-            --hrv-daemon out/hrv_daemon.wasm \
-            --canopus-supervisor out_canopus_supervisor/canopus_supervisor.elf \
-            --canopus-icon canopus/manager_icon.bin \
-            --canopus-i18n out_canopus_supervisor/canopus_i18n.bin \
-            --canopus-init out/cpc_boot_init.wasm \
-            --store-bridge out/canopus_store_bridge.wasm
-          python3 scripts/patch_watchface_cycling_hr.py \
-            --from-firmware 3.110.078.zip \
-            --new-id 120917345996 \
-            --output out/vital_flow_cycling_hr_120917345996.bin
-
-      - name: Cache HyperOS 4 grasslte mcu_res_ota.zip
-        uses: actions/cache@v5
-        with:
-          path: .cache/hyperos4_mcu
-          key: hyperos4-grasslte-mcu-OS4.0.196.0.VOFAECNXM
-
-      - name: Cache HyperOS 4 q65 firmware (Redmi Watch 7 4.100.125)
-        uses: actions/cache@v5
-        with:
-          path: .cache/hyperos4_q65
-          key: hyperos4-q65-4.100.125
-
-      - name: Build HyperOS 4 hybrid firmwares (os4, os4_private)
-        env:
-          HYPEROS4_URL: ${{ inputs.hyperos4_url }}
-          Q65_URL: ${{ inputs.q65_url }}
-        run: |
-          python3 -m pip install --quiet pillow
-          python3 -m unittest scripts.test_hrv_open_export scripts.test_build_canopus_store_manifest scripts.test_h4_frontend scripts.test_svg2vmot scripts.test_build_docs_site scripts.test_generate_release_notes scripts.test_stage_pages_ota scripts.test_build_incremental_ota scripts.test_release_ota scripts.test_reuse_hrv_rpk -v
-          EXTRA_ARGS=()
-          if [ -n "$HYPEROS4_URL" ]; then
-            EXTRA_ARGS+=(--grasslte-url "$HYPEROS4_URL")
-          fi
-          if [ -n "$Q65_URL" ]; then
-            EXTRA_ARGS+=(--q65-url "$Q65_URL")
-          fi
-          # 1) Primary public daily driver (stock CPU frequency, no debug hook, 255KB FT cache,
-          #    built-in consolidated OS 4 breath.res + 829 uncompressed widget/hot-UI assets)
-          python3 scripts/build_hybrid_private.py \
-            --private-zip out/3.110.078_o65m_os4-base.zip \
-            --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
-            --q65 .cache/hyperos4_q65/q65_fw.bin \
-            --output out/3.110.078_o65m_os4.zip \
-            --uncompress-widgets \
-            "${EXTRA_ARGS[@]}"
-          # 2) Power-user / geek full-featured build (HR broadcast, debug boot hook; CPU boost migrated to standalone cpu_freq module,
-          #    8ms touch poll, 255KB FT cache, tileview opa skip, telemetry removal + 829 uncompressed assets)
-          python3 scripts/build_hybrid_private.py \
-            --private-zip out/3.110.078_o65m_os4_private-base.zip \
-            --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
-            --q65 .cache/hyperos4_q65/q65_fw.bin \
-            --output out/3.110.078_o65m_os4_private.zip \
-            --uncompress-widgets \
-            "${EXTRA_ARGS[@]}"
-          rm -f out/3.110.078_o65m_os4-base.zip out/3.110.078_o65m_os4_private-base.zip
-          ls -lh out/
-
-      - name: Build one incremental OTA per variant against its own published base
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          FW_TAG="${TAG:-dev-${GITHUB_SHA::7}}"
-          python3 -m scripts.release_ota \
-            --tag "${TAG:-}" \
-            --fw-tag "$FW_TAG" \
-            --o65m-pack tools/o65m-pack/target/release/o65m-pack \
-            --stock 3.110.078.zip --out out --report ota_resources.json
-          ls -lh out/3.110.078_o65m_os4*.zip
-
-      - name: Upload firmware & watchface artifact (non-release runs, uncompressed STORE)
-        if: env.TAG == ''
-        uses: actions/upload-artifact@v6
-        with:
-          name: firmware-and-watchface
-          path: out/*
-          compression-level: 0
-          retention-days: 7
-          if-no-files-found: error
-
-      - name: Stage in-place firmware, watchface & HRV RPK for release
-        if: env.TAG != ''
-        run: |
-          mkdir -p release_assets
-          mv out/* release_assets/
-          cp in_rpk/*.rpk release_assets/
-
-      - name: Download Canopus Store RPK artifact
-        if: env.TAG != ''
-        uses: actions/download-artifact@v7
-        with:
-          name: canopus-store-rpk
-          path: release_assets
-
-      - name: Download Debug Bridge RPK artifact
-        if: env.TAG != ''
-        uses: actions/download-artifact@v7
-        with:
-          name: debug-quickapp-rpk
-          path: release_assets
-
-      - name: Download Canopus module artifact
-        if: env.TAG != ''
-        uses: actions/download-artifact@v7
-        with:
-          name: canopus-modules
-          path: release_assets
-
-      - name: Bundle dev runtime archive & verify Canopus modules
-        if: env.TAG != ''
-        run: |
-          python3 - << 'PY'
-          from pathlib import Path
-          import zipfile
-
-          bundle_files = [
-              (Path("release_assets/hrv_daemon.wasm"), "hrv_daemon.wasm"),
-              (Path("release_assets/cpc_boot_init.wasm"), "cpc_boot_init.wasm"),
-              (Path("release_assets/canopus_store_bridge.wasm"), "canopus_store_bridge.wasm"),
-              (Path("release_assets/debug_agent.wasm"), "debug_agent.wasm"),
-              (Path("out_canopus_supervisor/canopus_supervisor.elf"), "canopus_supervisor.elf"),
-              (Path("canopus/manager_icon.bin"), "manager_icon.bin"),
-              (Path("out_canopus_supervisor/canopus_i18n.bin"), "canopus_i18n.bin"),
-              (Path("debug_bridge/boot.sh.example"), "boot.sh.example"),
-          ]
-          for src, _ in bundle_files:
-              if not src.is_file():
-                  raise FileNotFoundError(f"Missing dev runtime asset: {src}")
-          out_zip = Path("release_assets/o65m_dev_runtime.zip")
-          with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-              for src, arcname in bundle_files:
-                  zf.write(src, arcname=arcname)
-          # Remove the 4 loose WASM files from top-level release_assets/ (bundled into o65m_dev_runtime.zip)
-          for src, _ in bundle_files[:4]:
-              src.unlink()
-          print(f"Bundled {len(bundle_files)} dev runtime files into {out_zip} ({out_zip.stat().st_size} bytes)")
-          PY
-          CPU_FREQ_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/cpu-freq-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          test -f "release_assets/cpu_freq-${CPU_FREQ_VER}.canopus"
-          VIDEO_PLAYER_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/video-player-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          test -f "release_assets/video_player-${VIDEO_PLAYER_VER}.canopus"
-          SCROLLBAR_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/scrollbar-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          test -f "release_assets/scrollbar-${SCROLLBAR_VER}.canopus"
-          REC_EXPORT_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/rec-export-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          test -f "release_assets/rec_export-${REC_EXPORT_VER}.canopus"
-          O65M_CORE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/o65m-core-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          test -f "release_assets/o65m_core-${O65M_CORE_VER}.canopus"
-          SLEEP_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/sleep-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          test -f "release_assets/sleep_h4-${SLEEP_H4_VER}.canopus"
-
-      - name: Build Canopus Store manifest & Cloudflare Pages bundle
-        if: env.TAG != ''
-        env:
-          PAGES_BASE_URL: ${{ vars.CANOPUS_PAGES_URL || 'https://canopus-store-o65m.pages.dev' }}
-        run: |
-          python3 scripts/build_canopus_store_manifest.py \
-            --repo-root . \
-            --modules-dir release_assets \
-            --release-tag "$TAG" \
-            --github-repo "${GITHUB_REPOSITORY}" \
-            --pages-base-url "$PAGES_BASE_URL" \
-            --github-manifest release_assets/canopus_manifest.json \
-            --pages-dir pages_dist
-          python3 scripts/build_docs_site.py \
-            --repo-root . \
-            --out-dir pages_dist \
-            --github-repo "${GITHUB_REPOSITORY}" \
-            --version "$TAG"
-          python3 scripts/stage_pages_ota.py \
-            --resource-report ota_resources.json \
-            --ota-dir release_assets \
-            --pages-dir pages_dist \
-            --release-tag "$TAG" \
-            --github-repo "${GITHUB_REPOSITORY}" \
-            --pages-base-url "$PAGES_BASE_URL"
-          ls -lh pages_dist/ pages_dist/user/ pages_dist/dev/ pages_dist/ota/
-
-      - name: Check Cloudflare Pages credentials
-        if: env.TAG != ''
-        id: cf_check
-        env:
-          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [ -n "$CF_TOKEN" ] && [ -n "$CF_ACCOUNT" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Cloudflare Pages secrets not set; skipping Pages deploy (GitHub Releases fallback remains active)"
-          fi
-
-      - name: Deploy static module catalog to Cloudflare Pages
-        if: steps.cf_check.outputs.ready == 'true'
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy pages_dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT || 'canopus-store-o65m' }} --branch=main
-
-      - name: Compute SHA-256 checksums
-        if: env.TAG != ''
-        working-directory: release_assets
-        run: |
-          sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - name: Create or update GitHub Release
-        if: env.TAG != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          python3 scripts/generate_release_notes.py --tag "$TAG" --ota-manifest pages_dist/ota/manifest.json --output release_notes.md
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release_assets/* --clobber
-            gh release edit "$TAG" -F release_notes.md
-          else
-            gh release create "$TAG" release_assets/* --target "$GITHUB_SHA" --title "$TAG" -F release_notes.md
-          fi
-
-  build-rpk:
-    name: Test & Build HRV QuickApp (.rpk)
-    runs-on: ubuntu-latest
-    outputs:
-      release_tag: ${{ steps.release.outputs.tag }}
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Resolve firmware tag independently of the HRV app version
-        id: release
-        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.publish_release == true
-        env:
-          REQUESTED_TAG: ${{ inputs.release_tag }}
-        run: |
-          TAG="$REQUESTED_TAG"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAG="$GITHUB_REF_NAME"; fi
-          if [[ ! "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+([-+.][A-Za-z0-9.-]+)?$ ]]; then
-            echo "::error::Set release_tag to a firmware tag such as v1.6.3 or dispatch from that tag"
-            exit 1
-          fi
-          if git show-ref --verify --quiet "refs/tags/$TAG" && [[ "$(git rev-list -1 "refs/tags/$TAG")" != "$(git rev-parse HEAD)" ]]; then
-            echo "::error::Refusing to replace a release built from another commit"
-            exit 1
-          fi
-          git check-ref-format "refs/tags/$TAG"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v6
-        with:
-          node-version: "20"
-
-      - name: Run unit tests (DSP & sleep scheduler)
-        working-directory: hrv_quickapp
-        run: npm test
-
-      - name: Reuse the signed HRV release if app inputs match
-        id: hrv
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.release.outputs.tag }}
-        run: python3 -m scripts.reuse_hrv_rpk --tag "$TAG"
-
-      - name: Install aiot-toolkit & prepare signing keys
-        if: steps.hrv.outputs.reused != 'true'
-        working-directory: hrv_quickapp
-        env:
-          RPK_PRIVATE_KEY: ${{ secrets.RPK_PRIVATE_KEY }}
-          RPK_CERTIFICATE: ${{ secrets.RPK_CERTIFICATE }}
-        run: |
-          npm install --no-audit --no-fund --registry=https://registry.npmjs.org
-          mkdir -p sign/release
-          if [ -n "$RPK_PRIVATE_KEY" ] && [ -n "$RPK_CERTIFICATE" ]; then
-            printf '%s\n' "$RPK_PRIVATE_KEY" > sign/release/private.pem
-            printf '%s\n' "$RPK_CERTIFICATE" > sign/release/certificate.pem
-          else
-            echo "::notice::RPK secrets not set; generating ephemeral self-signed release certificate"
-            openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-              -subj "/CN=hrv.o65m.local/O=HRVWatch/C=CN" \
-              -keyout sign/release/private.pem \
-              -out sign/release/certificate.pem
-          fi
-
-      - name: Build release RPK
-        if: steps.hrv.outputs.reused != 'true'
-        working-directory: hrv_quickapp
-        run: |
-          npm run release
-          ls -lh dist/*.rpk
-
-      - name: Upload RPK artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: hrv-quickapp-rpk
-          path: hrv_quickapp/dist/*.rpk
-          if-no-files-found: error
-
-  build-store-rpk:
-    name: Test & Build Canopus Store QuickApp (.rpk)
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v6
-        with:
-          node-version: "20"
-
-      - name: Test QuickApp notification delivery
-        run: node --test scripts/test_notify_client.mjs scripts/test_island_lifecycle.mjs
-
-      - name: Run unit tests (SHA-256 & store manifest/fallback logic)
-        working-directory: canopus_store
-        run: npm test
-
-      - name: Install aiot-toolkit & prepare signing keys
-        working-directory: canopus_store
-        env:
-          RPK_PRIVATE_KEY: ${{ secrets.RPK_PRIVATE_KEY }}
-          RPK_CERTIFICATE: ${{ secrets.RPK_CERTIFICATE }}
-        run: |
-          npm install --no-audit --no-fund --registry=https://registry.npmjs.org
-          mkdir -p sign/release
-          if [ -n "$RPK_PRIVATE_KEY" ] && [ -n "$RPK_CERTIFICATE" ]; then
-            printf '%s\n' "$RPK_PRIVATE_KEY" > sign/release/private.pem
-            printf '%s\n' "$RPK_CERTIFICATE" > sign/release/certificate.pem
-          else
-            echo "::notice::RPK secrets not set; generating ephemeral self-signed release certificate"
-            openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-              -subj "/CN=store.canopus.local/O=CanopusStore/C=CN" \
-              -keyout sign/release/private.pem \
-              -out sign/release/certificate.pem
-          fi
-
-      - name: Build release RPK
-        working-directory: canopus_store
-        run: |
-          npm run release
-          ls -lh dist/*.rpk
-
-      - name: Upload Canopus Store RPK artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: canopus-store-rpk
-          path: canopus_store/dist/*.rpk
-          if-no-files-found: error
-
-  build-debug-rpk:
-    name: Test & Build Debug Bridge QuickApp (.rpk)
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v6
-        with:
-          node-version: "20"
-
-      - name: Run unit tests (Debug Bridge bundle & base64 helpers)
-        working-directory: debug_quickapp
-        run: npm test
-
-      - name: Install aiot-toolkit & prepare signing keys
-        working-directory: debug_quickapp
-        env:
-          RPK_PRIVATE_KEY: ${{ secrets.RPK_PRIVATE_KEY }}
-          RPK_CERTIFICATE: ${{ secrets.RPK_CERTIFICATE }}
-        run: |
-          npm install --no-audit --no-fund --registry=https://registry.npmjs.org
-          mkdir -p sign/release
-          if [ -n "$RPK_PRIVATE_KEY" ] && [ -n "$RPK_CERTIFICATE" ]; then
-            printf '%s\n' "$RPK_PRIVATE_KEY" > sign/release/private.pem
-            printf '%s\n' "$RPK_CERTIFICATE" > sign/release/certificate.pem
-          else
-            echo "::notice::RPK secrets not set; generating ephemeral self-signed release certificate"
-            openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-              -subj "/CN=dbg.o65m.local/O=DebugBridge/C=CN" \
-              -keyout sign/release/private.pem \
-              -out sign/release/certificate.pem
-          fi
-
-      - name: Build release RPK
-        working-directory: debug_quickapp
-        run: |
-          npm run release
-          ls -lh dist/*.rpk
-
-      - name: Upload Debug Bridge RPK artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: debug-quickapp-rpk
-          path: debug_quickapp/dist/*.rpk
-          if-no-files-found: error
-
-  build-canopus-module:
-    name: Build Canopus Modules (.canopus)
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Checkout Canopus SDK & CLI (feat/o65m)
-        uses: actions/checkout@v5
-        with:
-          repository: xxvinciaxx/Canopus
-          ref: feat/o65m
-          path: _canopus
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: thumbv8m.main-none-eabi
-
-      - name: Cache Canopus CLI cargo build
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            _canopus/target
-          key: ${{ runner.os }}-canopus-cli-${{ hashFiles('_canopus/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-canopus-cli-
-
-      - name: Install LLVM toolchain (clang, ld.lld, llvm-ar)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld llvm
-
-      - name: Build canopus-cli, Canopus Supervisor & Canopus modules
-        run: |
-          cargo build --release --manifest-path _canopus/Cargo.toml -p canopus-cli
-          export CANOPUS_ROOT="$PWD/_canopus"
-          CANOPUS_BIN="$PWD/_canopus/target/release/canopus"
-          "$CANOPUS_BIN" doctor
-          mkdir -p _canopus/target/debug out_canopus_supervisor out_canopus
-          ln -sf "$CANOPUS_BIN" _canopus/target/debug/canopus
-          (cd _canopus && CANOPUS_TARGET=redmi-watch-5-esim-3.110.078 sh scripts/build_canopus_supervisor.sh)
-          cp _canopus/watchfaces/canopus-installer/build/redmi-watch-5-esim-3.110.078/canopus_supervisor.elf out_canopus_supervisor/canopus_supervisor.elf
-          cp _canopus/watchfaces/canopus-installer-prod/redmi-watch-5-esim/canopus_i18n.bin out_canopus_supervisor/canopus_i18n.bin
-          ls -lh out_canopus_supervisor/
-          VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/cpu-freq-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          "$CANOPUS_BIN" build --manifest canopus/modules/cpu-freq-o65m/Canopus.toml
-          "$CANOPUS_BIN" package --manifest canopus/modules/cpu-freq-o65m/Canopus.toml \
-            --output "out_canopus/cpu_freq-${VER}.canopus"
-          cp canopus/modules/video-player-o65m/symbols/*.json _canopus/targets/redmi-watch-5-esim-3.110.078/symbols/
-          VIDEO_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/video-player-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          "$CANOPUS_BIN" build --manifest canopus/modules/video-player-o65m/Canopus.toml
-          "$CANOPUS_BIN" package --manifest canopus/modules/video-player-o65m/Canopus.toml \
-            --output "out_canopus/video_player-${VIDEO_VER}.canopus"
-          SCROLL_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/scrollbar-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          "$CANOPUS_BIN" build --manifest canopus/modules/scrollbar-o65m/Canopus.toml
-          "$CANOPUS_BIN" package --manifest canopus/modules/scrollbar-o65m/Canopus.toml \
-            --output "out_canopus/scrollbar-${SCROLL_VER}.canopus"
-          REC_EXPORT_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/rec-export-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          "$CANOPUS_BIN" build --manifest canopus/modules/rec-export-o65m/Canopus.toml
-          "$CANOPUS_BIN" package --manifest canopus/modules/rec-export-o65m/Canopus.toml \
-            --output "out_canopus/rec_export-${REC_EXPORT_VER}.canopus"
-          # Unified core module replacing standalone frosted_glass / motion_vg / notify_bridge
-          cp canopus/modules/o65m-core-o65m/symbols/*.json _canopus/targets/redmi-watch-5-esim-3.110.078/symbols/
-          O65M_CORE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/o65m-core-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          CANOPUS_WERROR=1 "$CANOPUS_BIN" build --manifest canopus/modules/o65m-core-o65m/Canopus.toml
-          "$CANOPUS_BIN" package --manifest canopus/modules/o65m-core-o65m/Canopus.toml \
-            --output "out_canopus/o65m_core-${O65M_CORE_VER}.canopus"
-          "$CANOPUS_BIN" package verify "out_canopus/o65m_core-${O65M_CORE_VER}.canopus"
-          SLEEP_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/sleep-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          "$CANOPUS_BIN" build --manifest canopus/modules/sleep-h4-o65m/Canopus.toml
-          "$CANOPUS_BIN" package --manifest canopus/modules/sleep-h4-o65m/Canopus.toml \
-            --output "out_canopus/sleep_h4-${SLEEP_H4_VER}.canopus"
-          ASTROLINK_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/astrolink-o65m/Canopus.toml", "rb"))["module"]["version"])')
-          python3 - << 'PY'
-import pathlib, re, struct, subprocess
-out = subprocess.check_output(["rustc", "-vV"], text=True)
-m = re.search(r"commit-hash:\s*([0-9a-f]+)", out)
-extra = set()
-if m:
-    h = f"/rustc/{m.group(1)}/library/".encode()
-    for i in range(len(h) - 3):
-        w = struct.unpack_from("<I", h, i)[0]
-        if 0x605C0000 <= w < 0x61AB6000:
-            extra.add(f"0x{w:08x}")
-p = pathlib.Path("canopus/modules/astrolink-o65m/Canopus.toml")
-s = p.read_text()
-existing = set(re.findall(r"0x[0-9a-fA-F]{8}", s))
-merged = sorted(existing | extra)
-s = re.sub(r"allowed_constants = \[[^\]]*\]", "allowed_constants = [" + ", ".join(f'"{x}"' for x in merged) + "]", s)
-p.write_text(s)
-PY
           "$CANOPUS_BIN" build --manifest canopus/modules/astrolink-o65m/Canopus.toml --target redmi-watch-5-esim-3.110.078
           "$CANOPUS_BIN" package --manifest canopus/modules/astrolink-o65m/Canopus.toml \
             --output "out_canopus/astrolink-${ASTROLINK_VER}.canopus"
