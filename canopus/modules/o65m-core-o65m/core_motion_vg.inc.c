@@ -916,6 +916,11 @@ static int32_t mvg_round_i32(float v)
     return (v >= 0.0f) ? (int32_t)(v + 0.5f) : (int32_t)(v - 0.5f);
 }
 
+static void mvg_render_pill_blur_rounded(uint8_t *dst, uint32_t dst_stride,
+                                         const uint8_t *src_108x128,
+                                         int32_t inner_x, int32_t inner_y,
+                                         uint32_t bw, uint32_t bh, uint32_t ir);
+
 static void mvg_island_apply_layout(int32_t w, int32_t h, int32_t y)
 {
     int32_t iw, ih, r;
