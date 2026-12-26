@@ -95,6 +95,18 @@ MODULE_DISPLAY_META: dict[str, dict[str, object]] = {
         "requires_uiboost": False,
         "order": 96,
     },
+    "audio_probe": {
+        "title": "纯音频扬声器探针（测试用）",
+        "description": "【测试用】直调 mediad 纯音频管线（Music / InMedia1），内置 440Hz 2秒测试 WAV 生成器，用于实机验证扬声器发声、硬浮点音量调节、暂停恢复与退出淡出。",
+        "requires_uiboost": False,
+        "order": 97,
+    },
+    "vib_player": {
+        "title": "VibMusic 本地播放器（测试用）",
+        "description": "【测试用】移植自 vibplayer 的 o65m 扬声器版：支持本地曲库、歌单、封面、LRC 歌词与手机插件导歌，通过 mediad 扬声器播放（兼容 VHAP 自动转 WAV 与原生 MP3/M4A/OGG/WAV）。",
+        "requires_uiboost": False,
+        "order": 98,
+    },
 }
 
 # Retired modules kept in-repo for archival reference only (never published to store).

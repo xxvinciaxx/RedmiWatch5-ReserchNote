@@ -300,6 +300,10 @@ jobs:
           test -f "release_assets/pressure_h4-${PRESSURE_H4_VER}.canopus"
           BREATH_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/breath-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/breath_h4-${BREATH_H4_VER}.canopus"
+          AUDIO_PROBE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/audio-probe-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          test -f "release_assets/audio_probe-${AUDIO_PROBE_VER}.canopus"
+          VIB_PLAYER_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/vib-player-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          test -f "release_assets/vib_player-${VIB_PLAYER_VER}.canopus"
 
       - name: Build Canopus Store manifest & Cloudflare Pages bundle
         if: env.TAG != ''

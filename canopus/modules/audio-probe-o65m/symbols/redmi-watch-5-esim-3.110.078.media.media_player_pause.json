@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "symbol_id": "redmi-watch-5-esim-3.110.078.media_player_pause",
+  "target_id": "redmi-watch-5-esim-3.110.078",
+  "name": "media_player_pause",
+  "kind": "function",
+  "instruction_set": "thumb",
+  "entry_address": "0x60d8f7ec",
+  "callable_address": "0x60d8f7ed",
+  "prototype": "int(void *)",
+  "calling_convention": "arm-aapcs",
+  "proof": {
+    "static": "recovered",
+    "device": "not_probed",
+    "evidence_ids": [
+      "EVID-STATIC-O65M-001"
+    ]
+  },
+  "policy": "restricted",
+  "status": "STATIC_RECOVERED",
+  "provenance": {
+    "firmware_sha256": "5854008a0df5e2d2a04e0dc1187403bcbf56c7b0254d6c5d589cbb311457f400",
+    "evidence_ids": [
+      "EVID-STATIC-O65M-001"
+    ],
+    "source": "Direct disassembly of unpacked o65m 3.110.078 vela_ap.bin (base 0x605C0000)."
+  },
+  "approval_state": "PENDING",
+  "notes": "Synchronous Vela media_player_pause(handle)."
+}

@@ -1,0 +1,18 @@
+schema = 1
+
+[module]
+id = "audio_probe"
+version = "1.0.0"
+version_code = 1
+kind = "target"
+language = "c"
+lifecycle = "removable"
+canopus_abi = "2"
+description = "Pure-audio media_player_* speaker probe for REDMI Watch 5 eSIM (o65m 3.110.078)"
+
+[build]
+sources = ["audio_probe.c"]
+allowed_constants = ["0x61772d69"]
+
+[targets]
+include = ["redmi-watch-5-esim-3.110.078"]

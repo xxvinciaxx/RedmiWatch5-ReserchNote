@@ -1,0 +1,22 @@
+schema = 1
+
+[module]
+id = "vib_player"
+version = "1.1.0"
+version_code = 26
+kind = "target"
+language = "rust"
+lifecycle = "resident-after-activation"
+canopus_abi = "2"
+description = "vibmusic (o65m speaker edition): local music player with lyrics & covers via mediad"
+
+[build]
+sources = ["crates/lyra-player-device/Cargo.toml"]
+allowed_constants = [
+  "0x61772d69",
+]
+
+[targets]
+include = [
+  "redmi-watch-5-esim-3.110.078",
+]
