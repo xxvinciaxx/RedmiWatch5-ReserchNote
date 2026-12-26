@@ -11,7 +11,7 @@ canopus_abi = "2"
 description = "vibmusic (o65m speaker edition): local music player with lyrics & covers via mediad"
 
 [build]
-sources = ["crates/lyra-player-device/Cargo.toml"]
+sources = ["vib_player-1.1.0.canopus"]
 allowed_constants = [
   "0x61772d69",
 ]
