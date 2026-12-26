@@ -54,21 +54,21 @@ class LiquidGlassControlCenterTests(unittest.TestCase):
         close_tile = render_liquid_glass_tile(mask, mode="close")
         self.assertEqual(close_tile.getpixel((0, 0))[3], 0)
         # Translucent interior lets blurred watchface show through
-        self.assertTrue(35 <= close_tile.getpixel((64, 20))[3] <= 75)
+        self.assertTrue(18 <= close_tile.getpixel((64, 20))[3] <= 42)
         # Bright Fresnel rim near top-left edge
-        self.assertGreater(close_tile.getpixel((20, 20))[3], 130)
+        self.assertGreater(close_tile.getpixel((20, 20))[3], 120)
         # Crisp opaque white center glyph
         self.assertEqual(close_tile.getpixel((64, 64)), (255, 255, 255, 255))
 
         open_tile = render_liquid_glass_tile(mask, mode="open")
         self.assertEqual(open_tile.getpixel((0, 0))[3], 0)
         open_bg = open_tile.getpixel((64, 20))
-        self.assertTrue(145 <= open_bg[3] <= 195)
+        self.assertTrue(95 <= open_bg[3] <= 135)
         self.assertGreater(open_bg[2], open_bg[0] + 150)  # vibrant blue
         self.assertEqual(open_tile.getpixel((64, 64)), (255, 255, 255, 255))
 
         forbid_tile = render_liquid_glass_tile(mask, mode="forbid")
-        self.assertTrue(20 <= forbid_tile.getpixel((64, 20))[3] <= 50)
+        self.assertTrue(12 <= forbid_tile.getpixel((64, 20))[3] <= 32)
         self.assertTrue(100 <= forbid_tile.getpixel((64, 64))[3] <= 155)
 
     def test_restyle_preserves_flags_and_skips_non_tiles(self) -> None:
@@ -95,8 +95,8 @@ class LiquidGlassControlCenterTests(unittest.TestCase):
 
         pil_close = decode_lvgl_v9_i8_to_pil(staged[h_close])
         pil_open = decode_lvgl_v9_i8_to_pil(staged[h_open])
-        self.assertTrue(35 <= pil_close.getpixel((64, 20))[3] <= 80)
-        self.assertTrue(145 <= pil_open.getpixel((64, 20))[3] <= 200)
+        self.assertTrue(18 <= pil_close.getpixel((64, 20))[3] <= 45)
+        self.assertTrue(95 <= pil_open.getpixel((64, 20))[3] <= 140)
         self.assertEqual(infer_tile_mode(h_open, pil_open), "open")
 
 

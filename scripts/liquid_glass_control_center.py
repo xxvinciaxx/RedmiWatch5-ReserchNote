@@ -233,44 +233,40 @@ def render_liquid_glass_tile(glyph_mask: list[list[float]], mode: str = "close")
 
             # Normalized radial position (0 at center, 1 at rim)
             r_norm = min(1.0, dist / radius)
-            # Directional light vector: top-left primary light (-135 deg) + opposite bottom-right glass bounce (+45 deg)
+            # Directional light vector: top-left primary light (-135 deg) + opposite bottom-right caustic bounce (+45 deg)
             angle = math.atan2(dy, dx)
             tl_align = 0.5 + 0.5 * math.cos(angle + 2.35619449)  # peak at -135 deg (top-left)
             br_align = 0.5 + 0.5 * math.cos(angle - 0.78539816)  # peak at +45 deg (bottom-right)
-            rim_dir = 0.58 * (tl_align ** 1.6) + 0.42 * (br_align ** 2.0)
+            rim_dir = 0.68 * (tl_align ** 2.2) + 0.32 * (br_align ** 2.6)
 
-            # 1.5px Fresnel specular glass rim right inside the outer edge
-            rim_dist = abs(dist - (radius - 1.1))
-            rim_band = max(0.0, 1.0 - rim_dist / 1.25)
+            # Razor-sharp ~1.0px optical Fresnel specular rim right inside the outer edge
+            rim_dist = abs(dist - (radius - 0.85))
+            rim_band = max(0.0, 1.0 - rim_dist / 0.98)
             rim_band = rim_band * rim_band * (3.0 - 2.0 * rim_band)  # smoothstep
 
-            # Subtle inner optical lens bevel (3.5px soft glow inside the rim)
-            inner_bevel = max(0.0, 1.0 - max(0.0, (radius - 1.5 - dist)) / 4.5) * (1.0 - rim_band)
-
             if mode == "open":
-                # Active Liquid Glass: smooth luminous translucent sapphire-blue glass + Fresnel rim
-                # Keep interior RGB constant so 256-color I8 quantization has zero diagonal banding.
-                body_r, body_g, body_b = 46.0, 136.0, 255.0
-                body_a = 158.0 + 16.0 * (r_norm ** 2.2) + 14.0 * inner_bevel
-                rim_a = rim_band * (125.0 + 105.0 * rim_dir)
-                rim_r, rim_g, rim_b = 242.0, 250.0, 255.0
+                # Active Liquid Glass v2: clean uniform sheer sapphire-blue glass + single crisp Fresnel rim
+                # (no inner bevel band so 256-color I8 quantization never creates a double-ring halo).
+                body_r, body_g, body_b = 34.0, 128.0, 255.0
+                body_a = 104.0 + 14.0 * (r_norm ** 3.0)
+                rim_a = rim_band * (68.0 + 158.0 * rim_dir)
+                rim_r, rim_g, rim_b = 232.0, 246.0, 255.0
                 glyph_rgb = (255.0, 255.0, 255.0)
                 glyph_a = 255.0
             elif mode == "forbid":
-                # Disabled Liquid Glass: dimmer frosted glass + muted icon
-                body_r, body_g, body_b = 228.0, 232.0, 242.0
-                body_a = 28.0 + 10.0 * (r_norm ** 2.2) + 6.0 * inner_bevel
-                rim_a = rim_band * (55.0 + 62.0 * rim_dir)
-                rim_r, rim_g, rim_b = 242.0, 246.0, 255.0
-                glyph_rgb = (232.0, 234.0, 240.0)
-                glyph_a = 118.0
+                # Disabled Liquid Glass v2: ultra-sheer smoked glass + muted icon
+                body_r, body_g, body_b = 196.0, 204.0, 220.0
+                body_a = 16.0 + 6.0 * (r_norm ** 3.0)
+                rim_a = rim_band * (26.0 + 66.0 * rim_dir)
+                rim_r, rim_g, rim_b = 238.0, 244.0, 255.0
+                glyph_rgb = (228.0, 232.0, 240.0)
+                glyph_a = 115.0
             else:
-                # Default / Off Liquid Glass: crystal-clean frosted translucent lens + Fresnel rim
-                # Constant cool optical white RGB avoids I8 palette banding while letting blurred
-                # watchface colors shine smoothly through every button.
-                body_r, body_g, body_b = 240.0, 242.0, 250.0
-                body_a = 44.0 + 16.0 * (r_norm ** 2.2) + 12.0 * inner_bevel
-                rim_a = rim_band * (92.0 + 120.0 * rim_dir)
+                # Default / Off Liquid Glass v2: silky-clean sheer crystal glass (alpha ~24..34)
+                # with a single razor-sharp directional Fresnel specular rim and zero inner ring.
+                body_r, body_g, body_b = 205.0, 214.0, 232.0
+                body_a = 24.0 + 10.0 * (r_norm ** 3.0)
+                rim_a = rim_band * (42.0 + 158.0 * rim_dir)
                 rim_r, rim_g, rim_b = 255.0, 255.0, 255.0
                 glyph_rgb = (255.0, 255.0, 255.0)
                 glyph_a = 255.0

@@ -6,6 +6,7 @@
 #define FG_MODULE_VERSION   "1.1.1"
 #define FG_NO_SYS_HOOK_PATH "/data/no_frosted_sys"
 #define FG_ENABLE_WIDGET_GLASS_PATH "/data/enable_widget_glass"
+#define FG_NO_CC_BLUR_PATH          "/data/no_cc_blur"
 #define FG_WIDGET_CORNER_R  14u /* scaled ~40px OS4 radius on 112x128 canvas */
 
 #ifndef CANOPUS_TARGET_ID
@@ -61,6 +62,24 @@
 #ifndef FW_LV_IMAGE_SET_SRC
 #define FW_LV_IMAGE_SET_SRC            0x60aa2655u
 #endif
+#ifndef FW_CC_CONT_PTR
+#define FW_CC_CONT_PTR                 0x61b86544u /* static lv_obj_t *cc_cont */
+#endif
+#ifndef FW_LV_SCREEN_ACTIVE
+#define FW_LV_SCREEN_ACTIVE            0x609b9159u /* lv_display_get_screen_active */
+#endif
+#ifndef FW_LV_OBJ_GET_SCREEN
+#define FW_LV_OBJ_GET_SCREEN           0x609b6955u /* lv_obj_get_screen */
+#endif
+#ifndef FW_LV_OBJ_GET_PARENT
+#define FW_LV_OBJ_GET_PARENT           0x609b6f09u /* lv_obj_get_parent */
+#endif
+#ifndef FW_LV_OBJ_MOVE_TO_INDEX
+#define FW_LV_OBJ_MOVE_TO_INDEX        0x609b66a5u /* lv_obj_move_to_index */
+#endif
+#ifndef FW_LV_IMAGE_SET_INNER_ALIGN
+#define FW_LV_IMAGE_SET_INNER_ALIGN    0x60aa2fb9u /* lv_image_set_inner_align */
+#endif
 #ifndef FW_LV_LABEL_CREATE
 #define FW_LV_LABEL_CREATE             0x60aa3509u
 #endif
@@ -84,6 +103,14 @@
 #define FG_LVBIN_SIZE                  ((uint32_t)sizeof(o65m_fg_lv_bin_hdr_t) + FG_CANVAS_PIXELS * 4u)
 #define FG_FRAME_CACHE_MS              150u
 #define FG_IPC_POLL_MS                 500u
+#define FG_CC_BG_W                     96u  /* 96*4 = 384 B (64B VG-Lite aligned) */
+#define FG_CC_BG_H                     112u /* matches 432:514 screen aspect ratio */
+#define FG_CC_BG_PIXELS                (FG_CC_BG_W * FG_CC_BG_H)
+#define FG_CC_BG_BYTES                 (FG_CC_BG_PIXELS * 4u)
+#define FG_CC_BG_BOOT_DELAY_MS         1000u
+#define FG_CC_BG_REFRESH_MS            4000u
+#define FG_EVENT_DELETE                0x23u
+#define FG_IMAGE_ALIGN_STRETCH         11u
 
 /* LVGL v9 constants */
 #define LV_FS_RES_OK                   0u
@@ -188,6 +215,11 @@ typedef void  (*fn_lv_obj_remove_style_all_t)(void *);
 typedef void  (*fn_lv_obj_invalidate_t)(void *);
 typedef void *(*fn_lv_image_create_t)(void *, const void *);
 typedef void  (*fn_lv_image_set_src_t)(void *, const void *);
+typedef void *(*fn_lv_screen_active_t)(void *);
+typedef void *(*fn_lv_obj_get_screen_t)(const void *);
+typedef void *(*fn_lv_obj_get_parent_t)(const void *);
+typedef void  (*fn_lv_obj_move_to_index_t)(void *, int32_t);
+typedef void  (*fn_lv_image_set_inner_align_t)(void *, uint32_t);
 typedef void *(*fn_lv_label_create_t)(void *, const void *);
 typedef void  (*fn_lv_label_set_text_t)(void *, const char *);
 typedef uint32_t (*fn_lv_event_get_code_t)(void *);
@@ -248,6 +280,21 @@ typedef struct {
     /* Live preview overlay */
     void                            *preview_root;
     fg_lv_image_dsc_t                preview_dsc;
+
+    /* Control Center pre-rendered watchface blur backdrop (ping-pong, zero malloc) */
+    uint32_t                         cc_blur_enabled;
+    void                            *cc_bg_img;
+    void                            *cc_bg_parent;
+    void                            *cc_bg_cont;
+    uint32_t                         cc_bg_attach_ms;
+    uint32_t                         cc_bg_last_ms;
+    uint32_t                         cc_bg_capture_count;
+    uint8_t                          cc_bg_slot;
+    uint8_t                          cc_bg_valid;
+    uint8_t                          cc_bg_in_delete;
+    uint8_t                          _pad_cc;
+    fg_lv_image_dsc_t                cc_bg_dsc[2];
+    uint8_t                          cc_bg_pixels[2][FG_CC_BG_BYTES] __attribute__((aligned(64)));
 
     /* Buffers (zero malloc, static BSS; 52B pad + 12B hdr = 64B aligned pixels) */
     struct {
@@ -1168,11 +1215,215 @@ static void fg_open_preview(void)
 }
 
 
+/* --------------------------------------------------------------------------
+ * Control Center Pre-Rendered Watchface Blur Backdrop
+ * Pre-captures & blurs the active Watchface into a static 96x112 ping-pong
+ * buffer while resting on the Watchface (cc_page->coords.x1 == -432, y1 == 0),
+ * attached behind Control Center's scroll container (index 0) so swiping into
+ * Control Center shows the blurred watchface at 60 FPS with 0 ms stall.
+ * -------------------------------------------------------------------------- */
+static int fg_ptr_valid(const void *p)
+{
+    uintptr_t a = (uintptr_t)p;
+    return (a >= (uintptr_t)0x10000000u && a < (uintptr_t)0xE0000000u);
+}
+
+static void fg_cc_bg_init_dsc(uint8_t slot)
+{
+    fg_lv_image_dsc_t *d = &g_fg.cc_bg_dsc[slot & 1u];
+    fg_zero(d, (uint32_t)sizeof(*d));
+    d->magic     = O65M_FG_LV_MAGIC;
+    d->cf        = O65M_FG_LV_CF_ARGB8888;
+    d->flags     = 0x0001u | 0x0002u; /* PREMULTIPLIED | MODIFIABLE */
+    d->w         = FG_CC_BG_W;
+    d->h         = FG_CC_BG_H;
+    d->stride    = FG_CC_BG_W * 4u;
+    d->data_size = FG_CC_BG_BYTES;
+    d->data      = g_fg.cc_bg_pixels[slot & 1u];
+}
+
+static void fg_on_cc_bg_delete(void *event)
+{
+    if (CALL_FW(fn_lv_event_get_code_t, FW_LV_EVENT_GET_CODE)(event) == FG_EVENT_DELETE) {
+        g_fg.cc_bg_img    = (void *)0;
+        g_fg.cc_bg_parent = (void *)0;
+        g_fg.cc_bg_cont   = (void *)0;
+    }
+}
+
+static void fg_cc_bg_detach(void)
+{
+    if (g_fg.cc_bg_img && !g_fg.cc_bg_in_delete) {
+        void *img = g_fg.cc_bg_img;
+        g_fg.cc_bg_in_delete = 1u;
+        g_fg.cc_bg_img       = (void *)0;
+        g_fg.cc_bg_parent    = (void *)0;
+        g_fg.cc_bg_cont      = (void *)0;
+        CALL_FW(fn_lv_obj_delete_t, FW_LV_OBJ_DELETE)(img);
+        g_fg.cc_bg_in_delete = 0u;
+    }
+}
+
+static uint32_t fg_cc_bg_mean_luma(const uint8_t *bgra, uint32_t pixels)
+{
+    uint32_t i, sum = 0u;
+    if (!bgra || pixels == 0u) return 0u;
+    for (i = 0u; i < pixels; i += 4u) {
+        const uint8_t *p = bgra + i * 4u;
+        sum += ((uint32_t)p[0] + ((uint32_t)p[1] << 1) + (uint32_t)p[2]) >> 2;
+    }
+    return sum / (pixels >> 2);
+}
+
+static int fg_cc_bg_ensure_attached(void *cc_cont, void *cc_page)
+{
+    void *img;
+    if (g_fg.cc_bg_img && g_fg.cc_bg_parent == cc_page) {
+        if (g_fg.cc_bg_cont != cc_cont) {
+            CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
+                cc_cont, FG_STYLE_BG_OPA, 0u, 0u);
+            g_fg.cc_bg_cont = cc_cont;
+        }
+        return 1;
+    }
+
+    fg_cc_bg_detach();
+
+    if (!g_fg.cc_bg_valid) {
+        g_fg.cc_bg_slot = 0u;
+        fg_fill_fallback_bgra(g_fg.cc_bg_pixels[0], FG_CC_BG_W, FG_CC_BG_H);
+        fg_dcache_clean_invalidate(g_fg.cc_bg_pixels[0], FG_CC_BG_BYTES);
+        fg_cc_bg_init_dsc(0u);
+    }
+
+    img = CALL_FW(fn_lv_image_create_t, FW_LV_IMAGE_CREATE)(cc_page, (const void *)0);
+    if (!img) return 0;
+
+    CALL_FW(fn_lv_obj_remove_style_all_t, FW_LV_OBJ_REMOVE_STYLE_ALL)(img);
+    CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(img, (int32_t)FG_SCREEN_W, (int32_t)FG_SCREEN_H);
+    CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(img, FG_ALIGN_CENTER, 0, 0);
+    CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_CLEAR_FLAG)(img, FG_FLAG_CLICKABLE);
+    CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_CLEAR_FLAG)(img, FG_FLAG_SCROLLABLE);
+    CALL_FW(fn_lv_image_set_src_t, FW_LV_IMAGE_SET_SRC)(img, &g_fg.cc_bg_dsc[g_fg.cc_bg_slot]);
+    CALL_FW(fn_lv_image_set_inner_align_t, FW_LV_IMAGE_SET_INNER_ALIGN)(img, FG_IMAGE_ALIGN_STRETCH);
+    CALL_FW(fn_lv_obj_move_to_index_t, FW_LV_OBJ_MOVE_TO_INDEX)(img, 0);
+    CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
+        img, (void *)fg_on_cc_bg_delete, FG_EVENT_DELETE, (void *)0);
+
+    /* Keep Control Center scroll container transparent so cc_bg_img shows through */
+    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
+        cc_cont, FG_STYLE_BG_OPA, 0u, 0u);
+
+    g_fg.cc_bg_img       = img;
+    g_fg.cc_bg_parent    = cc_page;
+    g_fg.cc_bg_cont      = cc_cont;
+    g_fg.cc_bg_attach_ms = fg_now_ms();
+    return 1;
+}
+
+static int fg_cc_bg_capture_watchface(void)
+{
+    const fg_lv_draw_buf_t *fb;
+    o65m_fg_params_t params;
+    uint8_t next_slot;
+    uint8_t *dst;
+    uint32_t t0, t1;
+    int32_t rc;
+
+    if (!g_fg.cc_bg_img || g_fg.in_capture) return 0;
+    fb = fg_get_active_fb();
+    if (!fb) return 0;
+
+    next_slot = (uint8_t)(g_fg.cc_bg_slot ^ 1u);
+    dst = g_fg.cc_bg_pixels[next_slot];
+
+    g_fg.in_capture = 1u;
+    t0 = fg_now_ms();
+    fg_dcache_clean_invalidate(fb->data, fb->data_size);
+    rc = o65m_fg_downsample_to_bgra(fb->data, fb->header.w, fb->header.h,
+                                    fb->header.stride, fb->header.cf,
+                                    dst, FG_CC_BG_W, FG_CC_BG_H);
+    if (rc == 0) {
+        /* Never overwrite a good watchface blur with an all-black AOD/wake frame */
+        if (g_fg.cc_bg_valid && fg_cc_bg_mean_luma(dst, FG_CC_BG_PIXELS) < 6u) {
+            g_fg.in_capture = 0u;
+            return 0;
+        }
+        o65m_fg_params_default(&params);
+        params.radius        = (g_fg.radius <= 3u) ? 5u : ((g_fg.radius <= 6u) ? 8u : 11u);
+        params.passes        = 3u;
+        params.dark_lift     = 0u;
+        params.rim_highlight = 0u;
+        params.tint_argb     = 0xFF000000u;
+        params.tint_alpha    = 88u; /* ~34% dark scrim for crisp white glyphs & glass rims */
+        rc = o65m_fg_blur_q12_inplace(dst, FG_CC_BG_W, FG_CC_BG_H,
+                                      g_fg.lin_a, g_fg.scratch_b.lin_b, &params);
+    }
+    t1 = fg_now_ms();
+    g_fg.in_capture = 0u;
+
+    if (rc != 0) return 0;
+    if (t1 >= t0) g_fg.last_cost_ms = t1 - t0;
+
+    fg_dcache_clean_invalidate(dst, FG_CC_BG_BYTES);
+    fg_cc_bg_init_dsc(next_slot);
+    g_fg.cc_bg_slot = next_slot;
+    g_fg.cc_bg_valid = 1u;
+    g_fg.cc_bg_last_ms = t1;
+    g_fg.cc_bg_capture_count++;
+    CALL_FW(fn_lv_image_set_src_t, FW_LV_IMAGE_SET_SRC)(
+        g_fg.cc_bg_img, &g_fg.cc_bg_dsc[next_slot]);
+    return 1;
+}
+
+static void fg_cc_bg_tick(void)
+{
+    void *cc_cont;
+    void *cc_page;
+    void *home_scr;
+    void *act_scr;
+    int32_t cc_x1, cc_y1;
+    uint32_t now;
+
+    if (!g_fg.cc_blur_enabled) {
+        fg_cc_bg_detach();
+        return;
+    }
+    if (g_fg.preview_root || g_fg.in_capture) return;
+
+    cc_cont = *(void * volatile *)(uintptr_t)FW_CC_CONT_PTR;
+    if (!fg_ptr_valid(cc_cont)) return;
+
+    cc_page = CALL_FW(fn_lv_obj_get_parent_t, FW_LV_OBJ_GET_PARENT)(cc_cont);
+    if (!fg_ptr_valid(cc_page)) return;
+
+    if (!fg_cc_bg_ensure_attached(cc_cont, cc_page)) return;
+
+    /* Capture ONLY when resting squarely on the Watchface (home_scr active,
+     * Control Center tile parked off-screen left at x1 == -432, y1 == 0). */
+    home_scr = CALL_FW(fn_lv_obj_get_screen_t, FW_LV_OBJ_GET_SCREEN)(cc_page);
+    act_scr  = CALL_FW(fn_lv_screen_active_t, FW_LV_SCREEN_ACTIVE)((void *)0);
+    if (!home_scr || act_scr != home_scr) return;
+
+    cc_x1 = *(const int32_t *)((const uint8_t *)cc_page + 0x1cu);
+    cc_y1 = *(const int32_t *)((const uint8_t *)cc_page + 0x20u);
+    if (cc_x1 != -(int32_t)FG_SCREEN_W || cc_y1 != 0) return;
+
+    now = fg_now_ms();
+    if (!g_fg.cc_bg_valid) {
+        if ((now - g_fg.cc_bg_attach_ms) < FG_CC_BG_BOOT_DELAY_MS) return;
+        (void)fg_cc_bg_capture_watchface();
+    } else if (g_fg.cc_bg_last_ms == 0u || (now - g_fg.cc_bg_last_ms) >= FG_CC_BG_REFRESH_MS) {
+        (void)fg_cc_bg_capture_watchface();
+    }
+}
+
 static void fg_subsys_ensure_init(const struct canopus_context_v1 *ctx)
 {
     if (!g_fg.initialized) {
         fg_zero(&g_fg, (uint32_t)sizeof(g_fg));
         g_fg.sys_hook_enabled = 1u;
+        g_fg.cc_blur_enabled  = 1u;
         /* Native o65m 416x200 widget cards render 1:1 without auto-scaling (and Heartrate
          * expects 416x200 I8), so serving the 112x128 BGRA8888 canvas causes a top-left
          * 112x128 smudge on Activities and horizontal stripe corruption on Heartrate while
@@ -1188,6 +1439,11 @@ static void fg_subsys_ensure_init(const struct canopus_context_v1 *ctx)
             if (kfd >= 0) {
                 (void)ctx->fs->close(ctx, kfd);
                 g_fg.widget_glass_enabled = 1u;
+            }
+            kfd = ctx->fs->open(ctx, FG_NO_CC_BLUR_PATH, CANOPUS_FS_READ);
+            if (kfd >= 0) {
+                (void)ctx->fs->close(ctx, kfd);
+                g_fg.cc_blur_enabled = 0u;
             }
         }
         g_fg.radius        = 6u;
@@ -1209,6 +1465,7 @@ static void fg_subsys_activate(const struct canopus_context_v1 *ctx)
 static void fg_subsys_deactivate(const struct canopus_context_v1 *ctx)
 {
     (void)ctx;
+    fg_cc_bg_detach();
     fg_close_preview();
     fg_unpublish_abi();
     fg_uninstall_fs_hook();
@@ -1216,5 +1473,6 @@ static void fg_subsys_deactivate(const struct canopus_context_v1 *ctx)
 
 static void fg_subsys_tick(const struct canopus_context_v1 *ctx)
 {
+    fg_cc_bg_tick();
     fg_poll_quickapp_ipc(ctx, 0, (void *)0);
 }
