@@ -73,7 +73,7 @@ static inline void o65m_fg_params_default(o65m_fg_params_t *p)
 {
     if (!p) return;
     p->radius        = 6u;
-    p->passes        = 3u;
+    p->passes        = 2u;
     p->dark_lift     = 1u;
     p->rim_highlight = 0u;
     p->tint_argb     = 0xFFFFFFFFu;

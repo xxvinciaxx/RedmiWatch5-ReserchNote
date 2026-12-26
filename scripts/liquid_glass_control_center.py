@@ -371,6 +371,67 @@ def render_preview_mockup(entries: Dict[int, bytes], preview_path: Path) -> None
     canvas.convert("RGB").save(preview_path)
 
 
+def restyle_common_battery_mask(entries: Dict[int, bytes]) -> Dict[int, bytes]:
+    """Fix stock `common.res/battery_around.bin` opaque black outer stencil.
+
+    Stock o65m draws a progress bar behind `battery_around.bin` (64x34 I8), whose
+    621 outer opaque-black pixels `(0, 0, 0, 255)` blended into OS 3's pure-black
+    Control Center but show up as a black rectangle over the blurred watchface.
+    This clears all opaque outer stencil pixels to transparent while drawing a
+    crisp 1px translucent glass rim along the battery cutout perimeter.
+    """
+    h_bat = bkdr1313("battery_around.bin")
+    raw = entries.get(h_bat)
+    if raw is None:
+        return {}
+    decoded = _decode_i8_body(raw)
+    if decoded is None:
+        return {}
+    w, h_px, flags, _stride, _body = decoded
+    img = _decode_i8_pil(raw)
+    if img is None:
+        return {}
+
+    rgba = img.convert("RGBA")
+    px = rgba.load()
+
+    # Identify opaque-black stencil pixels vs transparent battery interior cutout
+    is_stencil = [
+        [
+            (px[x, y][3] > 200 and px[x, y][0] < 30 and px[x, y][1] < 30 and px[x, y][2] < 30)
+            for x in range(w)
+        ]
+        for y in range(h_px)
+    ]
+    is_cutout = [[(px[x, y][3] < 30) for x in range(w)] for y in range(h_px)]
+
+    from PIL import Image
+    out = Image.new("RGBA", (w, h_px), (0, 0, 0, 0))
+    opx = out.load()
+    for y in range(h_px):
+        for x in range(w):
+            if is_stencil[y][x]:
+                # Keep a 1px crisp translucent white glass rim right along the battery cutout
+                touches_cutout = False
+                for dy in (-1, 0, 1):
+                    ny = y + dy
+                    if ny < 0 or ny >= h_px:
+                        continue
+                    for dx in (-1, 0, 1):
+                        nx = x + dx
+                        if 0 <= nx < w and is_cutout[ny][nx]:
+                            touches_cutout = True
+                            break
+                    if touches_cutout:
+                        break
+                opx[x, y] = (255, 255, 255, 165) if touches_cutout else (0, 0, 0, 0)
+            else:
+                opx[x, y] = px[x, y]
+
+    compressed = bool(flags & LV_IMAGE_FLAGS_COMPRESSED)
+    return {h_bat: encode_lvgl_v9_i8(out, compress=compressed)}
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Restyle o65m Control Center tiles into Liquid Glass.")
     parser.add_argument("--in-app", type=Path, required=True, help="Input o65m vela_app.bin")

@@ -74,6 +74,12 @@
 #ifndef FW_LV_OBJ_GET_PARENT
 #define FW_LV_OBJ_GET_PARENT           0x609b6f09u /* lv_obj_get_parent */
 #endif
+#ifndef FW_LV_OBJ_GET_CHILD_COUNT
+#define FW_LV_OBJ_GET_CHILD_COUNT      0x609b6fadu /* lv_obj_get_child_count */
+#endif
+#ifndef FW_LV_OBJ_GET_CHILD
+#define FW_LV_OBJ_GET_CHILD            0x609b6f19u /* lv_obj_get_child */
+#endif
 #ifndef FW_LV_OBJ_MOVE_TO_INDEX
 #define FW_LV_OBJ_MOVE_TO_INDEX        0x609b66a5u /* lv_obj_move_to_index */
 #endif
@@ -108,7 +114,7 @@
 #define FG_CC_BG_PIXELS                (FG_CC_BG_W * FG_CC_BG_H)
 #define FG_CC_BG_BYTES                 (FG_CC_BG_PIXELS * 4u)
 #define FG_CC_BG_BOOT_DELAY_MS         1000u
-#define FG_CC_BG_REFRESH_MS            4000u
+#define FG_CC_BG_REFRESH_MS            30000u
 #define FG_EVENT_DELETE                0x23u
 #define FG_IMAGE_ALIGN_STRETCH         11u
 
@@ -128,6 +134,9 @@
 #define FG_STYLE_RADIUS                12u
 #define FG_STYLE_BG_COLOR              28u
 #define FG_STYLE_BG_OPA                29u
+#define FG_STYLE_BORDER_WIDTH          48u
+#define FG_STYLE_BORDER_COLOR          49u
+#define FG_STYLE_BORDER_OPA            50u
 #define FG_STYLE_TEXT_COLOR            88u
 
 /* Canopus Manager UI Event IDs */
@@ -218,6 +227,8 @@ typedef void  (*fn_lv_image_set_src_t)(void *, const void *);
 typedef void *(*fn_lv_screen_active_t)(void *);
 typedef void *(*fn_lv_obj_get_screen_t)(const void *);
 typedef void *(*fn_lv_obj_get_parent_t)(const void *);
+typedef uint32_t (*fn_lv_obj_get_child_cnt_t)(const void *);
+typedef void *(*fn_lv_obj_get_child_t)(const void *, int32_t);
 typedef void  (*fn_lv_obj_move_to_index_t)(void *, int32_t);
 typedef void  (*fn_lv_image_set_inner_align_t)(void *, uint32_t);
 typedef void *(*fn_lv_label_create_t)(void *, const void *);
@@ -286,6 +297,7 @@ typedef struct {
     void                            *cc_bg_img;
     void                            *cc_bg_parent;
     void                            *cc_bg_cont;
+    uint32_t                         cc_bg_styled_cnt;
     uint32_t                         cc_bg_attach_ms;
     uint32_t                         cc_bg_last_ms;
     uint32_t                         cc_bg_capture_count;
@@ -1233,8 +1245,8 @@ static void fg_cc_bg_init_dsc(uint8_t slot)
     fg_lv_image_dsc_t *d = &g_fg.cc_bg_dsc[slot & 1u];
     fg_zero(d, (uint32_t)sizeof(*d));
     d->magic     = O65M_FG_LV_MAGIC;
-    d->cf        = O65M_FG_LV_CF_ARGB8888;
-    d->flags     = 0x0001u | 0x0002u; /* PREMULTIPLIED | MODIFIABLE */
+    d->cf        = O65M_FG_LV_CF_XRGB8888; /* Opaque fast-path: skips VG-Lite SRC_OVER alpha blend */
+    d->flags     = 0x0002u; /* MODIFIABLE (no premul needed for opaque XRGB8888) */
     d->w         = FG_CC_BG_W;
     d->h         = FG_CC_BG_H;
     d->stride    = FG_CC_BG_W * 4u;
@@ -1248,6 +1260,7 @@ static void fg_on_cc_bg_delete(void *event)
         g_fg.cc_bg_img    = (void *)0;
         g_fg.cc_bg_parent = (void *)0;
         g_fg.cc_bg_cont   = (void *)0;
+        g_fg.cc_bg_styled_cnt = 0u;
     }
 }
 
@@ -1259,6 +1272,7 @@ static void fg_cc_bg_detach(void)
         g_fg.cc_bg_img       = (void *)0;
         g_fg.cc_bg_parent    = (void *)0;
         g_fg.cc_bg_cont      = (void *)0;
+        g_fg.cc_bg_styled_cnt = 0u;
         CALL_FW(fn_lv_obj_delete_t, FW_LV_OBJ_DELETE)(img);
         g_fg.cc_bg_in_delete = 0u;
     }
@@ -1275,6 +1289,80 @@ static uint32_t fg_cc_bg_mean_luma(const uint8_t *bgra, uint32_t pixels)
     return sum / (pixels >> 2);
 }
 
+static void fg_cc_bg_apply_glass_pill(void *obj)
+{
+    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
+        obj, FG_STYLE_BG_COLOR, 0xFFFFFFu, 0u);
+    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
+        obj, FG_STYLE_BG_OPA, 42u, 0u);
+    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
+        obj, FG_STYLE_BORDER_WIDTH, 2u, 0u);
+    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
+        obj, FG_STYLE_BORDER_COLOR, 0xFFFFFFu, 0u);
+    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
+        obj, FG_STYLE_BORDER_OPA, 95u, 0u);
+}
+
+/* Clear opaque black full-width wrapper bands inside Control Center (e.g. top
+ * Xiaomi Smart Hub / interconnect bar) and restyle its inner rounded pill into
+ * translucent Liquid Glass matching the 128x128 circular tiles below. */
+static void fg_cc_bg_style_children(void *cc_cont)
+{
+    uint32_t cnt, i;
+    if (!fg_ptr_valid(cc_cont)) return;
+
+    cnt = CALL_FW(fn_lv_obj_get_child_cnt_t, FW_LV_OBJ_GET_CHILD_COUNT)(cc_cont);
+    if (cnt == g_fg.cc_bg_styled_cnt && g_fg.cc_bg_cont == cc_cont) return;
+    g_fg.cc_bg_styled_cnt = cnt;
+    if (cnt > 24u) cnt = 24u;
+    for (i = 0u; i < cnt; i++) {
+        void *ch = CALL_FW(fn_lv_obj_get_child_t, FW_LV_OBJ_GET_CHILD)(cc_cont, (int32_t)i);
+        int32_t x1, y1, x2, y2, w, h;
+        uint32_t scnt, j;
+        if (!fg_ptr_valid(ch)) continue;
+
+        x1 = *(const int32_t *)((const uint8_t *)ch + 0x1cu);
+        y1 = *(const int32_t *)((const uint8_t *)ch + 0x20u);
+        x2 = *(const int32_t *)((const uint8_t *)ch + 0x24u);
+        y2 = *(const int32_t *)((const uint8_t *)ch + 0x28u);
+        w = x2 - x1 + 1;
+        h = y2 - y1 + 1;
+
+        /* Top interconnect / device-hub horizontal band (full-width ~416..432px, height ~90..220px) */
+        if (w >= 360 && h >= 85 && h <= 220) {
+            scnt = CALL_FW(fn_lv_obj_get_child_cnt_t, FW_LV_OBJ_GET_CHILD_COUNT)(ch);
+            if (scnt > 0u) {
+                /* Full-width outer wrapper: make transparent so blurred watchface shows through */
+                if (w >= 418) {
+                    CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
+                        ch, FG_STYLE_BG_OPA, 0u, 0u);
+                    if (scnt > 8u) scnt = 8u;
+                    for (j = 0u; j < scnt; j++) {
+                        void *sub = CALL_FW(fn_lv_obj_get_child_t, FW_LV_OBJ_GET_CHILD)(ch, (int32_t)j);
+                        int32_t sx1, sy1, sx2, sy2, sw, sh;
+                        if (!fg_ptr_valid(sub)) continue;
+                        sx1 = *(const int32_t *)((const uint8_t *)sub + 0x1cu);
+                        sy1 = *(const int32_t *)((const uint8_t *)sub + 0x20u);
+                        sx2 = *(const int32_t *)((const uint8_t *)sub + 0x24u);
+                        sy2 = *(const int32_t *)((const uint8_t *)sub + 0x28u);
+                        sw = sx2 - sx1 + 1;
+                        sh = sy2 - sy1 + 1;
+                        if (sw >= 260 && sw <= 416 && sh >= 75 && sh <= 185) {
+                            fg_cc_bg_apply_glass_pill(sub);
+                        } else if (sw >= 418 && sh >= 85 && sh <= 210) {
+                            CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
+                                sub, FG_STYLE_BG_OPA, 0u, 0u);
+                        }
+                    }
+                } else if (w <= 416 && h <= 185) {
+                    /* Direct rounded pill child without extra outer wrapper */
+                    fg_cc_bg_apply_glass_pill(ch);
+                }
+            }
+        }
+    }
+}
+
 static int fg_cc_bg_ensure_attached(void *cc_cont, void *cc_page)
 {
     void *img;
@@ -1283,7 +1371,9 @@ static int fg_cc_bg_ensure_attached(void *cc_cont, void *cc_page)
             CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
                 cc_cont, FG_STYLE_BG_OPA, 0u, 0u);
             g_fg.cc_bg_cont = cc_cont;
+            g_fg.cc_bg_styled_cnt = 0u;
         }
+        fg_cc_bg_style_children(cc_cont);
         return 1;
     }
 
@@ -1317,6 +1407,8 @@ static int fg_cc_bg_ensure_attached(void *cc_cont, void *cc_page)
     g_fg.cc_bg_img       = img;
     g_fg.cc_bg_parent    = cc_page;
     g_fg.cc_bg_cont      = cc_cont;
+    g_fg.cc_bg_styled_cnt = 0u;
+    fg_cc_bg_style_children(cc_cont);
     g_fg.cc_bg_attach_ms = fg_now_ms();
     return 1;
 }
@@ -1351,7 +1443,7 @@ static int fg_cc_bg_capture_watchface(void)
         }
         o65m_fg_params_default(&params);
         params.radius        = (g_fg.radius <= 3u) ? 5u : ((g_fg.radius <= 6u) ? 8u : 11u);
-        params.passes        = 3u;
+        params.passes        = (g_fg.radius <= 3u) ? 1u : 2u;
         params.dark_lift     = 0u;
         params.rim_highlight = 0u;
         params.tint_argb     = 0xFF000000u;

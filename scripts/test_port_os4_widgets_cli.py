@@ -277,14 +277,14 @@ class TestPortOs4WidgetsCli(unittest.TestCase):
         self.assertIn("--os4-widgets-groups", proc.stdout)
 
 
-    def test_build_release_workflow_enables_port_os4_widgets_for_both_variants(self) -> None:
+    def test_build_release_workflow_keeps_stock_os3_widgets_by_default(self) -> None:
         wf_path = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "build-release.yml"
         self.assertTrue(wf_path.is_file(), f"Missing {wf_path}")
         raw = wf_path.read_text(encoding="utf-8")
-        self.assertGreaterEqual(
+        self.assertEqual(
             raw.count("--port-os4-widgets"),
-            2,
-            "build-release.yml must enable --port-os4-widgets for both os4 and os4_private variants",
+            0,
+            "build-release.yml should keep stock OS 3 widgets (opt-in --port-os4-widgets disabled)",
         )
 
 

@@ -180,24 +180,22 @@ jobs:
             EXTRA_ARGS+=(--q65-url "$Q65_URL")
           fi
           # 1) Primary public daily driver (stock CPU frequency, no debug hook, 255KB FT cache,
-          #    built-in consolidated OS 4 breath.res + 829 uncompressed widget/hot-UI assets + OS 4 widgets)
+          #    built-in consolidated OS 4 breath.res + 829 uncompressed widget/hot-UI assets, stock OS 3 widgets)
           python3 scripts/build_hybrid_private.py \
             --private-zip out/3.110.078_o65m_os4-base.zip \
             --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
             --q65 .cache/hyperos4_q65/q65_fw.bin \
             --output out/3.110.078_o65m_os4.zip \
             --uncompress-widgets \
-            --port-os4-widgets \
             "${EXTRA_ARGS[@]}"
           # 2) Power-user / geek full-featured build (HR broadcast, debug boot hook; CPU boost migrated to standalone cpu_freq module,
-          #    8ms touch poll, 255KB FT cache, tileview opa skip, telemetry removal + 829 uncompressed assets + OS 4 widgets)
+          #    8ms touch poll, 255KB FT cache, tileview opa skip, telemetry removal + 829 uncompressed assets, stock OS 3 widgets)
           python3 scripts/build_hybrid_private.py \
             --private-zip out/3.110.078_o65m_os4_private-base.zip \
             --grasslte .cache/hyperos4_mcu/mcu_res_ota.zip \
             --q65 .cache/hyperos4_q65/q65_fw.bin \
             --output out/3.110.078_o65m_os4_private.zip \
             --uncompress-widgets \
-            --port-os4-widgets \
             "${EXTRA_ARGS[@]}"
           rm -f out/3.110.078_o65m_os4-base.zip out/3.110.078_o65m_os4_private-base.zip
           ls -lh out/

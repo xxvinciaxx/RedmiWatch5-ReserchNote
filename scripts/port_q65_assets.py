@@ -1555,6 +1555,19 @@ def patch_egmi(
         if cc_changed:
             o_root.set_file(cc_rf.name, build_egmi_res(cc_app_hash, cc_entries), executable=cc_rf.executable)
 
+    # 3b-2) Clear opaque black outer stencil on common.res/battery_around.bin for Control Center blur
+    common_rf = o_root.get_file("common.res")
+    if common_rf is not None:
+        from liquid_glass_control_center import restyle_common_battery_mask
+
+        cm_app_hash, cm_entries = parse_egmi_res(common_rf.data)
+        bat_staged = restyle_common_battery_mask(cm_entries)
+        if bat_staged:
+            payload_delta += sum(len(v) - len(cm_entries[k]) for k, v in bat_staged.items())
+            cm_entries.update(bat_staged)
+            o_root.set_file(common_rf.name, build_egmi_res(cm_app_hash, cm_entries), executable=common_rf.executable)
+            per_module[common_rf.name] = per_module.get(common_rf.name, 0) + len(bat_staged)
+
     # 3c) Composite HyperOS 4 weather sky gradients + cloud overlays for o65m single-layer weather.res
     w_rf = o_root.get_file("weather.res")
     if w_rf is not None:
