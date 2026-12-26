@@ -330,7 +330,7 @@ class TestOs4WidgetsHealthIntegration(unittest.TestCase):
         updated = port_health_widgets(o_res_map, g_map, dither=True, stats=stats)
 
         self.assertEqual(set(updated.keys()), set(HEALTH_RES_FILES))
-        self.assertEqual(stats["activities.res"]["ported_entries"], 25)  # 22 cards + 3 icons
+        self.assertEqual(stats["activities.res"]["ported_entries"], 26)  # 22 cards + 3 icons + 1 rainbow stencil
         self.assertEqual(stats["heartrate.res"]["ported_entries"], 3)
         self.assertEqual(stats["oxygen.res"]["ported_entries"], 3)
         self.assertEqual(stats["sleep.res"]["ported_entries"], 6)

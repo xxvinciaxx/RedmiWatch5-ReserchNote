@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import statistics
 import struct
 import sys
 from pathlib import Path
@@ -165,6 +166,7 @@ def _port_activities(
 
     named_hash_to_tint = {bkdr1313(name): tint for name, tint in ACTIVITY_NAMED_CARDS.items()}
     named_hash_to_name = {bkdr1313(name): name for name in ACTIVITY_NAMED_CARDS}
+    default_card_rgb: Optional[Tuple[int, int, int]] = None
 
     # Port all 22 widget cards of size (416, 200) or (384, 180) as RAW I8 (flags=0x0000).
     for h, old_pay in entries.items():
@@ -197,6 +199,9 @@ def _port_activities(
         if name.endswith("_rtl.bin") or name.endswith("_RTL.bin"):
             card = mirror_rtl(card)
 
+        if tint_key == "default" and (tw, th) == (416, 200) and default_card_rgb is None:
+            default_card_rgb = card.getpixel((min(310, tw - 1), th // 2))[:3]
+
         blob = encode_lvgl_v9_i8(card, compress=False, dither=dither)
         _verify_entry_blob(blob, tw, th, 0)
         new_entries[h] = blob
@@ -217,6 +222,28 @@ def _port_activities(
         new_entries[h] = blob
         ported += 1
 
+    # Recolor the 144x70 rainbow-arc stencil mask (0x0b26e9c9) from stock dark blue-slate
+    # (25, 31, 36) to the exact OS4 default 416x200 card RGB so the stencil blends seamlessly
+    # into the card while preserving every pixel's anti-aliased alpha edge.
+    stencil_hash = 0x0B26E9C9
+    if stencil_hash in entries and default_card_rgb is not None:
+        stencil_dims = _lvgl_dims(entries[stencil_hash])
+        if stencil_dims == (144, 70):
+            st_in = decode_lvgl_v9_rgba(entries[stencil_hash])
+            st_out = Image.new("RGBA", st_in.size, (0, 0, 0, 0))
+            in_px = st_in.load()
+            out_px = st_out.load()
+            tr, tg, tb = default_card_rgb
+            for sy in range(st_in.height):
+                for sx in range(st_in.width):
+                    _, _, _, sa = in_px[sx, sy]
+                    if sa > 0:
+                        out_px[sx, sy] = (tr, tg, tb, sa)
+            st_blob = encode_lvgl_v9_i8(st_out, compress=True, dither=False)
+            _verify_entry_blob(st_blob, 144, 70, 0x0008)
+            new_entries[stencil_hash] = st_blob
+            ported += 1
+
     return build_egmi_res(app_hash, new_entries), ported
 
 
@@ -234,21 +261,82 @@ def _port_heartrate(
     bg_blob = g_map.get("heartrate/icon/hr_widget_13_bg.bin")
     chart_blob = g_map.get("heartrate/icon/chart_bg.bin")
     if bg_blob is not None:
+        Image, ImageDraw = _require_pillow()
+        from PIL import ImageChops, ImageFilter
+
         bg_img = decode_lvgl_v9_rgba(bg_blob)
         h_ltr = bkdr1313("heartrate_widget.bin")
-        card = precomposite_os4_card(
-            bg_img,
-            416,
-            200,
-            bg_rgb=(18, 22, 28),
-            rim_alpha=28,
-            corner_radius=36,
-            stock_mask=_stock_alpha_mask(entries, h_ltr),
-            fullbleed=True,
-        )
+        hr_mask = _stock_alpha_mask(entries, h_ltr)
+        if hr_mask is None or hr_mask.size != (416, 200):
+            m_hi = Image.new("L", (832, 400), 0)
+            ImageDraw.Draw(m_hi).rounded_rectangle((0, 0, 831, 399), radius=72, fill=255)
+            hr_mask = m_hi.resize((416, 200), Image.Resampling.LANCZOS)
+
+        # Sample clean interior vertical crimson gradient (avoiding pill-edge heart-aura smear).
+        bg_rgba = bg_img.convert("RGBA")
+        sw, sh = bg_rgba.size
+        bpx = bg_rgba.load()
+        x0 = max(0, sw // 5)
+        x1 = max(x0 + 1, sw // 2)
+        y0 = 6 if sh >= 24 else 0
+        y1 = (sh - 6) if sh >= 24 else sh
+        grad_rows = []
+        for y in range(y0, y1):
+            rs, gs, bs = [], [], []
+            for x in range(x0, x1):
+                r, g, b, a = bpx[x, y]
+                if a >= 200:
+                    rs.append(r); gs.append(g); bs.append(b)
+            if rs:
+                grad_rows.append((int(statistics.median(rs)), int(statistics.median(gs)), int(statistics.median(bs))))
+        if grad_rows:
+            g_strip = Image.new("RGBA", (1, len(grad_rows)), (0, 0, 0, 255))
+            for idx_y, (r, g, b) in enumerate(grad_rows):
+                g_strip.putpixel((0, idx_y), (r, g, b, 255))
+            card = g_strip.resize((416, 200), Image.Resampling.LANCZOS)
+        else:
+            card = Image.new("RGBA", (416, 200), (48, 8, 16, 255))
+
+        # Smooth right-side radial crimson aura (replaces smeared pill-edge heart glow).
+        glow = Image.new("RGBA", (416, 200), (0, 0, 0, 0))
+        glpx = glow.load()
+        for gy in range(200):
+            dy = (gy - 96.0) / 115.0
+            dy2 = dy * dy
+            if dy2 >= 1.0:
+                continue
+            for gx in range(195, 416):
+                dx = (gx - 336.0) / 135.0
+                d2 = dx * dx + dy2
+                if d2 < 1.0:
+                    v = (1.0 - d2) ** 2
+                    glpx[gx, gy] = (175, 18, 42, int(round(62 * v)))
+        card = Image.alpha_composite(card, glow)
+
+        # Keep only feathered vertical grid bars from chart_bg (drop flat dark rectangle tint).
         if chart_blob is not None:
-            chart_img = decode_lvgl_v9_rgba(chart_blob)
-            card.alpha_composite(chart_img, (28, 77))
+            chart_img = decode_lvgl_v9_rgba(chart_blob).convert("RGBA")
+            cpx = chart_img.load()
+            cw, ch = chart_img.size
+            clean_chart = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+            ccpx = clean_chart.load()
+            for cy in range(ch):
+                vy = min(1.0, min(cy, ch - 1 - cy) / 8.0) if ch > 16 else 1.0
+                for cx in range(cw):
+                    _, _, _, ca = cpx[cx, cy]
+                    if ca >= 24:
+                        vx = min(1.0, min(cx, cw - 1 - cx) / 12.0) if cw > 24 else 1.0
+                        na = int(round(22 * vy * vx))
+                        if na > 0:
+                            ccpx[cx, cy] = (255, 110, 130, na)
+            card.alpha_composite(clean_chart, (28, 77))
+
+        # Apply subtle OS4 inner rim + exact stock squircle mask.
+        edge = ImageChops.subtract(hr_mask, hr_mask.filter(ImageFilter.MinFilter(3)))
+        rim_ov = Image.new("RGBA", (416, 200), (255, 255, 255, 0))
+        rim_ov.putalpha(edge.point(lambda p: (p * 26) // 255))
+        card = Image.alpha_composite(card, rim_ov)
+        card.putalpha(hr_mask)
         if h_ltr in entries:
             blob = encode_lvgl_v9_i8(card, compress=False, dither=dither)
             _verify_entry_blob(blob, 416, 200, 0)

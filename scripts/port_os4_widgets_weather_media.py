@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import math
+import statistics
 import struct
 import sys
 from pathlib import Path
@@ -115,7 +117,7 @@ WEATHER_WIDGET_ICON_MAP: Tuple[Tuple[str, str, Tuple[int, int]], ...] = (
 
 # 9 o65m `weather.res` suntime curve cards (416x200, RLE-I8) <- grasslte bg6/g_sunrise*.bin (416x112 ARGB8888)
 WEATHER_SUNTIME_CURVE_MAP: Tuple[Tuple[str, str], ...] = (
-    ("widget/suntime_curve.bin", "weather/widget/bg6/g_sunrise.bin"),
+    ("widget/suntime_curve.bin", "weather/widget/bg6/g_sunrise4.bin"),
     ("widget/suntime_curve0.bin", "weather/widget/bg6/g_sunrise0.bin"),
     ("widget/suntime_curve1.bin", "weather/widget/bg6/g_sunrise2.bin"),
     ("widget/suntime_curve2.bin", "weather/widget/bg6/g_sunrise4.bin"),
@@ -318,34 +320,139 @@ def compose_suntime_curve_card(
     src_bg6: Image.Image,
     target_size: Tuple[int, int] = (416, 200),
     stock_mask: Optional[Image.Image] = None,
+    stock_img: Optional[Image.Image] = None,
 ) -> Image.Image:
-    """Composite a grasslte `bg6/g_sunrise*.bin` (416x112) onto an OS4 dark-glass `416x200` card."""
+    """Build a full-bleed OS4 `416x200` suntime card from `bg6/g_sunrise*.bin` with zero inner pill border.
+
+    Extracts the pure vertical OS4 sky gradient via per-row median across the pill's opaque
+    interior (automatically stripping pill corners, baked sun dots, and preview text), then
+    transfers o65m's exact native curve & horizon geometry from `stock_img` when available so
+    o65m's live dynamic sun dot and timestamps align pixel-for-pixel.
+    """
+    from PIL import ImageChops, ImageFilter
+
     tw, th = target_size
     rgba = src_bg6.convert("RGBA")
-    # Derive ambient top/bottom gradient tones from the source curve image
-    top_sample = rgba.getpixel((rgba.width // 2, min(rgba.height - 1, 20)))
-    btm_sample = rgba.getpixel((rgba.width // 2, max(0, rgba.height - 20)))
-    top_rgb = (
-        max(10, int(top_sample[0] * 0.42)),
-        max(12, int(top_sample[1] * 0.42)),
-        max(20, int(top_sample[2] * 0.48)),
-    )
-    btm_rgb = (
-        max(14, int(btm_sample[0] * 0.52)),
-        max(16, int(btm_sample[1] * 0.52)),
-        max(24, int(btm_sample[2] * 0.56)),
-    )
-    card = _make_dark_glass_card((tw, th), top_rgb, btm_rgb)
+    sw, sh = rgba.size
+    spx = rgba.load()
 
-    # Fit source cleanly across the card width, anchored slightly below vertical center
-    scaled = nine_slice_vertical_fit(rgba, (tw, int(round(th * 0.72))), cap_top=22, cap_bottom=22)
-    y_off = (th - scaled.height) // 2 + 6
-    card_mask = stock_mask.convert("L") if (stock_mask is not None and stock_mask.size == (tw, th)) else _rounded_rect_mask((tw, th), radius=36)
+    # 1. Pure vertical OS4 sky gradient via per-row median across opaque interior columns.
+    x_lo = sw // 6 if sw >= 24 else 0
+    x_hi = (sw - x_lo) if sw >= 24 else sw
+    y_lo = 4 if sh >= 20 else 0
+    y_hi = (sh - 4) if sh >= 20 else sh
+    grad_rows = []
+    for y in range(y_lo, y_hi):
+        rs, gs, bs = [], [], []
+        for x in range(x_lo, x_hi):
+            r, g, b, a = spx[x, y]
+            if a >= 200:
+                rs.append(r); gs.append(g); bs.append(b)
+        if rs:
+            grad_rows.append((int(statistics.median(rs)), int(statistics.median(gs)), int(statistics.median(bs))))
 
-    # Blend curve gradient over dark-glass card and reapply crisp rounded mask
-    blended = Image.alpha_composite(card, scaled_on_canvas(scaled, (tw, th), (0, y_off)))
-    blended.putalpha(card_mask)
-    return blended
+    if grad_rows:
+        g_strip = Image.new("RGBA", (1, len(grad_rows)), (0, 0, 0, 255))
+        for i, (r, g, b) in enumerate(grad_rows):
+            g_strip.putpixel((0, i), (r, g, b, 255))
+        card = g_strip.resize((tw, th), Image.Resampling.LANCZOS)
+    else:
+        card = _make_dark_glass_card((tw, th), (34, 48, 92), (62, 74, 128))
+
+    cpx = card.load()
+
+    # 2. Overlay o65m's native sun curve & horizon line without baked duplicate sun dots.
+    if stock_img is not None and stock_img.size == (tw, th):
+        st_rgba = stock_img.convert("RGBA")
+        st_px = st_rgba.load()
+        st_meds = []
+        step_x = max(1, tw // 180)
+        sx_lo = min(40, tw // 6)
+        sx_hi = max(sx_lo + 1, tw - sx_lo)
+        for y in range(th):
+            rs = [st_px[x, y][0] for x in range(sx_lo, sx_hi, step_x)]
+            gs = [st_px[x, y][1] for x in range(sx_lo, sx_hi, step_x)]
+            bs = [st_px[x, y][2] for x in range(sx_lo, sx_hi, step_x)]
+            st_meds.append((statistics.median(rs), statistics.median(gs), statistics.median(bs)))
+
+        horiz_y = None
+        best_jump = 0.0
+        h_lo = int(th * 0.55)
+        h_hi = min(th - 3, int(th * 0.78))
+        for y in range(max(2, h_lo), h_hi):
+            l_cur = sum(st_meds[y]) / 3.0
+            l_nei = (sum(st_meds[y - 2]) + sum(st_meds[y + 2])) / 6.0
+            if l_cur - l_nei > best_jump:
+                best_jump = l_cur - l_nei
+                horiz_y = y
+
+        for y in range(th):
+            mr, mg, mb = st_meds[y]
+            for x in range(tw):
+                sr, sg, sb, sa = st_px[x, y]
+                if sa < 16:
+                    continue
+                d_lum = ((sr - mr) + (sg - mg) + (sb - mb)) / 3.0
+                cr, cg, cb, _ = cpx[x, y]
+                if d_lum > 4.0:
+                    t = min(1.0, d_lum / 155.0)
+                    cpx[x, y] = (
+                        int(round(cr + (255 - cr) * t)),
+                        int(round(cg + (255 - cg) * t)),
+                        int(round(cb + (255 - cb) * t)),
+                        255,
+                    )
+                elif d_lum < -4.0:
+                    t = min(0.45, (-d_lum) / 140.0)
+                    cpx[x, y] = (
+                        int(round(cr * (1.0 - t))),
+                        int(round(cg * (1.0 - t))),
+                        int(round(cb * (1.0 - t))),
+                        255,
+                    )
+
+        if horiz_y is not None and best_jump > 8.0:
+            for dy, alpha in ((0, 0.42), (-1, 0.14), (1, 0.14)):
+                yy = horiz_y + dy
+                if 0 <= yy < th:
+                    for x in range(tw):
+                        cr, cg, cb, _ = cpx[x, yy]
+                        cpx[x, yy] = (
+                            int(round(cr + (255 - cr) * alpha)),
+                            int(round(cg + (255 - cg) * alpha)),
+                            int(round(cb + (255 - cb) * alpha)),
+                            255,
+                        )
+    else:
+        # Standalone fallback: draw clean horizon + translucent sine arc directly on full-bleed sky.
+        ov = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+        od = ImageDraw.Draw(ov)
+        hy = int(round(th * 0.67))
+        od.line([(0, hy), (tw - 1, hy)], fill=(255, 255, 255, 110), width=1)
+        pts = [
+            (x, hy - int(round((th * 0.30) * math.cos(math.pi * (x - tw * 0.5) / (tw * 0.44)))))
+            for x in range(int(tw * 0.12), int(tw * 0.88))
+        ]
+        if len(pts) >= 2:
+            od.line(pts, fill=(255, 255, 255, 175), width=4)
+        card = Image.alpha_composite(card, ov)
+
+    # 3. Apply subtle OS4 inner rim + single outer squircle mask.
+    card_mask = (
+        stock_mask.convert("L")
+        if (stock_mask is not None and stock_mask.size == (tw, th))
+        else (
+            stock_img.convert("RGBA").getchannel("A")
+            if (stock_img is not None and stock_img.size == (tw, th))
+            else _rounded_rect_mask((tw, th), radius=36)
+        )
+    )
+    edge = ImageChops.subtract(card_mask, card_mask.filter(ImageFilter.MinFilter(3)))
+    rim = Image.new("RGBA", (tw, th), (255, 255, 255, 0))
+    rim.putalpha(edge.point(lambda p: (p * 24) // 255))
+    card = Image.alpha_composite(card, rim)
+    card.putalpha(card_mask)
+    return card
 
 
 def scaled_on_canvas(img: Image.Image, canvas_size: Tuple[int, int], pos: Tuple[int, int]) -> Image.Image:
@@ -526,7 +633,13 @@ def port_weather_media_widgets(
                 continue
             target_size, _ = _target_size_and_flags(entries[dst_hash], (416, 200))
             src_img = decode_lvgl_v9_to_pil(grasslte_map[src_path])
-            curve = compose_suntime_curve_card(src_img, target_size, stock_mask=_stock_alpha_mask(entries[dst_hash]))
+            stock_curve_img = decode_lvgl_v9_to_pil(entries[dst_hash])
+            curve = compose_suntime_curve_card(
+                src_img,
+                target_size,
+                stock_mask=stock_curve_img.convert("RGBA").getchannel("A"),
+                stock_img=stock_curve_img,
+            )
             new_pay = _encode_lvgl_v9_i8_dithered(curve, compress=True, dither=dither_bg, colors=256)
             _verify_i8_payload(new_pay, target_size, True)
             entries[dst_hash] = new_pay
