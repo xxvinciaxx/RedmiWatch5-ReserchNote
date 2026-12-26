@@ -1532,16 +1532,28 @@ def patch_egmi(
             renamed_total += mod_added
 
     # 3b) Restyle o65m-exclusive Control Center tiles (Keep-Screen-On, eSIM Cellular, Airplane Mode)
+    #     and apply Liquid Glass styling across all 26 128x128 circular Control Center buttons.
     cc_rf = o_root.get_file("control_center.res")
     if cc_rf is not None:
+        from liquid_glass_control_center import restyle_control_center_liquid_glass
+
         cc_app_hash, cc_entries = parse_egmi_res(cc_rf.data)
+        cc_changed = False
         cc_staged = port_control_center_os4_tiles(q_files, cc_entries, grasslte_air=grasslte_air)
         if cc_staged:
             payload_delta += sum(len(v) - len(cc_entries[k]) for k, v in cc_staged.items())
             cc_entries.update(cc_staged)
-            o_root.set_file(cc_rf.name, build_egmi_res(cc_app_hash, cc_entries), executable=cc_rf.executable)
             per_module[cc_rf.name] = per_module.get(cc_rf.name, 0) + len(cc_staged)
             renamed_total += len(cc_staged)
+            cc_changed = True
+        cc_glass = restyle_control_center_liquid_glass(cc_entries)
+        if cc_glass:
+            payload_delta += sum(len(v) - len(cc_entries[k]) for k, v in cc_glass.items())
+            cc_entries.update(cc_glass)
+            per_module[cc_rf.name] = per_module.get(cc_rf.name, 0) + len(cc_glass)
+            cc_changed = True
+        if cc_changed:
+            o_root.set_file(cc_rf.name, build_egmi_res(cc_app_hash, cc_entries), executable=cc_rf.executable)
 
     # 3c) Composite HyperOS 4 weather sky gradients + cloud overlays for o65m single-layer weather.res
     w_rf = o_root.get_file("weather.res")
