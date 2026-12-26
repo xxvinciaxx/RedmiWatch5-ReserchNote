@@ -27,6 +27,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from os4_widget_compositor import extract_fullbleed_os4_surface, precomposite_os4_card  # noqa: E402
 from egmi_res_tool import (  # noqa: E402
     LV_COLOR_FORMAT_I8,
     LV_IMAGE_COMPRESS_RLE,
@@ -316,6 +317,7 @@ def _make_dark_glass_card(size: Tuple[int, int], top_rgb: Tuple[int, int, int], 
 def compose_suntime_curve_card(
     src_bg6: Image.Image,
     target_size: Tuple[int, int] = (416, 200),
+    stock_mask: Optional[Image.Image] = None,
 ) -> Image.Image:
     """Composite a grasslte `bg6/g_sunrise*.bin` (416x112) onto an OS4 dark-glass `416x200` card."""
     tw, th = target_size
@@ -338,7 +340,7 @@ def compose_suntime_curve_card(
     # Fit source cleanly across the card width, anchored slightly below vertical center
     scaled = nine_slice_vertical_fit(rgba, (tw, int(round(th * 0.72))), cap_top=22, cap_bottom=22)
     y_off = (th - scaled.height) // 2 + 6
-    card_mask = _rounded_rect_mask((tw, th), radius=30)
+    card_mask = stock_mask.convert("L") if (stock_mask is not None and stock_mask.size == (tw, th)) else _rounded_rect_mask((tw, th), radius=36)
 
     # Blend curve gradient over dark-glass card and reapply crisp rounded mask
     blended = Image.alpha_composite(card, scaled_on_canvas(scaled, (tw, th), (0, y_off)))
@@ -352,18 +354,23 @@ def scaled_on_canvas(img: Image.Image, canvas_size: Tuple[int, int], pos: Tuple[
     return out
 
 
-def fit_preview_card(src: Image.Image, target_size: Tuple[int, int] = (384, 180)) -> Image.Image:
-    """Aspect-safe fit for widget preview cards preserving rounded corners and dark canvas."""
+def fit_preview_card(
+    src: Image.Image,
+    target_size: Tuple[int, int] = (384, 180),
+    stock_mask: Optional[Image.Image] = None,
+) -> Image.Image:
+    """Aspect-safe fit for widget preview cards matching o65m stock rounded corners."""
     tw, th = target_size
     rgba = src.convert("RGBA")
-    if rgba.size == (tw, th):
+    if rgba.size == (tw, th) and stock_mask is None:
         return rgba
     fitted = ImageOps.contain(rgba, (tw, th), method=Image.Resampling.LANCZOS)
     bg = _make_dark_glass_card((tw, th), (24, 28, 36), (14, 16, 22))
     x0 = (tw - fitted.width) // 2
     y0 = (th - fitted.height) // 2
     out = Image.alpha_composite(bg, scaled_on_canvas(fitted, (tw, th), (x0, y0)))
-    out.putalpha(_rounded_rect_mask((tw, th), radius=24))
+    mask = stock_mask.convert("L") if (stock_mask is not None and stock_mask.size == (tw, th)) else _rounded_rect_mask((tw, th), radius=32)
+    out.putalpha(mask)
     return out
 
 
@@ -387,14 +394,33 @@ def tint_dark_glass_bg(
     target_size: Tuple[int, int],
     tint_rgb: Tuple[int, int, int],
     tint_alpha: float,
+    stock_mask: Optional[Image.Image] = None,
 ) -> Image.Image:
-    """Create a cohesive OS4 dark-glass tinted variant while preserving rounded corners."""
-    fitted = nine_slice_vertical_fit(base_bg, target_size, cap_top=44, cap_bottom=44)
-    alpha_mask = fitted.getchannel("A")
-    overlay = Image.new("RGBA", target_size, (tint_rgb[0], tint_rgb[1], tint_rgb[2], int(round(255 * tint_alpha))))
-    tinted = Image.alpha_composite(fitted.convert("RGBA"), overlay)
-    tinted.putalpha(alpha_mask)
-    return tinted
+    """Create a cohesive OS4 dark-glass tinted variant matching o65m stock rounded corners."""
+    tw, th = target_size
+    full = extract_fullbleed_os4_surface(base_bg, tw, th, bg_rgb=(14, 18, 24))
+    overlay = Image.new("RGBA", (tw, th), (tint_rgb[0], tint_rgb[1], tint_rgb[2], int(round(255 * tint_alpha))))
+    tinted = Image.alpha_composite(full, overlay)
+    return precomposite_os4_card(
+        tinted,
+        tw,
+        th,
+        bg_rgb=(14, 18, 24),
+        rim_alpha=24,
+        corner_radius=36,
+        stock_mask=stock_mask,
+        fullbleed=False,
+    )
+
+
+def _stock_alpha_mask(payload: bytes) -> Optional[Image.Image]:
+    try:
+        m = decode_lvgl_v9_to_pil(payload).getchannel("A")
+        if m.getpixel((0, 0)) > 128:
+            return None
+        return m
+    except Exception:
+        return None
 
 
 def _target_size_and_flags(payload: bytes, fallback_size: Tuple[int, int]) -> Tuple[Tuple[int, int], bool]:
@@ -451,7 +477,17 @@ def port_weather_media_widgets(
                 continue
             target_size, _ = _target_size_and_flags(entries[dst_hash], (416, 200))
             src_img = decode_lvgl_v9_to_pil(grasslte_map[src_path])
-            fitted = nine_slice_vertical_fit(src_img, target_size, cap_top=44, cap_bottom=44)
+            stock_mask = _stock_alpha_mask(entries[dst_hash])
+            fitted = precomposite_os4_card(
+                src_img,
+                target_size[0],
+                target_size[1],
+                bg_rgb=(18, 24, 36),
+                rim_alpha=24,
+                corner_radius=36,
+                stock_mask=stock_mask,
+                fullbleed=True,
+            )
             new_pay = _encode_lvgl_v9_i8_dithered(fitted, compress=True, dither=dither_bg, colors=bg_colors)
             _verify_i8_payload(new_pay, target_size, True)
             entries[dst_hash] = new_pay
@@ -464,7 +500,7 @@ def port_weather_media_widgets(
                 continue
             target_size, _ = _target_size_and_flags(entries[dst_hash], (384, 180))
             src_img = decode_lvgl_v9_to_pil(grasslte_map[src_path])
-            card = fit_preview_card(src_img, target_size)
+            card = fit_preview_card(src_img, target_size, stock_mask=_stock_alpha_mask(entries[dst_hash]))
             new_pay = _encode_lvgl_v9_i8_dithered(card, compress=True, dither=dither_bg, colors=256)
             _verify_i8_payload(new_pay, target_size, True)
             entries[dst_hash] = new_pay
@@ -490,7 +526,7 @@ def port_weather_media_widgets(
                 continue
             target_size, _ = _target_size_and_flags(entries[dst_hash], (416, 200))
             src_img = decode_lvgl_v9_to_pil(grasslte_map[src_path])
-            curve = compose_suntime_curve_card(src_img, target_size)
+            curve = compose_suntime_curve_card(src_img, target_size, stock_mask=_stock_alpha_mask(entries[dst_hash]))
             new_pay = _encode_lvgl_v9_i8_dithered(curve, compress=True, dither=dither_bg, colors=256)
             _verify_i8_payload(new_pay, target_size, True)
             entries[dst_hash] = new_pay
@@ -519,7 +555,7 @@ def port_weather_media_widgets(
             target_size, compress = _target_size_and_flags(entries[dst_hash], fallback_size)
             src_img = decode_lvgl_v9_to_pil(grasslte_map[src_path])
             if dst_name == "widget_light12.bin":
-                processed = fit_preview_card(src_img, target_size)
+                processed = fit_preview_card(src_img, target_size, stock_mask=_stock_alpha_mask(entries[dst_hash]))
                 new_pay = _encode_lvgl_v9_i8_dithered(processed, compress=compress, dither=dither_bg, colors=256)
             else:
                 processed = fit_icon_contain(src_img, target_size) if src_img.size != target_size else src_img
@@ -536,7 +572,13 @@ def port_weather_media_widgets(
                 if dst_hash not in entries:
                     continue
                 target_size, compress = _target_size_and_flags(entries[dst_hash], (416, 200))
-                variant = tint_dark_glass_bg(base_bg, target_size, tint_rgb, tint_alpha)
+                variant = tint_dark_glass_bg(
+                    base_bg,
+                    target_size,
+                    tint_rgb,
+                    tint_alpha,
+                    stock_mask=_stock_alpha_mask(entries[dst_hash]),
+                )
                 new_pay = _encode_lvgl_v9_i8_dithered(variant, compress=compress, dither=dither_bg, colors=256)
                 _verify_i8_payload(new_pay, target_size, compress)
                 entries[dst_hash] = new_pay

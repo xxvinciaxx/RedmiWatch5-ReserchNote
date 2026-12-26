@@ -2,8 +2,8 @@ schema = 1
 
 [module]
 id = "o65m_core"
-version = "1.4.13"
-version_code = 22
+version = "1.4.14"
+version_code = 23
 kind = "target"
 language = "c"
 lifecycle = "removable"

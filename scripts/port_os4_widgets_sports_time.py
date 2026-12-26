@@ -33,6 +33,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from os4_widget_compositor import extract_fullbleed_os4_surface, precomposite_os4_card  # noqa: E402
 from egmi_res_tool import (  # noqa: E402
     LV_COLOR_FORMAT_I8,
     LV_IMAGE_COMPRESS_RLE,
@@ -155,6 +156,19 @@ def _make_rounded_card_backdrop(
     return Image.merge("RGBA", (r, g, b, a))
 
 
+def _stock_alpha_mask(entries: Dict[int, bytes], key: str) -> Optional[Image.Image]:
+    raw = entries.get(bkdr1313(key))
+    if raw is None:
+        return None
+    try:
+        m = _decode_image(raw).getchannel("A")
+        if m.getpixel((0, 0)) > 128:
+            return None
+        return m
+    except Exception:
+        return None
+
+
 def _composite_rounded_card(
     src_img: Image.Image,
     target_size: Tuple[int, int],
@@ -164,8 +178,24 @@ def _composite_rounded_card(
     radius: int = 36,
     mirror: bool = False,
     use_nine_slice: bool = True,
+    stock_mask: Optional[Image.Image] = None,
+    fullbleed: bool = False,
 ) -> Image.Image:
-    """Pre-composite a translucent OS4 card onto an opaque rounded-rect backdrop."""
+    """Pre-composite an OS4 card onto an opaque backdrop matching o65m's exact corner mask."""
+    tw, th = target_size
+    if fullbleed:
+        card = precomposite_os4_card(
+            src_img,
+            tw,
+            th,
+            bg_rgb=base_rgb,
+            rim_alpha=rim_rgba[3],
+            corner_radius=radius,
+            stock_mask=stock_mask,
+            fullbleed=True,
+        )
+        return ImageOps.mirror(card) if mirror else card
+
     backdrop = _make_rounded_card_backdrop(
         target_size, base_rgb=base_rgb, rim_rgba=rim_rgba, radius=radius
     )
@@ -177,12 +207,10 @@ def _composite_rounded_card(
     if mirror:
         fg = ImageOps.mirror(fg)
 
-    # Composite foreground onto opaque backdrop, then clip to backdrop's rounded alpha
-    # so corners remain cleanly transparent while the entire card interior is 100% opaque.
     combined = Image.alpha_composite(backdrop, fg)
-    _, _, _, back_a = backdrop.split()
+    mask_a = stock_mask.convert("L") if (stock_mask is not None and stock_mask.size == target_size) else backdrop.split()[3]
     r, g, b, _ = combined.split()
-    return Image.merge("RGBA", (r, g, b, back_a))
+    return Image.merge("RGBA", (r, g, b, mask_a))
 
 
 def _dark_tint_contrast_safe(
@@ -313,17 +341,32 @@ def _port_sport_record(
 
     if bg_raw is not None:
         bg_img = _decode_image(bg_raw)
-        card_416 = _composite_rounded_card(
+        for key in ("widgets/sprd_widget_bg.bin", "widgets/sprd_record_bg.bin", "widgets/sprd_widget_bg_go.bin"):
+            card_416 = _composite_rounded_card(
+                bg_img,
+                (416, 200),
+                base_rgb=(22, 25, 30),
+                rim_rgba=(255, 255, 255, 28),
+                radius=33,
+                stock_mask=_stock_alpha_mask(entries, key),
+                fullbleed=True,
+            )
+            if _patch_entry(entries, key, card_416, (416, 200), compress=True):
+                ported_cards.append(key)
+
+        go_rtl_mask = _stock_alpha_mask(entries, "widgets/sprd_widget_bg_go_rtl.bin")
+        go_card_rtl = _composite_rounded_card(
             bg_img,
             (416, 200),
             base_rgb=(22, 25, 30),
             rim_rgba=(255, 255, 255, 28),
-            radius=40,
-            use_nine_slice=True,
+            radius=33,
+            mirror=True,
+            stock_mask=go_rtl_mask,
+            fullbleed=True,
         )
-        for key in ("widgets/sprd_widget_bg.bin", "widgets/sprd_record_bg.bin"):
-            if _patch_entry(entries, key, card_416, (416, 200), compress=True):
-                ported_cards.append(key)
+        if _patch_entry(entries, "widgets/sprd_widget_bg_go_rtl.bin", go_card_rtl, (416, 200), compress=True):
+            ported_cards.append("widgets/sprd_widget_bg_go_rtl.bin")
 
         # 384x180 previews
         card_384 = _composite_rounded_card(
@@ -331,44 +374,23 @@ def _port_sport_record(
             (384, 180),
             base_rgb=(22, 25, 30),
             rim_rgba=(255, 255, 255, 28),
-            radius=36,
-            use_nine_slice=True,
+            radius=32,
+            stock_mask=_stock_alpha_mask(entries, "widgets/sprd_widget_record.bin"),
+            fullbleed=True,
         )
         if _patch_entry(entries, "widgets/sprd_widget_record.bin", card_384, (384, 180), compress=True):
             ported_cards.append("widgets/sprd_widget_record.bin")
 
     if exist_raw is not None:
         exist_img = _decode_image(exist_raw)
-        go_card = _composite_rounded_card(
-            exist_img,
-            (416, 200),
-            base_rgb=(22, 25, 30),
-            rim_rgba=(255, 255, 255, 28),
-            radius=40,
-            mirror=False,
-            use_nine_slice=True,
-        )
-        go_card_rtl = _composite_rounded_card(
-            exist_img,
-            (416, 200),
-            base_rgb=(22, 25, 30),
-            rim_rgba=(255, 255, 255, 28),
-            radius=40,
-            mirror=True,
-            use_nine_slice=True,
-        )
-        if _patch_entry(entries, "widgets/sprd_widget_bg_go.bin", go_card, (416, 200), compress=True):
-            ported_cards.append("widgets/sprd_widget_bg_go.bin")
-        if _patch_entry(entries, "widgets/sprd_widget_bg_go_rtl.bin", go_card_rtl, (416, 200), compress=True):
-            ported_cards.append("widgets/sprd_widget_bg_go_rtl.bin")
-
         report_384 = _composite_rounded_card(
             exist_img,
             (384, 180),
             base_rgb=(22, 25, 30),
             rim_rgba=(255, 255, 255, 28),
-            radius=36,
+            radius=32,
             use_nine_slice=True,
+            stock_mask=_stock_alpha_mask(entries, "widgets/sprd_widget_report.bin"),
         )
         if _patch_entry(entries, "widgets/sprd_widget_report.bin", report_384, (384, 180), compress=True):
             ported_cards.append("widgets/sprd_widget_report.bin")
@@ -396,13 +418,29 @@ def _port_sports(
 
     dark_raw = grasslte_map.get("sports/widgets_preview/widget12_dark.bin")
     if dark_raw is not None:
-        dark_img = _fit_nine_slice_card(_decode_image(dark_raw), (384, 180))
+        dark_img = _composite_rounded_card(
+            _decode_image(dark_raw),
+            (384, 180),
+            base_rgb=(22, 26, 32),
+            rim_rgba=(255, 255, 255, 28),
+            radius=32,
+            use_nine_slice=True,
+            stock_mask=_stock_alpha_mask(entries, "widgets_preview/widget12_dark.bin"),
+        )
         if _patch_entry(entries, "widgets_preview/widget12_dark.bin", dark_img, (384, 180), compress=True):
             ported.append("widgets_preview/widget12_dark.bin")
 
     light_raw = grasslte_map.get("sports/widgets_preview/widget12_light.bin")
     if light_raw is not None:
-        light_img = _fit_nine_slice_card(_decode_image(light_raw), (384, 180))
+        light_img = _composite_rounded_card(
+            _decode_image(light_raw),
+            (384, 180),
+            base_rgb=(22, 26, 32),
+            rim_rgba=(255, 255, 255, 28),
+            radius=32,
+            use_nine_slice=True,
+            stock_mask=_stock_alpha_mask(entries, "widgets_preview/widget12_light.bin"),
+        )
         if dark_safe_sport_light:
             light_img = _dark_tint_contrast_safe(light_img, base_rgb=(22, 26, 32), dark_weight=0.80)
         if _patch_entry(entries, "widgets_preview/widget12_light.bin", light_img, (384, 180), compress=True):
@@ -446,39 +484,39 @@ def _port_timer(
         if _patch_entry(entries, "timer_logo.bin", logo_img, (80, 80), compress=True):
             ported.append("timer_logo.bin")
 
-    # Light-safe OS4 card for dark stock timer digits (9-slice fit preserves corners + bright surface)
-    light_raw = _get_first_available(
+    # Leave live widget_bg.bin as stock clean blank card (grasslte has no blank 416px light timer card).
+    preview_src = _get_first_available(
         grasslte_map,
-        ("timer/icon/widget_light12.bin", "timer/icon/widget_light12_five.bin"),
+        (
+            "timer/icon/widget_timer12_preview.bin",
+            "timer/icon/widget_light12_five.bin",
+            "timer/icon/widget_light12.bin",
+        ),
     )
-    if light_raw is not None:
-        light_src = _decode_image(light_raw)
-        bg_416 = _composite_rounded_card(
-            light_src,
-            (416, 200),
-            base_rgb=(238, 238, 240),
-            rim_rgba=(255, 255, 255, 110),
-            radius=40,
-            use_nine_slice=True,
-        )
-        if _patch_entry(entries, "widget_bg.bin", bg_416, (416, 200), compress=True):
-            ported.append("widget_bg.bin")
-
-        preview_src = grasslte_map.get("timer/icon/widget_timer12_preview.bin") or light_raw
+    if preview_src is not None:
         preview_img = _composite_rounded_card(
             _decode_image(preview_src),
             (384, 180),
             base_rgb=(238, 238, 240),
             rim_rgba=(255, 255, 255, 110),
-            radius=36,
+            radius=32,
             use_nine_slice=True,
+            stock_mask=_stock_alpha_mask(entries, "widget_timer12_preview.bin"),
         )
         if _patch_entry(entries, "widget_timer12_preview.bin", preview_img, (384, 180), compress=True):
             ported.append("widget_timer12_preview.bin")
 
     dark_raw = grasslte_map.get("timer/icon/widget_dark12.bin")
     if dark_raw is not None:
-        dark_img = _fit_nine_slice_card(_decode_image(dark_raw), (384, 184))
+        dark_img = _composite_rounded_card(
+            _decode_image(dark_raw),
+            (384, 184),
+            base_rgb=(22, 26, 32),
+            rim_rgba=(255, 255, 255, 28),
+            radius=41,
+            use_nine_slice=True,
+            stock_mask=_stock_alpha_mask(entries, "widget_dark12.bin"),
+        )
         if _patch_entry(entries, "widget_dark12.bin", dark_img, (384, 184), compress=True):
             ported.append("widget_dark12.bin")
 
@@ -520,8 +558,9 @@ def _port_chronograph(
             (384, 180),
             base_rgb=(238, 238, 240),
             rim_rgba=(255, 255, 255, 110),
-            radius=36,
+            radius=32,
             use_nine_slice=True,
+            stock_mask=_stock_alpha_mask(entries, "icon/widget_stopwach12_preview.bin"),
         )
         if _patch_entry(
             entries,
@@ -570,8 +609,9 @@ def _port_alarm(
             (384, 180),
             base_rgb=(236, 236, 238),
             rim_rgba=(255, 255, 255, 110),
-            radius=36,
-            use_nine_slice=True,
+            radius=32,
+            stock_mask=_stock_alpha_mask(entries, "black.bin"),
+            fullbleed=True,
         )
         if _patch_entry(entries, "black.bin", bg_img, (384, 180), compress=True):
             ported.append("black.bin")

@@ -26,7 +26,7 @@ from __future__ import annotations
 import struct
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Tuple
+from typing import List, Optional, TYPE_CHECKING, Tuple
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -299,66 +299,145 @@ def nine_slice_resize(
     return out
 
 
+def extract_fullbleed_os4_surface(
+    src: "Image.Image",
+    target_w: int,
+    target_h: int,
+    bg_rgb: Optional[Tuple[int, int, int]] = None,
+) -> "Image.Image":
+    """Strip grasslte's circular/stadium pill padding & corners, returning a full-bleed RGBA surface.
+
+    grasslte's 416x176 OS4 widget cards have R~82px transparent stadium-pill corners and
+    (4,5,4,5) outer padding. Extending each opaque interior row outward to the full image
+    width eliminates circular-watch corner cutouts and flat-gray corner seams before
+    applying o65m's exact rectangular squircle mask (R=36 for 416x200, R=32 for 384x180).
+    """
+    Image, _ = _require_pillow()
+    rgba = src.convert("RGBA")
+    sw, sh = rgba.size
+    px = rgba.load()
+    alpha_band = rgba.getchannel("A")
+    _, max_a = alpha_band.getextrema()
+    if max_a == 0:
+        fill = (bg_rgb[0], bg_rgb[1], bg_rgb[2], 255) if bg_rgb else (18, 22, 28, 255)
+        return Image.new("RGBA", (target_w, target_h), fill)
+
+    thr = max(16, int(max_a * 0.85))
+    row_spans: List[Optional[Tuple[int, int]]] = []
+    for y in range(sh):
+        xl = -1
+        xr = -1
+        for x in range(sw):
+            if px[x, y][3] >= thr:
+                xl = x
+                break
+        if xl >= 0:
+            for x in range(sw - 1, xl - 1, -1):
+                if px[x, y][3] >= thr:
+                    xr = x
+                    break
+        row_spans.append((xl, xr) if xl >= 0 and xr >= xl else None)
+
+    active_ys = [y for y, sp in enumerate(row_spans) if sp is not None]
+    if not active_ys:
+        fill = (bg_rgb[0], bg_rgb[1], bg_rgb[2], 255) if bg_rgb else (18, 22, 28, 255)
+        return Image.new("RGBA", (target_w, target_h), fill)
+
+    y_top, y_bot = active_ys[0], active_ys[-1]
+    # Inset vertically by 2px when tall enough to avoid top/bottom AA fringe pixels.
+    if y_bot - y_top >= 12:
+        y_top += 2
+        y_bot -= 2
+
+    crop_h = y_bot - y_top + 1
+    full = Image.new("RGBA", (sw, crop_h), (0, 0, 0, 255))
+    fpx = full.load()
+    for oy, y in enumerate(range(y_top, y_bot + 1)):
+        sp = row_spans[y]
+        if sp is None:
+            continue
+        xl, xr = sp
+        # Inset horizontally by 2px when wide enough to sample clean interior gradient pixels.
+        if xr - xl >= 12:
+            xl += 2
+            xr -= 2
+        left_p = px[xl, y]
+        right_p = px[xr, y]
+        for x in range(0, xl):
+            fpx[x, oy] = left_p
+        for x in range(xl, xr + 1):
+            fpx[x, oy] = px[x, y]
+        for x in range(xr + 1, sw):
+            fpx[x, oy] = right_p
+
+    resized = full.resize((target_w, target_h), Image.Resampling.LANCZOS)
+    if bg_rgb is not None:
+        base = Image.new("RGBA", (target_w, target_h), (bg_rgb[0], bg_rgb[1], bg_rgb[2], 255))
+        resized = Image.alpha_composite(base, resized)
+    return resized
+
+
 def precomposite_os4_card(
     fg: "Image.Image",
     target_w: int,
     target_h: int,
     bg_rgb: Tuple[int, int, int] = (18, 22, 28),
-    rim_alpha: int = 36,
-    corner_radius: int = 28,
+    rim_alpha: int = 28,
+    corner_radius: int = 36,
+    stock_mask: Optional["Image.Image"] = None,
+    fullbleed: bool = True,
 ) -> "Image.Image":
-    """Composite a translucent OS4 foreground onto a dark rounded-rect OLED card.
+    """Composite an OS4 foreground onto a clean OLED card matching o65m's exact corner mask.
 
-    Adds a subtle 1px glass rim highlight and applies a clean rounded-rectangle
-    alpha mask matching `o65m`'s transparent widget card corners.
+    When ``stock_mask`` (an L-mode alpha image from o65m stock) is provided, the output
+    matches o65m's exact squircle corner geometry pixel-for-pixel. When ``fullbleed=True``
+    (default for live widget backgrounds), grasslte's R~82px stadium-pill corners are
+    edge-extended to full bleed before masking so corners never clip o65m text.
     """
     Image, ImageDraw = _require_pillow()
+    from PIL import ImageChops, ImageFilter
 
     if target_w <= 0 or target_h <= 0:
         raise ValueError(f"Invalid target card dimensions: {target_w}x{target_h}")
 
     r = max(0, min(corner_radius, target_w // 2, target_h // 2))
 
-    # Build rounded-rectangle mask at 2x supersampling for smooth anti-aliased corners.
-    ss = 2
-    mask_hi = Image.new("L", (target_w * ss, target_h * ss), 0)
-    mdraw = ImageDraw.Draw(mask_hi)
-    mdraw.rounded_rectangle(
-        (0, 0, target_w * ss - 1, target_h * ss - 1),
-        radius=r * ss,
-        fill=255,
-    )
-    mask = mask_hi.resize((target_w, target_h), Image.Resampling.LANCZOS)
+    if stock_mask is not None and stock_mask.size == (target_w, target_h):
+        mask = stock_mask.convert("L")
+    else:
+        ss = 2
+        mask_hi = Image.new("L", (target_w * ss, target_h * ss), 0)
+        mdraw = ImageDraw.Draw(mask_hi)
+        mdraw.rounded_rectangle(
+            (0, 0, target_w * ss - 1, target_h * ss - 1),
+            radius=r * ss,
+            fill=255,
+        )
+        mask = mask_hi.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
-    # Dark OLED backdrop clipped to rounded mask.
-    card = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
-    bg = Image.new("RGBA", (target_w, target_h), (bg_rgb[0], bg_rgb[1], bg_rgb[2], 255))
-    card.paste(bg, (0, 0), mask)
-
-    # Resize foreground preserving corner radii and composite inside card.
     fg_rgba = fg.convert("RGBA")
-    if fg_rgba.size != (target_w, target_h):
-        fg_rgba = nine_slice_resize(fg_rgba, target_w, target_h, corner_px=r)
-    card = Image.alpha_composite(card, fg_rgba)
+    if fullbleed:
+        card = extract_fullbleed_os4_surface(fg_rgba, target_w, target_h, bg_rgb=bg_rgb)
+    else:
+        card = Image.new("RGBA", (target_w, target_h), (bg_rgb[0], bg_rgb[1], bg_rgb[2], 255))
+        if fg_rgba.size != (target_w, target_h):
+            fg_rgba = nine_slice_resize(fg_rgba, target_w, target_h, corner_px=min(r, 28))
+        card = Image.alpha_composite(card, fg_rgba)
 
-    # Clip composite back to exact rounded-rect mask so corners stay transparent.
     clipped = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
     clipped.paste(card, (0, 0), mask)
 
-    # Subtle 1px HyperOS 4 glass rim highlight around the card perimeter.
+    # Subtle 1px HyperOS 4 glass rim highlight following the exact o65m mask perimeter.
     if rim_alpha > 0:
-        rim_layer = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
-        rdraw = ImageDraw.Draw(rim_layer)
-        rdraw.rounded_rectangle(
-            (0, 0, target_w - 1, target_h - 1),
-            radius=r,
-            outline=(255, 255, 255, max(0, min(255, rim_alpha))),
-            width=1,
-        )
-        # Keep rim inside the rounded mask.
-        rim_clipped = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
-        rim_clipped.paste(rim_layer, (0, 0), mask)
-        clipped = Image.alpha_composite(clipped, rim_clipped)
+        padded = Image.new("L", (target_w + 2, target_h + 2), 0)
+        padded.paste(mask, (1, 1))
+        eroded = padded.filter(ImageFilter.MinFilter(3)).crop((1, 1, target_w + 1, target_h + 1))
+        rim_edge = ImageChops.subtract(mask, eroded)
+        scale = max(0, min(255, rim_alpha)) / 255.0
+        rim_a = rim_edge.point(lambda v: int(round(v * scale)))
+        rim_layer = Image.new("RGBA", (target_w, target_h), (255, 255, 255, 0))
+        rim_layer.putalpha(rim_a)
+        clipped = Image.alpha_composite(clipped, rim_layer)
 
     return clipped
 

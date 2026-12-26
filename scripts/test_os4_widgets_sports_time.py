@@ -175,7 +175,7 @@ class TestPortOs4WidgetsSportsTimeSynthetic(unittest.TestCase):
         patched = port_sports_time_widgets(o65_map, grasslte, dark_safe_sport_light=True, stats=stats)
 
         self.assertEqual(set(patched.keys()), set(o65_map.keys()))
-        self.assertEqual(stats["total_ported"], 161 + 6 + 2 + 7 + 4 + 3)
+        self.assertEqual(stats["total_ported"], 161 + 6 + 2 + 6 + 4 + 3)
 
         # sport_record.res checks
         _, sr = parse_egmi_res(patched["sport_record.res"])
@@ -189,11 +189,12 @@ class TestPortOs4WidgetsSportsTimeSynthetic(unittest.TestCase):
         self.assertEqual(bg_im.getpixel((208, 100))[3], 255)  # opaque center
         self.assertEqual(bg_im.getpixel((0, 0))[3], 0)  # rounded corner transparent
 
+        # Live sprd_widget_bg_go uses clean blank record_widget13_bg.bin (never baked GPS preview exist.bin)
         go_im = _assert_rle_i8(self, sr[bkdr1313("widgets/sprd_widget_bg_go.bin")], (416, 200))
         rtl_im = _assert_rle_i8(self, sr[bkdr1313("widgets/sprd_widget_bg_go_rtl.bin")], (416, 200))
-        # Green marker is on the left for LTR and right for RTL
-        self.assertGreater(go_im.getpixel((30, 100))[1], 180)
-        self.assertGreater(rtl_im.getpixel((415 - 30, 100))[1], 180)
+        self.assertLess(go_im.getpixel((30, 100))[1], 100)
+        self.assertGreaterEqual(go_im.getpixel((20, 20))[3], 250)
+        self.assertGreaterEqual(rtl_im.getpixel((395, 20))[3], 250)
 
         # sports.res checks
         _, sp = parse_egmi_res(patched["sports.res"])
@@ -263,7 +264,7 @@ class TestPortOs4WidgetsSportsTimeRealFirmware(unittest.TestCase):
         self.assertEqual(packs["sport_record.res"]["sport_icons"], 161)
         self.assertEqual(packs["sport_record.res"]["ported_count"], 167)
         self.assertEqual(packs["sports.res"]["ported_count"], 2)
-        self.assertEqual(packs["timer.res"]["ported_count"], 7)
+        self.assertEqual(packs["timer.res"]["ported_count"], 6)
         self.assertEqual(packs["chronograph.res"]["ported_count"], 4)
         self.assertEqual(packs["alarm.res"]["ported_count"], 3)
 

@@ -45,7 +45,7 @@
 #include "motion_backdrop.h"
 
 #define O65M_CORE_MODULE_ID       "o65m_core"
-#define O65M_CORE_MODULE_VERSION  "1.4.13"
+#define O65M_CORE_MODULE_VERSION  "1.4.14"
 #define O65M_CORE_TICK_MS         500u
 
 #ifndef CANOPUS_TARGET_ID
@@ -225,7 +225,7 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
     /* Section 1: Core Status */
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_section_props_v1 sec = {
-            sizeof(sec), "运行状态 v1.4.13", fg_strlen("运行状态 v1.4.13")
+            sizeof(sec), "运行状态 v1.4.14", fg_strlen("运行状态 v1.4.14")
         };
         rc = ctx->ui->section(tree, 10u, &sec);
     }

@@ -319,6 +319,8 @@ typedef struct {
     void                            *pill_btn_x_lbl;
     uint8_t                          pill_is_media_mode;
     uint8_t                          pill_backdrop_valid;
+    uint8_t                          pill_blur_dsc_idx;
+    uint32_t                         pill_last_close_ms;
     uint8_t                          pill_media_playing;
     uint8_t                          pill_media_is_qa;
     uint8_t                          pill_is_status_toast;
@@ -396,7 +398,7 @@ typedef struct {
     mvg_lv_image_dsc_t               backdrop_dsc;
     vg_lite_buffer_t                 pill_blur_buf;
     uint32_t                         pill_blur_allocated;
-    mvg_lv_image_dsc_t               pill_blur_dsc;
+    mvg_lv_image_dsc_t               pill_blur_dsc[2];
     uint32_t                         path_slots[MVG_MAX_DRAW_SLOTS][O65M_VMOT_SLOT_WORDS];
     vg_lite_path_t                   path_objs[MVG_MAX_DRAW_SLOTS];
     vg_lite_matrix_t                 mat_slots[MVG_MAX_DRAW_SLOTS];
@@ -852,6 +854,7 @@ static void mvg_close_pill(void)
 {
     mvg_island_stop_timer();
     if (g_mvg.pill_root) {
+        g_mvg.pill_last_close_ms = mvg_now_ms();
         CALL_FW(fn_lv_obj_delete_t, FW_LV_OBJ_DELETE)(g_mvg.pill_root);
         g_mvg.pill_root        = (void *)0;
         g_mvg.pill_box         = (void *)0;
@@ -887,7 +890,7 @@ static void mvg_close_pill(void)
         g_mvg.pill_blur_allocated = 0u;
     }
     g_mvg.pill_is_media_mode     = 0u;
-    g_mvg.pill_backdrop_valid    = 0u;
+    g_mvg.pill_blur_dsc_idx      = 0u;
     g_mvg.pill_media_is_qa       = 0u;
     g_mvg.pill_is_status_toast   = 0u;
     g_mvg.pill_touch_active      = 0u;
@@ -973,11 +976,22 @@ static void mvg_island_apply_layout(int32_t w, int32_t h, int32_t y)
                                          inner_x, inner_y, bw, bh, br);
             mvg_dcache_clean_invalidate(g_mvg.pill_blur_buf.memory,
                                         (uint32_t)g_mvg.pill_blur_buf.stride * bh);
-            g_mvg.pill_blur_dsc.w         = (uint16_t)bw;
-            g_mvg.pill_blur_dsc.h         = (uint16_t)bh;
-            g_mvg.pill_blur_dsc.data_size = (uint32_t)g_mvg.pill_blur_buf.stride * bh;
-            CALL_FW(fn_lv_image_set_src_t, FW_LV_IMAGE_SET_SRC)(g_mvg.pill_blur_img, &g_mvg.pill_blur_dsc);
-            CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_blur_img, MVG_ALIGN_TOP_LEFT, 0, 0);
+            g_mvg.pill_blur_dsc_idx ^= 1u;
+            {
+                mvg_lv_image_dsc_t *dsc = &g_mvg.pill_blur_dsc[g_mvg.pill_blur_dsc_idx];
+                dsc->magic     = MVG_LV_IMG_MAGIC;
+                dsc->cf        = MVG_LV_CF_ARGB8888;
+                dsc->flags     = MVG_LV_IMG_FLAGS_ZERO_COPY;
+                dsc->w         = (uint16_t)bw;
+                dsc->h         = (uint16_t)bh;
+                dsc->stride    = (uint16_t)g_mvg.pill_blur_buf.stride;
+                dsc->data_size = (uint32_t)g_mvg.pill_blur_buf.stride * bh;
+                dsc->data      = (const uint8_t *)g_mvg.pill_blur_buf.memory;
+                CALL_FW(fn_lv_image_set_src_t, FW_LV_IMAGE_SET_SRC)(g_mvg.pill_blur_img, dsc);
+                CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(g_mvg.pill_blur_img, (int32_t)bw, (int32_t)bh);
+                CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(g_mvg.pill_blur_img, MVG_ALIGN_TOP_LEFT, 0, 0);
+                CALL_FW(fn_lv_obj_invalidate_t, FW_LV_OBJ_INVALIDATE)(g_mvg.pill_blur_img);
+            }
         }
     }
     if (g_mvg.pill_glint) {
@@ -1354,11 +1368,21 @@ static void mvg_render_pill_blur_rounded(uint8_t *dst, uint32_t dst_stride,
             b = (p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11) >> 4;
             g = (p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11) >> 4;
             r = (p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11) >> 4;
-            /* Obsidian frosted glass tint: 52% blurred scene + 48% #090C12 for razor-sharp white CJK text */
-            drow[x * 4u + 0u] = (uint8_t)((b * 133u + 0x12u * 123u) >> 8);
-            drow[x * 4u + 1u] = (uint8_t)((g * 133u + 0x0Cu * 123u) >> 8);
-            drow[x * 4u + 2u] = (uint8_t)((r * 133u + 0x09u * 123u) >> 8);
-            drow[x * 4u + 3u] = alpha;
+            /* Obsidian frosted glass tint: 52% blurred scene + 48% #090C12, premultiplied for AA corners */
+            {
+                uint32_t out_b = (b * 133u + 0x12u * 123u) >> 8;
+                uint32_t out_g = (g * 133u + 0x0Cu * 123u) >> 8;
+                uint32_t out_r = (r * 133u + 0x09u * 123u) >> 8;
+                if (alpha < 255u) {
+                    out_b = (out_b * alpha) / 255u;
+                    out_g = (out_g * alpha) / 255u;
+                    out_r = (out_r * alpha) / 255u;
+                }
+                drow[x * 4u + 0u] = (uint8_t)out_b;
+                drow[x * 4u + 1u] = (uint8_t)out_g;
+                drow[x * 4u + 2u] = (uint8_t)out_r;
+                drow[x * 4u + 3u] = alpha;
+            }
         }
     }
 }
@@ -1480,7 +1504,9 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
     /* If a pill is already on screen, LVGL has not yet flushed its removal to the HW
      * framebuffer; re-capturing immediately after mvg_close_pill() would bake the old
      * black capsule into backdrop_bgra. Reuse the clean backdrop captured before the first pill. */
-    uint8_t reuse_backdrop = (g_mvg.pill_root != (void *)0 && g_mvg.pill_backdrop_valid) ? 1u : 0u;
+    uint32_t since_close = mvg_now_ms() - g_mvg.pill_last_close_ms;
+    uint8_t reuse_backdrop = (g_mvg.pill_backdrop_valid &&
+                              (g_mvg.pill_root != (void *)0 || since_close < 150u)) ? 1u : 0u;
     mvg_close_pill();
     top = CALL_FW(fn_lv_layer_top_t, FW_LV_LAYER_TOP)((void *)0);
     if (!top) return -1;
@@ -1516,19 +1542,20 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
                     mvg_render_pill_blur_rounded((uint8_t *)g_mvg.pill_blur_buf.memory,
                                                  (uint32_t)g_mvg.pill_blur_buf.stride,
                                                  g_mvg.backdrop_bgra,
-                                                 ((int32_t)MVG_SCREEN_W - 102) / 2, -53,
+                                                 ((int32_t)MVG_SCREEN_W - 102) / 2, 15,
                                                  102u, 30u, 15u);
                     mvg_dcache_clean_invalidate(g_mvg.pill_blur_buf.memory,
                                                 (uint32_t)g_mvg.pill_blur_buf.stride * 30u);
-                    mvg_zero(&g_mvg.pill_blur_dsc, (uint32_t)sizeof(g_mvg.pill_blur_dsc));
-                    g_mvg.pill_blur_dsc.magic     = MVG_LV_IMG_MAGIC;
-                    g_mvg.pill_blur_dsc.cf        = MVG_LV_CF_ARGB8888;
-                    g_mvg.pill_blur_dsc.flags     = MVG_LV_IMG_FLAGS_ZERO_COPY;
-                    g_mvg.pill_blur_dsc.w         = 102u;
-                    g_mvg.pill_blur_dsc.h         = 30u;
-                    g_mvg.pill_blur_dsc.stride    = (uint16_t)g_mvg.pill_blur_buf.stride;
-                    g_mvg.pill_blur_dsc.data_size = (uint32_t)g_mvg.pill_blur_buf.stride * 30u;
-                    g_mvg.pill_blur_dsc.data      = (const uint8_t *)g_mvg.pill_blur_buf.memory;
+                    mvg_zero(g_mvg.pill_blur_dsc, (uint32_t)sizeof(g_mvg.pill_blur_dsc));
+                    g_mvg.pill_blur_dsc_idx          = 0u;
+                    g_mvg.pill_blur_dsc[0].magic     = MVG_LV_IMG_MAGIC;
+                    g_mvg.pill_blur_dsc[0].cf        = MVG_LV_CF_ARGB8888;
+                    g_mvg.pill_blur_dsc[0].flags     = MVG_LV_IMG_FLAGS_ZERO_COPY;
+                    g_mvg.pill_blur_dsc[0].w         = 102u;
+                    g_mvg.pill_blur_dsc[0].h         = 30u;
+                    g_mvg.pill_blur_dsc[0].stride    = (uint16_t)g_mvg.pill_blur_buf.stride;
+                    g_mvg.pill_blur_dsc[0].data_size = (uint32_t)g_mvg.pill_blur_buf.stride * 30u;
+                    g_mvg.pill_blur_dsc[0].data      = (const uint8_t *)g_mvg.pill_blur_buf.memory;
                     have_blur = 1u;
                 } else if (g_mvg.pill_blur_allocated) {
                     (void)o65m_vg_lite_free(&g_mvg.pill_blur_buf);
@@ -1584,7 +1611,7 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
     CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(inner, MVG_STYLE_CLIP_CORNER, 1u, 0u);
     CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(inner, MVG_STYLE_BG_COLOR, 0x090C12u, 0u);
     CALL_FW(fn_lv_obj_set_local_style_prop_t, FW_LV_OBJ_SET_LOCAL_STYLE_PROP)(
-        inner, MVG_STYLE_BG_OPA, g_mvg.pill_blur_allocated ? 64u : 244u, 0u);
+        inner, MVG_STYLE_BG_OPA, g_mvg.pill_blur_allocated ? 0u : 244u, 0u);
     CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_CLEAR_FLAG)(inner, MVG_FLAG_SCROLLABLE);
     CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_ADD_FLAG)(inner, MVG_FLAG_CLICKABLE);
     CALL_FW(fn_lv_obj_add_event_cb_t, FW_LV_OBJ_ADD_EVENT_CB)(
@@ -1600,7 +1627,8 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
         void *bimg = CALL_FW(fn_lv_image_create_t, FW_LV_IMAGE_CREATE)(inner, (const void *)0);
         if (bimg) {
             g_mvg.pill_blur_img = bimg;
-            CALL_FW(fn_lv_image_set_src_t, FW_LV_IMAGE_SET_SRC)(bimg, &g_mvg.pill_blur_dsc);
+            CALL_FW(fn_lv_image_set_src_t, FW_LV_IMAGE_SET_SRC)(bimg, &g_mvg.pill_blur_dsc[0]);
+            CALL_FW(fn_lv_obj_set_size_t, FW_LV_OBJ_SET_SIZE)(bimg, 102, 30);
             CALL_FW(fn_lv_obj_flag_t, FW_LV_OBJ_CLEAR_FLAG)(bimg, MVG_FLAG_CLICKABLE);
             CALL_FW(fn_lv_obj_align_t, FW_LV_OBJ_ALIGN)(bimg, MVG_ALIGN_TOP_LEFT, 0, 0);
         }
@@ -2085,9 +2113,13 @@ static void mvg_refresh_media_island_text(const char *title, const char *artist,
     g_mvg.pill_media_playing = is_playing ? 1u : 0u;
 
     if (g_mvg.pill_label) {
-        CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(
-            g_mvg.pill_label,
-            (g_mvg.pill_state == MVG_ISLAND_EXPANDED) ? g_mvg.pill_header_buf : g_mvg.pill_title_buf);
+        if (g_mvg.pill_state == MVG_ISLAND_COMPACT) {
+            mvg_render_compact_label();
+        } else {
+            CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(
+                g_mvg.pill_label,
+                (g_mvg.pill_state == MVG_ISLAND_EXPANDED) ? g_mvg.pill_header_buf : g_mvg.pill_title_buf);
+        }
     }
     if (g_mvg.pill_sub_label) {
         CALL_FW(fn_lv_label_set_text_t, FW_LV_LABEL_SET_TEXT)(g_mvg.pill_sub_label, g_mvg.pill_sub_buf);

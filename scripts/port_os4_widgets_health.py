@@ -132,6 +132,21 @@ def _verify_entry_blob(blob: bytes, expected_w: int, expected_h: int, expected_f
         )
 
 
+
+def _stock_alpha_mask(entries: Dict[int, bytes], key_hash: int) -> Optional["Image.Image"]:
+    """Decode the stock o65m entry's alpha channel to match its exact squircle mask."""
+    raw = entries.get(key_hash)
+    if raw is None:
+        return None
+    try:
+        m = decode_lvgl_v9_rgba(raw).getchannel("A")
+        if m.getpixel((0, 0)) > 128:
+            return None
+        return m
+    except Exception:
+        return None
+
+
 def _port_activities(
     res_data: bytes,
     g_map: Dict[str, bytes],
@@ -174,8 +189,10 @@ def _port_activities(
             tw,
             th,
             bg_rgb=bg_rgb,
-            rim_alpha=36,
-            corner_radius=28,
+            rim_alpha=28,
+            corner_radius=36 if (tw, th) == (416, 200) else 32,
+            stock_mask=_stock_alpha_mask(entries, h),
+            fullbleed=(fg is not prev_13_img),
         )
         if name.endswith("_rtl.bin") or name.endswith("_RTL.bin"):
             card = mirror_rtl(card)
@@ -218,19 +235,20 @@ def _port_heartrate(
     chart_blob = g_map.get("heartrate/icon/chart_bg.bin")
     if bg_blob is not None:
         bg_img = decode_lvgl_v9_rgba(bg_blob)
+        h_ltr = bkdr1313("heartrate_widget.bin")
         card = precomposite_os4_card(
             bg_img,
             416,
             200,
             bg_rgb=(18, 22, 28),
-            rim_alpha=36,
-            corner_radius=28,
+            rim_alpha=28,
+            corner_radius=36,
+            stock_mask=_stock_alpha_mask(entries, h_ltr),
+            fullbleed=True,
         )
         if chart_blob is not None:
             chart_img = decode_lvgl_v9_rgba(chart_blob)
             card.alpha_composite(chart_img, (28, 77))
-
-        h_ltr = bkdr1313("heartrate_widget.bin")
         if h_ltr in entries:
             blob = encode_lvgl_v9_i8(card, compress=False, dither=dither)
             _verify_entry_blob(blob, 416, 200, 0)
@@ -253,8 +271,10 @@ def _port_heartrate(
                 384,
                 180,
                 bg_rgb=(18, 22, 28),
-                rim_alpha=36,
-                corner_radius=26,
+                rim_alpha=28,
+                corner_radius=32,
+                stock_mask=_stock_alpha_mask(entries, h_dark12),
+                fullbleed=(dark_src is None),
             )
             blob12 = encode_lvgl_v9_i8(card12, compress=True, dither=dither)
             _verify_entry_blob(blob12, 384, 180, 0x0008)
@@ -279,19 +299,20 @@ def _port_oxygen(
     chart_blob = g_map.get("oxygen/icon/chart_bg.bin")
     if bg_blob is not None:
         bg_img = decode_lvgl_v9_rgba(bg_blob)
+        h_ltr = bkdr1313("oxygen_widget.bin")
         card = precomposite_os4_card(
             bg_img,
             416,
             200,
             bg_rgb=(18, 22, 28),
-            rim_alpha=36,
-            corner_radius=28,
+            rim_alpha=28,
+            corner_radius=36,
+            stock_mask=_stock_alpha_mask(entries, h_ltr),
+            fullbleed=True,
         )
         if chart_blob is not None:
             chart_img = decode_lvgl_v9_rgba(chart_blob)
             card.alpha_composite(chart_img, (28, 77))
-
-        h_ltr = bkdr1313("oxygen_widget.bin")
         if h_ltr in entries:
             blob = encode_lvgl_v9_i8(card, compress=False, dither=dither)
             _verify_entry_blob(blob, 416, 200, 0)
@@ -314,8 +335,10 @@ def _port_oxygen(
             384,
             180,
             bg_rgb=(18, 22, 28),
-            rim_alpha=36,
-            corner_radius=26,
+            rim_alpha=28,
+            corner_radius=32,
+            stock_mask=_stock_alpha_mask(entries, h_dark12),
+            fullbleed=False,
         )
         blob12 = encode_lvgl_v9_i8(card12, compress=True, dither=dither)
         _verify_entry_blob(blob12, 384, 180, 0x0008)
@@ -351,30 +374,34 @@ def _port_sleep(
             384,
             180,
             bg_rgb=(18, 22, 28),
-            rim_alpha=36,
-            corner_radius=26,
+            rim_alpha=28,
+            corner_radius=32,
+            stock_mask=_stock_alpha_mask(entries, h),
+            fullbleed=False,
         )
         blob = encode_lvgl_v9_i8(card12, compress=True, dither=dither)
         _verify_entry_blob(blob, 384, 180, 0x0008)
         new_entries[h] = blob
         ported += 1
 
+    # Use clean blank OS4 sleep background only (never sleep_widget_preview13.bin which has baked demo text).
     bg_blob = (
-        g_map.get("sleep/widget/sleep_widget_preview13.bin")
+        g_map.get("sleep/widget/widget_bg.bin")
         or g_map.get("sleep/widget/sleep_widget_bg12.bin")
-        or g_map.get("sleep/icon/widget12_dark.bin")
     )
     if bg_blob is not None:
+        h_bg = bkdr1313("widget12_bg.bin")
         bg_img = decode_lvgl_v9_rgba(bg_blob)
         card = precomposite_os4_card(
             bg_img,
             416,
             200,
-            bg_rgb=(18, 22, 28),
-            rim_alpha=36,
-            corner_radius=28,
+            bg_rgb=(18, 22, 42),
+            rim_alpha=28,
+            corner_radius=36,
+            stock_mask=_stock_alpha_mask(entries, h_bg),
+            fullbleed=True,
         )
-        h_bg = bkdr1313("widget12_bg.bin")
         if h_bg in entries:
             blob = encode_lvgl_v9_i8(card, compress=True, dither=dither)
             _verify_entry_blob(blob, 416, 200, 0x0008)
@@ -418,22 +445,29 @@ def _port_pressure(
     new_entries = dict(entries)
     ported = 0
 
+    # Live 416x200 cards MUST use clean blank press_widget_bg12.bin (never preview13 with baked smiley+"12").
+    pr_bg_blob = g_map.get("pressure/icon/press_widget_bg12.bin")
     pr_prev_blob = g_map.get("pressure/icon/pr_widget_preview13.bin")
     emoji_prev_blob = g_map.get("pressure/icon/emoji_widget_preview13.bin") or pr_prev_blob
 
-    if pr_prev_blob is not None:
-        pr_img = decode_lvgl_v9_rgba(pr_prev_blob)
+    if pr_bg_blob is not None:
+        pr_bg_img = decode_lvgl_v9_rgba(pr_bg_blob)
+        h_chart = bkdr1313("pressure_widget_chartbg.bin")
         chart_card = precomposite_os4_card(
-            pr_img,
+            pr_bg_img,
             416,
             200,
-            bg_rgb=(18, 22, 28),
-            rim_alpha=36,
-            corner_radius=28,
+            bg_rgb=(14, 30, 28),
+            rim_alpha=28,
+            corner_radius=36,
+            stock_mask=_stock_alpha_mask(entries, h_chart),
+            fullbleed=True,
         )
         for name, img in (
             ("pressure_widget_chartbg.bin", chart_card),
             ("pressure_widget_chartbg_rtl.bin", mirror_rtl(chart_card)),
+            ("pressure_widget_emojibg.bin", chart_card),
+            ("pressure_widget_emojibg_rtl.bin", mirror_rtl(chart_card)),
         ):
             h = bkdr1313(name)
             if h in entries:
@@ -442,42 +476,29 @@ def _port_pressure(
                 new_entries[h] = blob
                 ported += 1
 
+    # Picker previews (384x180) use the preview13 thumbnails with stock o65m mask.
+    for name, src_blob in (
+        ("widget_dark12.bin", pr_prev_blob),
+        ("widget_light12.bin", emoji_prev_blob),
+    ):
+        h = bkdr1313(name)
+        if h not in entries or src_blob is None:
+            continue
+        prev_img = decode_lvgl_v9_rgba(src_blob)
         card12 = precomposite_os4_card(
-            pr_img,
+            prev_img,
             384,
             180,
-            bg_rgb=(18, 22, 28),
-            rim_alpha=36,
-            corner_radius=26,
+            bg_rgb=(14, 30, 28),
+            rim_alpha=28,
+            corner_radius=32,
+            stock_mask=_stock_alpha_mask(entries, h),
+            fullbleed=False,
         )
-        for name in ("widget_dark12.bin", "widget_light12.bin"):
-            h = bkdr1313(name)
-            if h in entries:
-                blob = encode_lvgl_v9_i8(card12, compress=True, dither=dither)
-                _verify_entry_blob(blob, 384, 180, 0x0008)
-                new_entries[h] = blob
-                ported += 1
-
-    if emoji_prev_blob is not None:
-        emoji_img = decode_lvgl_v9_rgba(emoji_prev_blob)
-        emoji_card = precomposite_os4_card(
-            emoji_img,
-            416,
-            200,
-            bg_rgb=(18, 22, 28),
-            rim_alpha=36,
-            corner_radius=28,
-        )
-        for name, img in (
-            ("pressure_widget_emojibg.bin", emoji_card),
-            ("pressure_widget_emojibg_rtl.bin", mirror_rtl(emoji_card)),
-        ):
-            h = bkdr1313(name)
-            if h in entries:
-                blob = encode_lvgl_v9_i8(img, compress=True, dither=dither)
-                _verify_entry_blob(blob, 416, 200, 0x0008)
-                new_entries[h] = blob
-                ported += 1
+        blob = encode_lvgl_v9_i8(card12, compress=True, dither=dither)
+        _verify_entry_blob(blob, 384, 180, 0x0008)
+        new_entries[h] = blob
+        ported += 1
 
     for dst_name, src_key in PRESSURE_EMOJI_MAP:
         h = bkdr1313(dst_name)
