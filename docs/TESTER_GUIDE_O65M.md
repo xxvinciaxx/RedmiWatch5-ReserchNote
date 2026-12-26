@@ -139,3 +139,25 @@ When filing an issue at [`https://canopus-store-o65m.pages.dev/feedback/`](https
    - Two abnormal reboots within 90 s trigger safe mode on the 3rd boot, skipping all third-party modules.
 4. **Full firmware rollback**:
    - Flash the previous known-good **full** `.zip` (never a slim delta when crossing versions/variants) or stock `3.110.078.zip` recovery package.
+
+---
+
+## 8. HyperOS 4 小部件实机验收（Phase 1 `.res` + Phase 2 `o65m_core` 毛玻璃开关）
+
+> **Build opt-in**: Phase 1 `.res` porting is enabled via `scripts/port_os4_widgets.py` (or `scripts/build_hybrid_private.py --port-os4-widgets [--os4-widgets-groups <all|health|weather|media|sports|time>]`).
+
+1. **五大类小部件逐项核验（Phase 1 `.res`）**:
+   - **`health`（健康）**：心率、睡眠、血氧、压力、活动三环/元气值小部件图标与背景清晰无拉伸、无缺图或花屏；数值更新后卡片布局不重叠。
+   - **`weather`（天气）**：晴/多云/雨/雪等天气状态图标、温度与空气质量角标显示完整；切页滑动无明显掉帧。
+   - **`media`（媒体）**：播放/暂停、上一首/下一首及封面占位图显示正确；蓝牙断开/重连后状态及时回落。
+   - **`sports`（运动）**：运动入口图标、快捷启动卡与训练状态/课程小部件排版对齐，点击均可正常拉起对应页面。
+   - **`time`（时间）**：时钟、闹钟、计时器、秒表及日历小部件数字居中、倒计时/秒表刷新无闪烁。
+2. **RTL 镜像检查**:
+   - 将手表系统语言切换为阿拉伯语或希伯来语等 RTL 语言，检查全部 5 类小部件的图标位置、文本对齐与箭头方向是否正常镜像，无文字截断或越界；验证完成后切回原语言。
+3. **浅色 / 深色对比度检查**:
+   - 分别在浅色背景表盘/卡片与深色（含纯黑 OLED）背景下查看小部件文本、辅助标签与图标轮廓，确认前景与背景对比清晰可辨、无发灰发糊或边缘毛刺。
+4. **Canopus Manager `"OS4 小部件毛玻璃"` 开关（Phase 2 `o65m_core`）**:
+   - 打开 **Canopus Manager**，找到 **`"OS4 小部件毛玻璃"`** 开关并依次测试 **开启 -> 观察效果 -> 关闭 -> 观察回退**：
+     - **开启**：小部件卡片底层呈现平滑毛玻璃模糊与圆角裁切，滚动跟手、无明显卡顿或花屏。
+     - **关闭**：立即/重启后干净回退至原生纯色背景，无残留遮罩或渲染异常；异常时亦可参考第 7 节使用 `/data/no_frosted_sys` 紧急关闭。
+

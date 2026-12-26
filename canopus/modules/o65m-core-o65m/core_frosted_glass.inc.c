@@ -5,6 +5,8 @@
 #define FG_MODULE_ID      "frosted_glass"
 #define FG_MODULE_VERSION   "1.1.1"
 #define FG_NO_SYS_HOOK_PATH "/data/no_frosted_sys"
+#define FG_NO_WIDGET_GLASS_PATH "/data/no_widget_glass"
+#define FG_WIDGET_CORNER_R  14u /* scaled ~40px OS4 radius on 112x128 canvas */
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -213,6 +215,7 @@ typedef struct {
 
     /* Engine settings */
     uint32_t                         sys_hook_enabled;
+    uint32_t                         widget_glass_enabled;
     uint8_t                          radius;
     uint8_t                          rim_highlight;
     uint8_t                          dark_lift;
@@ -222,6 +225,7 @@ typedef struct {
     uint32_t                         last_cost_ms;
     uint32_t                         capture_count;
     uint32_t                         sys_intercept_count;
+    uint32_t                         widget_intercept_count;
     uint32_t                         ipc_count;
     uint32_t                         last_capture_ms;
     uint8_t                          last_variant;
@@ -318,6 +322,19 @@ static int fg_ends_with(const char *s, const char *suffix)
     uint32_t suflen = fg_strlen(suffix);
     if (slen < suflen) return 0;
     return fg_streq(s + (slen - suflen), suffix);
+}
+
+static int fg_contains(const char *haystack, const char *needle)
+{
+    uint32_t i, j;
+    if (!haystack || !needle) return 0;
+    if (needle[0] == '\0') return 1;
+    for (i = 0u; haystack[i] != '\0'; i++) {
+        for (j = 0u; needle[j] != '\0' && haystack[i + j] == needle[j]; j++) {
+        }
+        if (needle[j] == '\0') return 1;
+    }
+    return 0;
 }
 
 static uint32_t fg_append_str(char *dst, uint32_t pos, uint32_t cap, const char *src)
@@ -604,6 +621,123 @@ static void fg_unpublish_abi(void)
 #define FG_VAR_CARD   3u
 #define FG_VAR_LIGHT  4u
 #define FG_VAR_HEAVY  5u
+#define FG_VAR_WIDGET 6u
+
+/* Zero-heap freestanding matcher for 416x200 HyperOS 4 widget card backgrounds.
+ * Returns 1 when widget_glass is enabled and path belongs to a supported widget family. */
+static int core_fg_is_widget_card_path(const char *path)
+{
+    if (!g_fg.widget_glass_enabled || !path || path[0] == '\0') {
+        return 0;
+    }
+
+    /* 1. Activities widget (ui20 / 12.bin cards) */
+    if (fg_contains(path, "activities/widget/") &&
+        (fg_contains(path, "ui20") || fg_contains(path, "12.bin"))) {
+        return 1;
+    }
+    /* 2. Heartrate */
+    if (fg_contains(path, "heartrate/heartrate_widget")) return 1;
+    /* 3. Sleep */
+    if (fg_contains(path, "sleep/widget12_bg")) return 1;
+    /* 4. Oxygen */
+    if (fg_contains(path, "oxygen/oxygen_widget")) return 1;
+    /* 5. Pressure */
+    if (fg_contains(path, "pressure/pressure_widget_chartbg") ||
+        fg_contains(path, "pressure/pressure_widget_emojibg")) {
+        return 1;
+    }
+    /* 6. Breath */
+    if (fg_contains(path, "breath/abdominal_widgetbg") ||
+        fg_contains(path, "breath/box_widgetbg") ||
+        fg_contains(path, "breath/buzz_widgetbg") ||
+        fg_contains(path, "breath/yogo_widgetbg")) {
+        return 1;
+    }
+    /* 7. Media */
+    if (fg_contains(path, "media/widget12_light_bg_")) return 1;
+    /* 8. Sport Record */
+    if (fg_contains(path, "sport_record/widgets/sprd_widget_bg") ||
+        fg_contains(path, "sport_record/widgets/sprd_record_bg")) {
+        return 1;
+    }
+    /* 9. Calendar */
+    if (fg_contains(path, "calendar/cal_widget_bg") ||
+        fg_contains(path, "calendar/no_cal_widget_bg")) {
+        return 1;
+    }
+    /* 10. Timer */
+    if (fg_contains(path, "timer/widget_bg")) return 1;
+    /* 11. Payments & Phone */
+    if (fg_contains(path, "alipay/widget_") ||
+        fg_contains(path, "wxpay/widget_") ||
+        fg_contains(path, "phone/icon/widget_bg")) {
+        return 1;
+    }
+
+    return 0;
+}
+
+/* Apply OS4 rounded-corner alpha mask and subtle 1px translucent rim highlight in-place (BGRA8888). */
+static void fg_apply_rounded_corner_mask(uint8_t *bgra, uint16_t w, uint16_t h, uint16_t cr)
+{
+    uint32_t y, x;
+    uint32_t r2, r_outer2, r_inner2;
+
+    if (!bgra || w < 8u || h < 8u || cr == 0u) return;
+    if ((uint32_t)cr * 2u > w) cr = (uint16_t)(w / 2u);
+    if ((uint32_t)cr * 2u > h) cr = (uint16_t)(h / 2u);
+
+    r2       = (uint32_t)cr * (uint32_t)cr;
+    r_outer2 = (uint32_t)(cr + 1u) * (uint32_t)(cr + 1u);
+    r_inner2 = (cr > 1u) ? ((uint32_t)(cr - 1u) * (uint32_t)(cr - 1u)) : 0u;
+
+    for (y = 0u; y < h; y++) {
+        uint32_t in_top = (y < cr);
+        uint32_t in_bot = (y >= (uint32_t)(h - cr));
+        for (x = 0u; x < w; x++) {
+            uint8_t *px = bgra + (y * (uint32_t)w + x) * 4u;
+            uint32_t in_left  = (x < cr);
+            uint32_t in_right = (x >= (uint32_t)(w - cr));
+            uint32_t boost = 0u;
+
+            if ((in_top || in_bot) && (in_left || in_right)) {
+                uint32_t cx = in_left ? (uint32_t)(cr - 1u) : (uint32_t)(w - cr);
+                uint32_t cy = in_top  ? (uint32_t)(cr - 1u) : (uint32_t)(h - cr);
+                uint32_t dx = (x > cx) ? (x - cx) : (cx - x);
+                uint32_t dy = (y > cy) ? (y - cy) : (cy - y);
+                uint32_t d2 = dx * dx + dy * dy;
+
+                if (d2 > r_outer2) {
+                    px[0] = 0u;
+                    px[1] = 0u;
+                    px[2] = 0u;
+                    px[3] = 0u;
+                    continue;
+                }
+                if (d2 > r2) {
+                    px[3] = 128u;
+                    boost = 36u;
+                } else if (d2 >= r_inner2) {
+                    boost = in_top ? 48u : 30u;
+                }
+            } else if (y == 0u || x == 0u) {
+                boost = 48u;
+            } else if (y + 1u == h || x + 1u == w) {
+                boost = 28u;
+            }
+
+            if (boost > 0u) {
+                uint32_t b = (uint32_t)px[0] + boost;
+                uint32_t g = (uint32_t)px[1] + boost;
+                uint32_t r = (uint32_t)px[2] + boost;
+                px[0] = (uint8_t)(b > 255u ? 255u : b);
+                px[1] = (uint8_t)(g > 255u ? 255u : g);
+                px[2] = (uint8_t)(r > 255u ? 255u : r);
+            }
+        }
+    }
+}
 
 static uint8_t fg_match_virtual_path(const char *path)
 {
@@ -612,6 +746,9 @@ static uint8_t fg_match_virtual_path(const char *path)
     if (fg_ends_with(path, "/frosted/card.bin"))   return FG_VAR_CARD;
     if (fg_ends_with(path, "/frosted/light.bin"))  return FG_VAR_LIGHT;
     if (fg_ends_with(path, "/frosted/heavy.bin"))  return FG_VAR_HEAVY;
+    if (core_fg_is_widget_card_path(path)) {
+        return FG_VAR_WIDGET;
+    }
     if (g_fg.sys_hook_enabled) {
         /* Only hook full-screen blur backdrops; list_bg.bin is rendered 1:1 centered
          * inside native list/toggle rows (e.g. Sleep auto-detect settings), where a
@@ -648,6 +785,11 @@ static int fg_refresh_vfile_buf(uint8_t variant)
         return 1;
     }
 
+    /* Widget card glass falls back cleanly to stock/ported .res when FB capture is unavailable */
+    if (variant == FG_VAR_WIDGET && !fg_get_active_fb()) {
+        return 0;
+    }
+
     o65m_fg_params_default(&params);
     params.radius        = g_fg.radius;
     params.dark_lift     = g_fg.dark_lift;
@@ -661,11 +803,17 @@ static int fg_refresh_vfile_buf(uint8_t variant)
         params.rim_highlight = 0u;
     } else if (variant == FG_VAR_CARD) {
         params.rim_highlight = 1u;
+    } else if (variant == FG_VAR_WIDGET) {
+        params.rim_highlight = 0u; /* Rounded OS4 corner rim applied after blur */
+        g_fg.widget_intercept_count++;
     } else if (variant == FG_VAR_SYS) {
         g_fg.sys_intercept_count++;
     }
 
     if (fg_api_capture_and_blur(bgra, FG_CANVAS_W, FG_CANVAS_H, &params) == 0) {
+        if (variant == FG_VAR_WIDGET) {
+            fg_apply_rounded_corner_mask(bgra, FG_CANVAS_W, FG_CANVAS_H, FG_WIDGET_CORNER_R);
+        }
         fg_fill_lvbin_header((o65m_fg_lv_bin_hdr_t *)g_fg.lvbin_aligned.buf, FG_CANVAS_W, FG_CANVAS_H);
         g_fg.last_capture_ms = now;
         g_fg.last_variant = variant;
@@ -1020,16 +1168,40 @@ static void fg_open_preview(void)
 }
 
 
+static void fg_set_widget_glass_enabled(const struct canopus_context_v1 *ctx, uint32_t enabled)
+{
+    g_fg.widget_glass_enabled = enabled ? 1u : 0u;
+    g_fg.last_capture_ms = 0u;
+    if (!ctx || !ctx->fs) return;
+    if (g_fg.widget_glass_enabled) {
+        if (ctx->fs->remove) {
+            (void)ctx->fs->remove(ctx, FG_NO_WIDGET_GLASS_PATH);
+        }
+    } else if (ctx->fs->open && ctx->fs->close) {
+        int32_t kfd = ctx->fs->open(ctx, FG_NO_WIDGET_GLASS_PATH,
+                                    CANOPUS_FS_WRITE | CANOPUS_FS_CREATE | CANOPUS_FS_TRUNC);
+        if (kfd >= 0) {
+            (void)ctx->fs->close(ctx, kfd);
+        }
+    }
+}
+
 static void fg_subsys_ensure_init(const struct canopus_context_v1 *ctx)
 {
     if (!g_fg.initialized) {
         fg_zero(&g_fg, (uint32_t)sizeof(g_fg));
         g_fg.sys_hook_enabled = 1u;
+        g_fg.widget_glass_enabled = 1u;
         if (ctx && ctx->fs && ctx->fs->open && ctx->fs->close) {
             int32_t kfd = ctx->fs->open(ctx, FG_NO_SYS_HOOK_PATH, CANOPUS_FS_READ);
             if (kfd >= 0) {
                 (void)ctx->fs->close(ctx, kfd);
                 g_fg.sys_hook_enabled = 0u;
+            }
+            kfd = ctx->fs->open(ctx, FG_NO_WIDGET_GLASS_PATH, CANOPUS_FS_READ);
+            if (kfd >= 0) {
+                (void)ctx->fs->close(ctx, kfd);
+                g_fg.widget_glass_enabled = 0u;
             }
         }
         g_fg.radius        = 6u;

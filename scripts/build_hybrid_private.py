@@ -224,6 +224,16 @@ def main() -> int:
         type=Path,
         help="Optional Pages compatibility copy for older Lab builds, keeps breath.res in ROM",
     )
+    parser.add_argument(
+        "--port-os4-widgets",
+        action="store_true",
+        help="Opt-in: invoke port_os4_widgets.py on the staged vela_app.bin using --grasslte",
+    )
+    parser.add_argument(
+        "--os4-widgets-groups",
+        default="all",
+        help="Comma-separated widget groups passed to port_os4_widgets.py --widgets (default: all)",
+    )
     args = parser.parse_args()
 
     if not args.private_zip.is_file():
@@ -236,6 +246,7 @@ def main() -> int:
     port_script = scripts_dir / "port_hyperos4_assets.py"
     q65_script = scripts_dir / "port_q65_assets.py"
     egmi_script = scripts_dir / "egmi_res_tool.py"
+    widgets_script = scripts_dir / "port_os4_widgets.py"
 
     with tempfile.TemporaryDirectory(prefix="o65m_hybrid_private_") as td:
         work = Path(td)
@@ -311,6 +322,25 @@ def main() -> int:
         else:
             egmi_cmd.append("--uncompress-hot-ui")
         subprocess.run(egmi_cmd, check=True)
+
+        # 4) Optional: Layer Phase 1 HyperOS 4 widget `.res` assets (opt-in)
+        if args.port_os4_widgets and args.grasslte is not None:
+            staged_app = patched_dir / "vela_app.bin"
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(widgets_script),
+                    "--o65m-app",
+                    str(staged_app),
+                    "--grasslte-app",
+                    str(args.grasslte),
+                    "--output",
+                    str(staged_app),
+                    "--widgets",
+                    args.os4_widgets_groups,
+                ],
+                check=True,
+            )
 
         repack_hybrid_ota(args.private_zip, patched_dir, args.output)
 

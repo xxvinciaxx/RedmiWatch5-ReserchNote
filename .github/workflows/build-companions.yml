@@ -11,6 +11,7 @@ on:
       - "scripts/test_store_bridge.c"
       - "scripts/test_boot_init.c"
       - "scripts/test_ui_boost.c"
+      - "scripts/test_widget_glass_hook.c"
       - "scripts/test_*.py"
       - "rec_export_server/**"
       - ".github/workflows/build-companions.yml"
@@ -128,8 +129,8 @@ jobs:
       - name: Run rec_export_server unit tests
         run: python3 -m unittest rec_export_server/test_rec_server.py -v
 
-      - name: Install PyYAML for workflow tests
-        run: python3 -m pip install --quiet pyyaml
+      - name: Install PyYAML and Pillow for workflow & widget tests
+        run: python3 -m pip install --quiet pyyaml pillow
 
       - name: Run Sprint 1-4 Python unit test suites
         run: |
@@ -157,6 +158,10 @@ jobs:
             scripts/test_rfcomm_console.py \
             scripts/test_stage_pages_ota.py \
             scripts/test_svg2vmot.py \
+            scripts/test_os4_widgets_health.py \
+            scripts/test_os4_widgets_sports_time.py \
+            scripts/test_os4_widgets_weather_media.py \
+            scripts/test_port_os4_widgets_cli.py \
             scripts/test_wamr_multi_instance_patch.py
 
       - name: Compile & run host C unit tests (store bridge, boot init & ui boost)
@@ -167,3 +172,5 @@ jobs:
           "$RUNNER_TEMP/test_boot_init"
           gcc -std=c11 -Wall -Wextra -Werror scripts/test_ui_boost.c -o "$RUNNER_TEMP/test_ui_boost"
           "$RUNNER_TEMP/test_ui_boost"
+          gcc -std=c11 -Wall -Wextra -Werror scripts/test_widget_glass_hook.c -o "$RUNNER_TEMP/test_widget_glass_hook"
+          "$RUNNER_TEMP/test_widget_glass_hook"

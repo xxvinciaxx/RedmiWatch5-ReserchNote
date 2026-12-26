@@ -40,6 +40,10 @@ EXPECTED_PYTHON_TESTS = (
     "scripts/test_rfcomm_console.py",
     "scripts/test_stage_pages_ota.py",
     "scripts/test_svg2vmot.py",
+    "scripts/test_os4_widgets_health.py",
+    "scripts/test_os4_widgets_sports_time.py",
+    "scripts/test_os4_widgets_weather_media.py",
+    "scripts/test_port_os4_widgets_cli.py",
     "scripts/test_wamr_multi_instance_patch.py",
 )
 
@@ -47,6 +51,7 @@ EXPECTED_HOST_C_TESTS = (
     "scripts/test_store_bridge.c",
     "scripts/test_boot_init.c",
     "scripts/test_ui_boost.c",
+    "scripts/test_widget_glass_hook.c",
 )
 
 

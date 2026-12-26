@@ -41,6 +41,7 @@ HOST_C_TESTS: tuple[str, ...] = (
     "scripts/test_boot_init.c",
     "scripts/test_store_bridge.c",
     "scripts/test_ui_boost.c",
+    "scripts/test_widget_glass_hook.c",
 )
 
 REQUIRED_MODULE_FIELDS: tuple[str, ...] = (

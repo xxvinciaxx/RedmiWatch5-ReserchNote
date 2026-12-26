@@ -2,13 +2,13 @@ schema = 1
 
 [module]
 id = "o65m_core"
-version = "1.4.11"
-version_code = 20
+version = "1.4.12"
+version_code = 21
 kind = "target"
 language = "c"
 lifecycle = "removable"
 canopus_abi = "2"
-description = "HyperOS 4 Unified Core Engine v1.4.10 for REDMI Watch 5 eSIM (o65m 3.110.078): merges Q12 Liquid Glass (frosted_glass), VelaMotion 60 FPS VG-Lite Dynamic Pill (motion_vg), Delegated QuickApp NotifyBridge (notify_bridge), zero-polling firmware version tracker, and zero-polling built-in HRV status reader into one conflict-free module with a single shared 500 ms foreground timer"
+description = "HyperOS 4 Unified Core Engine v1.4.12 for REDMI Watch 5 eSIM (o65m 3.110.078): merges Q12 Liquid Glass (frosted_glass + OS4 widget glass hook), VelaMotion 60 FPS VG-Lite Dynamic Pill (motion_vg), Delegated QuickApp NotifyBridge (notify_bridge), zero-polling firmware version tracker, and zero-polling built-in HRV status reader into one conflict-free module with a single shared 500 ms foreground timer"
 
 [build]
 sources = ["o65m_core.c"]
