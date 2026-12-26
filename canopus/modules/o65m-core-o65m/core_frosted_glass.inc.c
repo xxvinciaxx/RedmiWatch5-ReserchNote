@@ -5,7 +5,7 @@
 #define FG_MODULE_ID      "frosted_glass"
 #define FG_MODULE_VERSION   "1.1.1"
 #define FG_NO_SYS_HOOK_PATH "/data/no_frosted_sys"
-#define FG_NO_WIDGET_GLASS_PATH "/data/no_widget_glass"
+#define FG_ENABLE_WIDGET_GLASS_PATH "/data/enable_widget_glass"
 #define FG_WIDGET_CORNER_R  14u /* scaled ~40px OS4 radius on 112x128 canvas */
 
 #ifndef CANOPUS_TARGET_ID
@@ -1168,40 +1168,26 @@ static void fg_open_preview(void)
 }
 
 
-static void fg_set_widget_glass_enabled(const struct canopus_context_v1 *ctx, uint32_t enabled)
-{
-    g_fg.widget_glass_enabled = enabled ? 1u : 0u;
-    g_fg.last_capture_ms = 0u;
-    if (!ctx || !ctx->fs) return;
-    if (g_fg.widget_glass_enabled) {
-        if (ctx->fs->remove) {
-            (void)ctx->fs->remove(ctx, FG_NO_WIDGET_GLASS_PATH);
-        }
-    } else if (ctx->fs->open && ctx->fs->close) {
-        int32_t kfd = ctx->fs->open(ctx, FG_NO_WIDGET_GLASS_PATH,
-                                    CANOPUS_FS_WRITE | CANOPUS_FS_CREATE | CANOPUS_FS_TRUNC);
-        if (kfd >= 0) {
-            (void)ctx->fs->close(ctx, kfd);
-        }
-    }
-}
-
 static void fg_subsys_ensure_init(const struct canopus_context_v1 *ctx)
 {
     if (!g_fg.initialized) {
         fg_zero(&g_fg, (uint32_t)sizeof(g_fg));
         g_fg.sys_hook_enabled = 1u;
-        g_fg.widget_glass_enabled = 1u;
+        /* Native o65m 416x200 widget cards render 1:1 without auto-scaling (and Heartrate
+         * expects 416x200 I8), so serving the 112x128 BGRA8888 canvas causes a top-left
+         * 112x128 smudge on Activities and horizontal stripe corruption on Heartrate while
+         * masking Phase 1 native 416x200 OS4 .res cards. Keep OFF by default (opt-in only). */
+        g_fg.widget_glass_enabled = 0u;
         if (ctx && ctx->fs && ctx->fs->open && ctx->fs->close) {
             int32_t kfd = ctx->fs->open(ctx, FG_NO_SYS_HOOK_PATH, CANOPUS_FS_READ);
             if (kfd >= 0) {
                 (void)ctx->fs->close(ctx, kfd);
                 g_fg.sys_hook_enabled = 0u;
             }
-            kfd = ctx->fs->open(ctx, FG_NO_WIDGET_GLASS_PATH, CANOPUS_FS_READ);
+            kfd = ctx->fs->open(ctx, FG_ENABLE_WIDGET_GLASS_PATH, CANOPUS_FS_READ);
             if (kfd >= 0) {
                 (void)ctx->fs->close(ctx, kfd);
-                g_fg.widget_glass_enabled = 0u;
+                g_fg.widget_glass_enabled = 1u;
             }
         }
         g_fg.radius        = 6u;

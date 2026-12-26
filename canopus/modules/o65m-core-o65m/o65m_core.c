@@ -45,7 +45,7 @@
 #include "motion_backdrop.h"
 
 #define O65M_CORE_MODULE_ID       "o65m_core"
-#define O65M_CORE_MODULE_VERSION  "1.4.12"
+#define O65M_CORE_MODULE_VERSION  "1.4.13"
 #define O65M_CORE_TICK_MS         500u
 
 #ifndef CANOPUS_TARGET_ID
@@ -117,7 +117,6 @@ enum {
     CORE_EV_TOGGLE_MEDIA_ISLAND = 111u,
     CORE_EV_TEST_MEDIA_ISLAND  = 112u,
     CORE_EV_TOGGLE_STATUS_ISLAND = 113u,
-    CORE_EV_TOGGLE_WIDGET_GLASS = 114u,
 };
 
 static int32_t core_add_switch(const struct canopus_context_v1 *ctx,
@@ -226,7 +225,7 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
     /* Section 1: Core Status */
     if (rc == CANOPUS_UI_OK) {
         struct canopus_ui_section_props_v1 sec = {
-            sizeof(sec), "运行状态 v1.4.12", fg_strlen("运行状态 v1.4.12")
+            sizeof(sec), "运行状态 v1.4.13", fg_strlen("运行状态 v1.4.13")
         };
         rc = ctx->ui->section(tree, 10u, &sec);
     }
@@ -298,11 +297,6 @@ static int32_t core_render_ui(const struct canopus_context_v1 *ctx,
         rc = core_add_switch(ctx, tree, 23u,
                              "系统浮层液态玻璃", "实时高斯模糊浮层",
                              CORE_EV_TOGGLE_SYS_HOOK, g_fg.sys_hook_enabled);
-    }
-    if (rc == CANOPUS_UI_OK) {
-        rc = core_add_switch(ctx, tree, 32u,
-                             "OS4 小部件毛玻璃", "416x200 卡片实时模糊",
-                             CORE_EV_TOGGLE_WIDGET_GLASS, g_fg.widget_glass_enabled);
     }
     if (rc == CANOPUS_UI_OK) {
         rc = core_add_switch(ctx, tree, 25u,
@@ -437,8 +431,6 @@ static int32_t core_ui_on_event(const struct canopus_context_v1 *ctx,
     } else if (event->event_id == CORE_EV_TOGGLE_SYS_HOOK) {
         g_fg.sys_hook_enabled = g_fg.sys_hook_enabled ? 0u : 1u;
         g_fg.last_capture_ms = 0u;
-    } else if (event->event_id == CORE_EV_TOGGLE_WIDGET_GLASS) {
-        fg_set_widget_glass_enabled(ctx, g_fg.widget_glass_enabled ? 0u : 1u);
     } else if (event->event_id == CORE_EV_CYCLE_RADIUS) {
         if (g_fg.radius <= 3u) g_fg.radius = 6u;
         else if (g_fg.radius <= 6u) g_fg.radius = 10u;

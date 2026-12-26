@@ -318,6 +318,7 @@ typedef struct {
     void                            *pill_btn_x;
     void                            *pill_btn_x_lbl;
     uint8_t                          pill_is_media_mode;
+    uint8_t                          pill_backdrop_valid;
     uint8_t                          pill_media_playing;
     uint8_t                          pill_media_is_qa;
     uint8_t                          pill_is_status_toast;
@@ -886,6 +887,7 @@ static void mvg_close_pill(void)
         g_mvg.pill_blur_allocated = 0u;
     }
     g_mvg.pill_is_media_mode     = 0u;
+    g_mvg.pill_backdrop_valid    = 0u;
     g_mvg.pill_media_is_qa       = 0u;
     g_mvg.pill_is_status_toast   = 0u;
     g_mvg.pill_touch_active      = 0u;
@@ -1475,6 +1477,10 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
         duration_ms = 2600u;
     }
 
+    /* If a pill is already on screen, LVGL has not yet flushed its removal to the HW
+     * framebuffer; re-capturing immediately after mvg_close_pill() would bake the old
+     * black capsule into backdrop_bgra. Reuse the clean backdrop captured before the first pill. */
+    uint8_t reuse_backdrop = (g_mvg.pill_root != (void *)0 && g_mvg.pill_backdrop_valid) ? 1u : 0u;
     mvg_close_pill();
     top = CALL_FW(fn_lv_layer_top_t, FW_LV_LAYER_TOP)((void *)0);
     if (!top) return -1;
@@ -1483,12 +1489,22 @@ static int32_t mvg_show_island_ex(const char *banner_text, const char *expanded_
     {
         uint8_t have_blur = 0u;
         if (g_fg.sys_hook_enabled && !g_core.conflict_fg) {
-            o65m_fg_params_t bp;
-            o65m_fg_params_default(&bp);
-            bp.radius = 6u;
-            bp.rim_highlight = 0u;
-            bp.dark_lift = 0u;
-            if (fg_api_capture_and_blur(g_mvg.backdrop_bgra, O65M_FG_DEFAULT_W, O65M_FG_DEFAULT_H, &bp) == 0) {
+            int32_t cap_ok = 0;
+            if (reuse_backdrop) {
+                cap_ok = 1;
+                g_mvg.pill_backdrop_valid = 1u;
+            } else {
+                o65m_fg_params_t bp;
+                o65m_fg_params_default(&bp);
+                bp.radius = 6u;
+                bp.rim_highlight = 0u;
+                bp.dark_lift = 0u;
+                if (fg_api_capture_and_blur(g_mvg.backdrop_bgra, O65M_FG_DEFAULT_W, O65M_FG_DEFAULT_H, &bp) == 0) {
+                    cap_ok = 1;
+                    g_mvg.pill_backdrop_valid = 1u;
+                }
+            }
+            if (cap_ok) {
                 mvg_zero(&g_mvg.pill_blur_buf, (uint32_t)sizeof(g_mvg.pill_blur_buf));
                 g_mvg.pill_blur_buf.width    = MVG_PILL_BLUR_W;
                 g_mvg.pill_blur_buf.height   = MVG_PILL_BLUR_H;

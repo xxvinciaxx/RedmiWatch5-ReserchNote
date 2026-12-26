@@ -141,11 +141,11 @@ static void test_toggle_on_off(void)
     assert(fg_match_virtual_path(sample) == FG_VAR_WIDGET);
 
     /* Toggle back off */
-    fg_set_widget_glass_enabled(NULL, 0u);
+    g_fg.widget_glass_enabled = 0u;
     assert(g_fg.widget_glass_enabled == 0u);
     assert(core_fg_is_widget_card_path(sample) == 0);
 
-    fg_set_widget_glass_enabled(NULL, 1u);
+    g_fg.widget_glass_enabled = 1u;
     assert(g_fg.widget_glass_enabled == 1u);
     assert(core_fg_is_widget_card_path(sample) == 1);
 
