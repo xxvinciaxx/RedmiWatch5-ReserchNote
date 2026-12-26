@@ -670,6 +670,16 @@ jobs:
           "$CANOPUS_BIN" package --manifest canopus/modules/astrolink-o65m/Canopus.toml \
             --output "out_canopus/astrolink-${ASTROLINK_VER}.canopus"
           "$CANOPUS_BIN" package verify "out_canopus/astrolink-${ASTROLINK_VER}.canopus"
+          cp canopus/modules/audio-probe-o65m/symbols/*.json _canopus/targets/redmi-watch-5-esim-3.110.078/symbols/
+          AUDIO_PROBE_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/audio-probe-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          "$CANOPUS_BIN" build --manifest canopus/modules/audio-probe-o65m/Canopus.toml
+          "$CANOPUS_BIN" package --manifest canopus/modules/audio-probe-o65m/Canopus.toml \
+            --output "out_canopus/audio_probe-${AUDIO_PROBE_VER}.canopus"
+          "$CANOPUS_BIN" package verify "out_canopus/audio_probe-${AUDIO_PROBE_VER}.canopus"
+          VIB_PLAYER_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/vib-player-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          cp "canopus/modules/vib-player-o65m/vib_player-${VIB_PLAYER_VER}.canopus" \
+            "out_canopus/vib_player-${VIB_PLAYER_VER}.canopus"
+          "$CANOPUS_BIN" package verify "out_canopus/vib_player-${VIB_PLAYER_VER}.canopus"
           ls -lh out_canopus/
 
       - name: Upload Canopus Supervisor & i18n artifact
