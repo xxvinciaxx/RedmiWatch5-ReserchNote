@@ -80,6 +80,18 @@ class TestGenerateReleaseNotes(unittest.TestCase):
         self.assertIn("o65m_dev_runtime.zip", notes)
         self.assertNotIn("vglite_demo-", notes)
 
+    def test_shared_h4_header_updates_all_h4_modules(self) -> None:
+        notes = grn.render_release_notes(
+            tag="v2.1.15",
+            repo_root=REPO_ROOT,
+            prev_tag="v2.1.14",
+            changed_files=[grn.SHARED_H4_HEADER],
+            commits=[("1234567", "refactor(h4): update shared UI header")],
+        )
+        for mod_id in ("sleep_h4", "pressure_h4", "breath_h4"):
+            self.assertIn(f"`{mod_id}`", notes)
+            self.assertIn(f"{mod_id}-", notes)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -55,3 +55,6 @@ canopus/plugins/*/icon.png
 !assets/h4_reusable/**/*.bin
 
 .wrangler/
+
+# Keep Canopus module LVGL binary resources tracked
+!canopus/modules/*/resources/*.bin

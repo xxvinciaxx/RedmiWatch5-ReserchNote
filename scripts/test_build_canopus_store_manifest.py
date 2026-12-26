@@ -55,7 +55,7 @@ class TestCanopusStoreManifest(unittest.TestCase):
                     f"Declared resource {rel_file} missing on disk for {mod_id} ({target})",
                 )
 
-        for required in ("o65m_core", "sleep_h4"):
+        for required in ("o65m_core", "sleep_h4", "pressure_h4", "breath_h4"):
             self.assertIn(required, seen_ids)
 
     def test_never_pairs_a_stale_module_with_the_new_version_code(self) -> None:
@@ -106,7 +106,7 @@ class TestCanopusStoreManifest(unittest.TestCase):
                 self.assertTrue(entry["pages_url"].startswith("https://canopus-store-o65m.pages.dev/modules/"))
                 self.assertTrue(entry["github_url"].startswith("https://github.com/xxvinciaxx/RedmiWatch5-ReserchNote/releases/download/v1.4.8/"))
 
-            for preview_id in ("sleep_h4",):
+            for preview_id in ("sleep_h4", "pressure_h4", "breath_h4"):
                 self.assertIn("前端测试", by_id[preview_id]["title"])
                 self.assertIn("前端测试", by_id[preview_id]["description"])
 

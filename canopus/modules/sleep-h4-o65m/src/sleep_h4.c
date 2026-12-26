@@ -26,7 +26,7 @@
 #include "../../motion-vg-o65m/o65m_motion_vg.h"
 
 #define SLEEP_H4_MODULE_ID      "sleep_h4"
-#define SLEEP_H4_MODULE_VERSION "2.0.1"
+#define SLEEP_H4_MODULE_VERSION "2.1.0"
 
 /* Verified NuttX VFS open() flag on o65m (NOT Linux). */
 #define NUTTX_O_RDONLY 0x0001
@@ -43,6 +43,7 @@
 #define DIR_HRV_PRIMARY "/data/hrv"
 #define DIR_HRV_LEGACY  "/data/quickapp/files/com.hrv.o65m"
 #define PATH_HRV_BACKUP "/data/canopus/m.sleep_h4/hrv_backup.jsonl"
+#define PATH_V6_SNAPSHOT "/data/canopus/m.sleep_h4/sleep_hrv_v6_snapshot.jsonl"
 #define PATH_RES_LAUNCH "/data/canopus/m.sleep_h4/sleep_launcher.bin"
 #define PATH_RES_HERO   "/data/canopus/m.sleep_h4/sleep_hero.bin"
 #define PATH_RES_NODATA "/data/canopus/m.sleep_h4/sleep_nodata.bin"
@@ -51,12 +52,14 @@
 #define VIEW_MAIN          0u
 #define VIEW_HRV_MEASURE   1u
 #define VIEW_DOCKER_EXPORT 2u
+#define VIEW_SLEEP_HISTORY 3u
 
 /* Events */
 #define EV_REFRESH         1001u
 #define EV_LIQUID_CARD     1002u
 #define EV_OPEN_HRV        1003u
 #define EV_OPEN_EXPORT     1004u
+#define EV_OPEN_HISTORY    1005u
 #define EV_HRV_TOGGLE      1010u
 #define EV_HRV_CYCLE_MODE  1011u
 #define EV_SYNC_NOW        1020u
@@ -66,6 +69,7 @@
 #define EV_IP_INC_1        1024u
 #define EV_IP_INC_10       1025u
 #define EV_SYNC_RESEND     1026u
+#define EV_EXPORT_SNAPSHOT 1027u
 
 /* HyperOS 4 Sleep & HRV Palette */
 #define H4_RGB_ACCENT 0x7A68FFu
@@ -87,6 +91,7 @@ static char    s_hist_chunk[2048];
 static char    s_hist_line[400];
 
 static struct sleep_h4_summary   s_sleep;
+static struct sleep_h4_history   s_history;
 static struct sleep_h4_hrv       s_hrv;
 static struct sleep_h4_night_hrv s_night;
 
@@ -451,11 +456,14 @@ static void refresh_sleep_data(const struct canopus_context_v1 *ctx)
 
     s_sleep.has_data = 0u;
     s_sleep.has_stages = 0u;
+    s_history.count = 0u;
+    s_history.avg_min = 0u;
     s_hrv.valid = 0u;
 
     n = read_file_raw(ctx, PATH_SLEEP_VIEW, s_view_buf, sizeof(s_view_buf));
     if (n >= (int32_t)O65M_SLEEP_REC_SIZE) {
         (void)sleep_h4_parse_view_file(s_view_buf, (uint32_t)n, &s_sleep);
+        (void)sleep_h4_parse_view_history(s_view_buf, (uint32_t)n, &s_history);
     }
 
     if (s_sleep.has_data && s_sleep.date_yyyymmdd > 0u) {
@@ -919,6 +927,25 @@ static int32_t render_main(const struct canopus_context_v1 *ctx,
         }
     }
     if (rc == CANOPUS_UI_OK) {
+        uint32_t pos = 0u;
+        if (s_history.count > 0u) {
+            pos = append_str(sub_str, pos, sizeof(sub_str), "已记录 ");
+            pos = append_u32(sub_str, pos, sizeof(sub_str), s_history.count);
+            pos = append_str(sub_str, pos, sizeof(sub_str), " 天 · 均值 ");
+            format_hm(sub_str + pos, sizeof(sub_str) - pos, s_history.avg_min);
+        } else {
+            (void)append_str(sub_str, 0u, sizeof(sub_str), "查看最近 7 晚时长与画像");
+        }
+        {
+            struct canopus_ui_action_row_props_v1 act = {
+                sizeof(act), "近 7 日睡眠趋势", str_len("近 7 日睡眠趋势"),
+                sub_str, str_len(sub_str),
+                EV_OPEN_HISTORY, 1u
+            };
+            rc = ctx->ui->action_row(tree, 27u, &act);
+        }
+    }
+    if (rc == CANOPUS_UI_OK) {
         int has_viz = o65m_mvg_has_h4_viz(o65m_mvg_discover_api(ctx));
         const char *sub = has_viz ? "VG-Lite 硬件弹簧分期图" : "需在商店安装 o65m_core";
         struct canopus_ui_action_row_props_v1 viz = {
@@ -1130,6 +1157,15 @@ static int32_t render_docker_export(const struct canopus_context_v1 *ctx,
         rc = ctx->ui->action_row(tree, 83u, &act);
     }
     if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_action_row_props_v1 act = {
+            sizeof(act), "生成本地睡眠+HRV快照", str_len("生成本地睡眠+HRV快照"),
+            "写入 V6 JSONL 至 /data/canopus/m.sleep_h4",
+            str_len("写入 V6 JSONL 至 /data/canopus/m.sleep_h4"),
+            EV_EXPORT_SNAPSHOT, 1u
+        };
+        rc = ctx->ui->action_row(tree, 84u, &act);
+    }
+    if (rc == CANOPUS_UI_OK) {
         const char *ttl = (s_edit_oct_idx == 2u) ? "当前调整: 第 3 段" : "当前调整: 第 4 段";
         const char *sub = (s_edit_oct_idx == 2u) ? "点击切换为调整第 4 段" : "点击切换为调整第 3 段";
         struct canopus_ui_action_row_props_v1 act = {
@@ -1166,6 +1202,82 @@ static int32_t render_docker_export(const struct canopus_context_v1 *ctx,
     return rc;
 }
 
+static int32_t render_sleep_history(const struct canopus_context_v1 *ctx,
+                                    struct canopus_ui_tree_v1 *tree)
+{
+    int32_t rc = CANOPUS_UI_OK;
+    char avg_str[32];
+    char lbl[24];
+    char val[48];
+    uint32_t i;
+
+    {
+        struct canopus_ui_navigation_page_props_v1 page = {
+            sizeof(page), "近 7 日睡眠", str_len("近 7 日睡眠")
+        };
+        rc = ctx->ui->navigation_page(tree, 90u, &page);
+    }
+
+    if (rc == CANOPUS_UI_OK) {
+        struct canopus_ui_section_props_v1 sec = {
+            sizeof(sec), "趋势概览", str_len("趋势概览")
+        };
+        rc = ctx->ui->section(tree, 91u, &sec);
+        if (rc == CANOPUS_UI_OK) h4_card(ctx, tree, 91u, 0x17162Eu);
+    }
+
+    if (s_history.count == 0u) {
+        if (rc == CANOPUS_UI_OK) {
+            struct canopus_ui_text_props_v1 t = {
+                sizeof(t), "暂无多日睡眠记录", str_len("暂无多日睡眠记录"),
+                CANOPUS_UI_TEXT_DESCRIPTION
+            };
+            rc = ctx->ui->text(tree, 92u, &t);
+        }
+        if (rc == CANOPUS_UI_OK) rc = ctx->ui->end(tree);
+    } else {
+        uint32_t pos = 0u;
+        format_hm(avg_str, sizeof(avg_str), s_history.avg_min);
+        if (rc == CANOPUS_UI_OK) rc = add_status(ctx, tree, 92u, "平均时长", avg_str);
+        if (rc == CANOPUS_UI_OK) {
+            uint32_t goal_pct = (s_history.avg_min * 100u) / 480u;
+            if (goal_pct > 100u) goal_pct = 100u;
+            rc = add_progress(ctx, tree, 93u, (int32_t)goal_pct, 100, H4_RGB_ACCENT);
+        }
+        if (rc == CANOPUS_UI_OK) rc = ctx->ui->end(tree);
+
+        if (rc == CANOPUS_UI_OK) {
+            struct canopus_ui_section_props_v1 sec = {
+                sizeof(sec), "每日记录", str_len("每日记录")
+            };
+            rc = ctx->ui->section(tree, 94u, &sec);
+            if (rc == CANOPUS_UI_OK) h4_card(ctx, tree, 94u, 0x161923u);
+        }
+        for (i = 0u; i < s_history.count && rc == CANOPUS_UI_OK; i++) {
+            uint32_t d = s_history.days[i].date_yyyymmdd;
+            uint32_t mm = (d / 100u) % 100u;
+            uint32_t dd = d % 100u;
+            pos = 0u;
+            pos = append_u2(lbl, pos, sizeof(lbl), mm);
+            pos = append_str(lbl, pos, sizeof(lbl), "-");
+            (void)append_u2(lbl, pos, sizeof(lbl), dd);
+
+            format_hm(val, sizeof(val), s_history.days[i].total_min);
+            if (s_history.days[i].segment_count > 1u) {
+                pos = str_len(val);
+                pos = append_str(val, pos, sizeof(val), " (");
+                pos = append_u32(val, pos, sizeof(val), s_history.days[i].segment_count);
+                (void)append_str(val, pos, sizeof(val), "段)");
+            }
+            rc = add_status(ctx, tree, 95u + i, lbl, val);
+        }
+        if (rc == CANOPUS_UI_OK) rc = ctx->ui->end(tree);
+    }
+
+    if (rc == CANOPUS_UI_OK) rc = ctx->ui->end(tree); /* page */
+    return rc;
+}
+
 static int32_t render(const struct canopus_context_v1 *ctx,
                       struct canopus_ui_context_v1 *ui)
 {
@@ -1179,6 +1291,8 @@ static int32_t render(const struct canopus_context_v1 *ctx,
         rc = render_hrv_measure(ctx, tree);
     } else if (s_view == VIEW_DOCKER_EXPORT) {
         rc = render_docker_export(ctx, tree);
+    } else if (s_view == VIEW_SLEEP_HISTORY) {
+        rc = render_sleep_history(ctx, tree);
     } else {
         rc = render_main(ctx, tree);
     }
@@ -1298,6 +1412,12 @@ static int32_t on_event(const struct canopus_context_v1 *ctx,
         refresh_sleep_data(ctx);
         return render(ctx, ui);
 
+    case EV_OPEN_HISTORY:
+        haptic_click(ctx);
+        s_view = VIEW_SLEEP_HISTORY;
+        refresh_sleep_data(ctx);
+        return render(ctx, ui);
+
     case EV_HRV_TOGGLE:
         haptic_click(ctx);
         if (s_hrv.running) {
@@ -1380,6 +1500,23 @@ static int32_t on_event(const struct canopus_context_v1 *ctx,
             (void)mvg->show_pill("重传指令写入失败", 1800u);
         }
         return render(ctx, ui);
+    }
+
+    case EV_EXPORT_SNAPSHOT: {
+        char line[320];
+        uint32_t n;
+        haptic_click(ctx);
+        if (!s_sleep.has_data) {
+            if (mvg && mvg->show_pill) (void)mvg->show_pill("暂无睡眠记录可导出", 1600u);
+            return CANOPUS_UI_OK;
+        }
+        n = sleep_h4_format_export_jsonl(line, sizeof(line), &s_sleep, &s_night);
+        if (n > 0u && write_file_text(ctx, PATH_V6_SNAPSHOT, line) == 0) {
+            if (mvg && mvg->show_pill) (void)mvg->show_pill("已生成 V6 快照 JSONL", 1800u);
+        } else if (mvg && mvg->show_pill) {
+            (void)mvg->show_pill("快照写入失败，请检查存储", 1800u);
+        }
+        return CANOPUS_UI_OK;
     }
 
     case EV_IP_TOGGLE_OCT:

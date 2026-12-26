@@ -14,10 +14,20 @@ Supported operations:
   --patch-font     Upgrade o65m `vela_font.bin` from MiSans v4.003 to
                    HyperOS 4 MiSans v4.009 (+ MiSans-SportVF & MiClockCondensed),
                    saving ~8.3 MB while keeping MiSansF-Regular intact.
-  --extract-icons  Decode all 38 HyperOS 4 LVGL v9 `cf=10` (I8 palette)
-                   `launcher.bin` icons from grasslte `vela_app.bin` into PNGs,
-                   convert them to o65m-native 117x117 LVGL v9 `cf=16`
-                   (ARGB8888) `.bin` icons, and generate a contact-sheet PNG.
+  --extract-icons         Decode all 38 HyperOS 4 LVGL v9 `cf=10` (I8 palette)
+                          `launcher.bin` icons from grasslte `vela_app.bin` into PNGs,
+                          convert them to o65m-native 117x117 LVGL v9 `cf=16`
+                          (ARGB8888) `.bin` icons, and generate a contact-sheet PNG.
+  --include-os40anim      Extract `activities/os40anim/` (240x 480x480 RLE-I8 frames)
+                          from grasslte `vela_misc.bin` and attempt to port them into
+                          o65m `vela_app.bin` with strict size-budget enforcement.
+  --include-extra-sounds  Bundle `deco.mp3` & `deco_car.wav` into patched
+                          `vela_misc.bin` (alias for `--include-new-sounds`) with
+                          strict `vela_misc.bin` size-budget enforcement.
+  --include-calculator-rpk
+                          Inject `com.example.calculator.vela.rpk` (v1.6.1) into
+                          o65m `vela_quickapp.bin` (pruning orphaned duplicate RPKs)
+                          with strict `vela_quickapp.bin` size-budget enforcement.
 """
 
 from __future__ import annotations
@@ -29,6 +39,7 @@ import json
 import os
 import struct
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -40,16 +51,21 @@ if str(SCRIPT_DIR) not in sys.path:
 from patch_quickapp_romfs import (  # noqa: E402
     DATA_ALIGN,
     IMAGE_PAD_ALIGN,
+    STOCK_QUICKAPP_MAX_SIZE,
     RomfsDir,
     RomfsFile,
     build_romfs,
     parse_romfs,
+    transform_quickapp_romfs,
+    verify_quickapp_romfs,
 )
 
 # Stock o65m (FW 3.110.078) partition ceilings
-O65M_STOCK_MISC_MAX_SIZE = 19_022_848   # 0x1224400
-O65M_STOCK_FONT_MAX_SIZE = 32_867_328   # 0x1F58200
-O65M_STOCK_SYSTEM_MAX_SIZE = 72_324_096  # 0x44F9800
+O65M_STOCK_APP_MAX_SIZE = 97_461_248      # 0x5CF2E00
+O65M_STOCK_QUICKAPP_MAX_SIZE = STOCK_QUICKAPP_MAX_SIZE  # 9,304,064 (0x8DF800)
+O65M_STOCK_MISC_MAX_SIZE = 19_022_848     # 0x1224400
+O65M_STOCK_FONT_MAX_SIZE = 32_867_328     # 0x1F58200
+O65M_STOCK_SYSTEM_MAX_SIZE = 72_324_096   # 0x44F9800
 
 # Target icon dimensions & LVGL v9 constants
 LVGL_V9_MAGIC = 0x19
@@ -98,6 +114,11 @@ EXTRA_OS4_FONTS = (
 )
 
 CALC_RPK_NAME = "com.example.calculator.vela.rpk"
+OS40ANIM_PARENT_DIR = "activities"
+OS40ANIM_DIR_NAME = "os40anim"
+OS40ANIM_FRAME_W = 480
+OS40ANIM_FRAME_H = 480
+OS40ANIM_EXPECTED_FLAGS = 8  # RLE-compressed I8
 
 
 def load_bin_from_dir_or_zip(source: Path, member_name: str) -> bytes:
@@ -558,10 +579,184 @@ def patch_charging_anim(
     return out_bin
 
 # ---------------------------------------------------------------------------
+# 6. Extract / port HyperOS 4 activities/os40anim/ (240x 480x480 RLE-I8)
+# ---------------------------------------------------------------------------
+
+def _get_os40anim_dir(root: RomfsDir) -> RomfsDir:
+    act = root.get_dir(OS40ANIM_PARENT_DIR)
+    if act is None:
+        raise FileNotFoundError(
+            f"{OS40ANIM_PARENT_DIR}/ directory missing in grasslte vela_misc.bin"
+        )
+    os40 = act.get_dir(OS40ANIM_DIR_NAME)
+    if os40 is None:
+        raise FileNotFoundError(
+            f"{OS40ANIM_PARENT_DIR}/{OS40ANIM_DIR_NAME}/ directory missing in grasslte vela_misc.bin"
+        )
+    return os40
+
+
+def extract_os40anim(
+    grasslte_src: Path,
+    out_dir: Path,
+) -> Tuple[Path, Dict[str, object]]:
+    """Extract `activities/os40anim/` frames from grasslte `vela_misc.bin`."""
+    os4_raw = load_bin_from_dir_or_zip(grasslte_src, "vela_misc.bin")
+    _, g_root, _ = parse_romfs(os4_raw, verify_checksums=False)
+    os40_dir = _get_os40anim_dir(g_root)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    files = sorted(
+        (e for e in os40_dir.entries if isinstance(e, RomfsFile)),
+        key=lambda e: e.name,
+    )
+    total_bytes = 0
+    for f in files:
+        if len(f.data) < 12:
+            raise ValueError(f"os40anim frame {f.name!r} too short ({len(f.data)} B)")
+        magic, cf, flags, w, h, _, _ = struct.unpack_from("<BBHHHHH", f.data, 0)
+        if magic != LVGL_V9_MAGIC or cf != LV_COLOR_FORMAT_I8:
+            raise ValueError(
+                f"os40anim frame {f.name!r} unexpected LVGL header: "
+                f"magic=0x{magic:02x} cf={cf} flags={flags}"
+            )
+        (out_dir / f.name).write_bytes(f.data)
+        total_bytes += len(f.data)
+
+    stats: Dict[str, object] = {
+        "count": len(files),
+        "total_bytes": total_bytes,
+        "out_dir": str(out_dir),
+    }
+    print(
+        f"[OS40ANIM] Extracted {len(files)} frames ({total_bytes:,} B / "
+        f"{total_bytes / (1024 * 1024):.2f} MiB) -> {out_dir}"
+    )
+    return out_dir, stats
+
+
+def patch_app_os40anim(
+    o65m_src: Path,
+    grasslte_src: Path,
+    out_bin: Path,
+    *,
+    max_size: int = O65M_STOCK_APP_MAX_SIZE,
+    export_dir: Optional[Path] = None,
+) -> Path:
+    """Port `activities/os40anim/` from grasslte `vela_misc.bin` into o65m `vela_app.bin`.
+
+    Enforces strict `max_size` ceiling (stock o65m `vela_app.bin` = 97,461,248 B).
+    """
+    os4_misc_raw = load_bin_from_dir_or_zip(grasslte_src, "vela_misc.bin")
+    _, g_root, _ = parse_romfs(os4_misc_raw, verify_checksums=False)
+    g_os40 = _get_os40anim_dir(g_root)
+
+    frames = sorted(
+        (e for e in g_os40.entries if isinstance(e, RomfsFile)),
+        key=lambda e: e.name,
+    )
+    raw_total = sum(len(f.data) for f in frames)
+
+    if export_dir is not None:
+        export_dir.mkdir(parents=True, exist_ok=True)
+        for f in frames:
+            (export_dir / f.name).write_bytes(f.data)
+
+    o65m_app_raw = load_bin_from_dir_or_zip(o65m_src, "vela_app.bin")
+    vol_name, o_root, _ = parse_romfs(o65m_app_raw, verify_checksums=True)
+
+    o_act = o_root.get_dir(OS40ANIM_PARENT_DIR)
+    if o_act is None:
+        o_act = RomfsDir(name=OS40ANIM_PARENT_DIR)
+        o_root.entries.append(o_act)
+
+    o_os40 = o_act.get_dir(OS40ANIM_DIR_NAME)
+    if o_os40 is None:
+        o_os40 = RomfsDir(name=OS40ANIM_DIR_NAME)
+        o_act.entries.append(o_os40)
+
+    for f in frames:
+        o_os40.set_file(f.name, f.data, executable=False)
+
+    rebuilt = build_romfs(vol_name, o_root, data_align=DATA_ALIGN, pad_align=IMAGE_PAD_ALIGN)
+    if len(rebuilt) > max_size:
+        overflow = len(rebuilt) - max_size
+        raise ValueError(
+            f"Rebuilt vela_app.bin with {OS40ANIM_PARENT_DIR}/{OS40ANIM_DIR_NAME}/ "
+            f"({len(rebuilt):,} B) exceeds ceiling ({max_size:,} B) by {overflow:,} B "
+            f"(raw os40anim: {len(frames)} frames, {raw_total:,} B)"
+        )
+
+    v_vol, _, v_stats = parse_romfs(rebuilt, verify_checksums=True)
+    if v_stats["unaligned_files"] != 0:
+        raise ValueError(f"Rebuilt vela_app.bin has {v_stats['unaligned_files']} unaligned files")
+
+    out_bin.parent.mkdir(parents=True, exist_ok=True)
+    out_bin.write_bytes(rebuilt)
+    headroom = max_size - len(rebuilt)
+    print(
+        f"[OS40ANIM] Built {out_bin} ({len(rebuilt):,} B / ceiling {max_size:,} B, "
+        f"headroom={headroom:,} B, frames={len(frames)}, raw={raw_total:,} B, "
+        f"vol={v_vol!r}, sha256={sha256_short(rebuilt)})"
+    )
+    return out_bin
+
+
+# ---------------------------------------------------------------------------
+# 7. Inject HyperOS 4 Scientific Calculator RPK into o65m vela_quickapp.bin
+# ---------------------------------------------------------------------------
+
+def patch_quickapp_calculator_rpk(
+    o65m_src: Path,
+    grasslte_src: Path,
+    out_bin: Path,
+    *,
+    debloat: bool = False,
+    max_size: int = O65M_STOCK_QUICKAPP_MAX_SIZE,
+    export_dir: Optional[Path] = None,
+) -> Path:
+    """Inject `com.example.calculator.vela.rpk` (v1.6.1) into o65m `vela_quickapp.bin`.
+
+    Uses `transform_quickapp_romfs` with `prune_orphans=True` and strict `max_size`
+    ceiling enforcement (`9,304,064 B` stock).
+    """
+    o65m_qa_raw = load_bin_from_dir_or_zip(o65m_src, "vela_quickapp.bin")
+    with tempfile.TemporaryDirectory(prefix="os4_calc_rpk_") as td:
+        rpk_dir = export_dir if export_dir is not None else Path(td)
+        rpk_path = extract_calculator_rpk(grasslte_src, rpk_dir)
+        rebuilt, notes = transform_quickapp_romfs(
+            o65m_qa_raw,
+            debloat=debloat,
+            prune_orphans=True,
+            inject_paths=[str(rpk_path)],
+        )
+
+    if len(rebuilt) > max_size:
+        overflow = len(rebuilt) - max_size
+        raise ValueError(
+            f"Rebuilt vela_quickapp.bin ({len(rebuilt):,} B) exceeds stock ceiling "
+            f"({max_size:,} B) by {overflow:,} B"
+        )
+
+    verify_info = verify_quickapp_romfs(rebuilt, max_size=max_size)
+    out_bin.parent.mkdir(parents=True, exist_ok=True)
+    out_bin.write_bytes(rebuilt)
+    headroom = max_size - len(rebuilt)
+    print(
+        f"[QUICKAPP] Built {out_bin} ({len(rebuilt):,} B / ceiling {max_size:,} B, "
+        f"headroom={headroom:,} B, apps={verify_info['app_count']}, "
+        f"sha256={sha256_short(rebuilt)})"
+    )
+    for note in notes:
+        print(note)
+    return out_bin
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
-def main() -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="Port HyperOS 4 (grasslte) MCU Vela assets to REDMI Watch 5 eSIM (o65m)."
     )
@@ -574,7 +769,7 @@ def main() -> int:
     parser.add_argument(
         "--o65m",
         type=Path,
-        help="Path to o65m stock directory (with vela_*.bin) or 3.110.078.zip (required for --patch-misc / --patch-font)",
+        help="Path to o65m stock directory (with vela_*.bin) or 3.110.078.zip (required for patching actions)",
     )
     parser.add_argument(
         "--out-dir",
@@ -586,8 +781,10 @@ def main() -> int:
     parser.add_argument("--patch-misc", action="store_true", help="Patch o65m vela_misc.bin with OS4 sounds")
     parser.add_argument(
         "--include-new-sounds",
+        "--include-extra-sounds",
+        dest="include_extra_sounds",
         action="store_true",
-        help="Also bundle deco.mp3 & deco_car.wav into patched vela_misc.bin",
+        help="Also bundle deco.mp3 & deco_car.wav into patched vela_misc.bin (strict ceiling check)",
     )
     parser.add_argument("--patch-font", action="store_true", help="Patch o65m vela_font.bin with OS4 MiSans v4.009")
     parser.add_argument(
@@ -597,20 +794,44 @@ def main() -> int:
     )
     parser.add_argument("--extract-icons", action="store_true", help="Decode OS4 launcher icons to PNG + o65m .bin")
     parser.add_argument("--patch-charging", action="store_true", help="Patch o65m vela_system.bin with 57-frame OS4 charging animation")
-    parser.add_argument("--all", action="store_true", help="Run all 5 porting tasks")
+    parser.add_argument(
+        "--include-os40anim",
+        action="store_true",
+        help="Extract activities/os40anim/ (240 frames) from grasslte vela_misc.bin and port into o65m vela_app.bin (strict ceiling check)",
+    )
+    parser.add_argument(
+        "--include-calculator-rpk",
+        action="store_true",
+        help="Inject com.example.calculator.vela.rpk (v1.6.1) into o65m vela_quickapp.bin (strict ceiling check)",
+    )
+    parser.add_argument(
+        "--debloat-quickapp",
+        action="store_true",
+        help="Apply default quickapp debloat preset when used with --include-calculator-rpk",
+    )
+    parser.add_argument("--all", action="store_true", help="Run all 5 default porting tasks (opt-in Sprint 2 flags remain explicit)")
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     do_rpk = args.all or args.extract_rpk
-    do_misc = args.all or args.patch_misc
+    do_misc = args.all or args.patch_misc or args.include_extra_sounds
     do_font = args.all or args.patch_font
     do_icons = args.all or args.extract_icons
     do_charging = args.all or args.patch_charging
+    do_os40anim = args.include_os40anim
+    do_calc_rpk = args.include_calculator_rpk
 
-    if not any((do_rpk, do_misc, do_font, do_icons, do_charging)):
-        parser.error("Specify at least one action (--extract-rpk, --patch-misc, --patch-font, --extract-icons, --patch-charging, or --all)")
+    if not any((do_rpk, do_misc, do_font, do_icons, do_charging, do_os40anim, do_calc_rpk)):
+        parser.error(
+            "Specify at least one action (--extract-rpk, --patch-misc, --patch-font, "
+            "--extract-icons, --patch-charging, --include-extra-sounds, "
+            "--include-os40anim, --include-calculator-rpk, or --all)"
+        )
 
-    if (do_misc or do_font or do_charging) and args.o65m is None:
-        parser.error("--o65m is required for --patch-misc, --patch-font, and --patch-charging")
+    if (do_misc or do_font or do_charging or do_os40anim or do_calc_rpk) and args.o65m is None:
+        parser.error(
+            "--o65m is required for --patch-misc, --patch-font, --patch-charging, "
+            "--include-extra-sounds, --include-os40anim, and --include-calculator-rpk"
+        )
 
     out_dir: Path = args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -622,7 +843,7 @@ def main() -> int:
             args.o65m,
             args.grasslte,
             out_dir / "patched_bins" / "vela_misc.bin",
-            include_new_sounds=args.include_new_sounds,
+            include_new_sounds=args.include_extra_sounds,
             export_dir=out_dir / "sounds",
         )
     if do_font:
@@ -642,6 +863,21 @@ def main() -> int:
             out_dir / "patched_bins" / "vela_system.bin",
             preview_png=out_dir / "charging" / "o65m_vs_hyperos4_charging_compare.png",
             preview_gif=out_dir / "charging" / "hyperos4_charging_preview.gif",
+        )
+    if do_os40anim:
+        patch_app_os40anim(
+            args.o65m,
+            args.grasslte,
+            out_dir / "patched_bins" / "vela_app.bin",
+            export_dir=out_dir / "os40anim",
+        )
+    if do_calc_rpk:
+        patch_quickapp_calculator_rpk(
+            args.o65m,
+            args.grasslte,
+            out_dir / "patched_bins" / "vela_quickapp.bin",
+            debloat=args.debloat_quickapp,
+            export_dir=out_dir / "quickapp",
         )
 
     return 0

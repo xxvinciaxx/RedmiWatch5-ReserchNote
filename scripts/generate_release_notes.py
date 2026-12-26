@@ -85,10 +85,12 @@ PUBLISHED_MODULE_DIRS: list[tuple[str, str]] = [
     ("scrollbar-o65m", "scrollbar"),
     ("rec-export-o65m", "rec_export"),
     ("sleep-h4-o65m", "sleep_h4"),
+    ("pressure-h4-o65m", "pressure_h4"),
+    ("breath-h4-o65m", "breath_h4"),
 ]
 
 SHARED_H4_HEADER = "canopus/modules/h4_health_ui.h"
-H4_MODULE_DIRS = ("sleep-h4-o65m",)
+H4_MODULE_DIRS = ("sleep-h4-o65m", "pressure-h4-o65m", "breath-h4-o65m")
 
 
 def _run_git(repo_root: Path, *args: str) -> str | None:
@@ -517,6 +519,8 @@ def render_release_notes(
 - `scrollbar-{v.get('scrollbar', '?')}.canopus`：**原生滚动条增强**
 - `rec_export-{v.get('rec_export', '?')}.canopus`：**录音机高速导出服务**（`bt-net` 100–150 KB/s 直推 `rec_export_server/rec_server.py`）
 - `sleep_h4-{v.get('sleep_h4', '?')}.canopus`：**HyperOS 4 睡眠（前端测试）**
+- `pressure_h4-{v.get('pressure_h4', '?')}.canopus`：**HyperOS 4 压力（前端测试）**
+- `breath_h4-{v.get('breath_h4', '?')}.canopus`：**HyperOS 4 呼吸训练（前端测试）**
 
 #### 4. 其他配套文件与 Docker 面板
 
@@ -548,6 +552,8 @@ Both variants include HyperOS 4 hybrid assets (829 zero-decompression hot-UI/wid
 - `scrollbar-{v.get('scrollbar', '?')}.canopus` — Native LVGL scrollbar enhancer
 - `rec_export-{v.get('rec_export', '?')}.canopus` — High-speed stock voice recording exporter (`bt-net` HTTP PUT)
 - `sleep_h4-{v.get('sleep_h4', '?')}.canopus` — HyperOS 4 Sleep frontend (preview)
+- `pressure_h4-{v.get('pressure_h4', '?')}.canopus` — HyperOS 4 Pressure/Stress frontend (preview)
+- `breath_h4-{v.get('breath_h4', '?')}.canopus` — HyperOS 4 guided Breathing frontend (preview)
 
 ### Companion Assets
 - QuickApps: `com.canopus.store.release.*.rpk`, `com.hrv.o65m.release.*.rpk`, `com.dbg.o65m.release.*.rpk`

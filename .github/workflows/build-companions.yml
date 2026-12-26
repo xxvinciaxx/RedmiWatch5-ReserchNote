@@ -1,0 +1,134 @@
+name: Build & Test Companion Apps
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "iptv_quickapp/**"
+      - "canopus/plugins/rec-export-plugin/**"
+      - "debug_bridge/**"
+      - "scripts/test_store_bridge.c"
+      - "scripts/test_boot_init.c"
+      - "rec_export_server/**"
+      - ".github/workflows/build-companions.yml"
+  workflow_dispatch:
+
+jobs:
+  build-iptv-rpk:
+    name: Test & Build IPTV QuickApp (.rpk)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v6
+        with:
+          node-version: "20"
+
+      - name: Run IPTV core unit tests
+        run: node --test iptv_quickapp/test/iptv_core.test.mjs
+
+      - name: Install aiot-toolkit & prepare signing keys
+        working-directory: iptv_quickapp
+        env:
+          RPK_PRIVATE_KEY: ${{ secrets.RPK_PRIVATE_KEY }}
+          RPK_CERTIFICATE: ${{ secrets.RPK_CERTIFICATE }}
+        run: |
+          npm install --no-audit --no-fund --registry=https://registry.npmjs.org
+          mkdir -p sign/release
+          if [ -n "$RPK_PRIVATE_KEY" ] && [ -n "$RPK_CERTIFICATE" ]; then
+            printf '%s\n' "$RPK_PRIVATE_KEY" > sign/release/private.pem
+            printf '%s\n' "$RPK_CERTIFICATE" > sign/release/certificate.pem
+          else
+            echo "::notice::RPK secrets not set; generating ephemeral self-signed release certificate"
+            openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+              -subj "/CN=iptv.o65m.local/O=IPTVWatch/C=CN" \
+              -keyout sign/release/private.pem \
+              -out sign/release/certificate.pem
+          fi
+
+      - name: Build release RPK
+        working-directory: iptv_quickapp
+        run: |
+          npm run release
+          ls -lh dist/*.rpk
+
+      - name: Upload IPTV QuickApp RPK artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: iptv-quickapp-rpk
+          path: iptv_quickapp/dist/*.rpk
+          if-no-files-found: error
+
+  build-rec-export-abp:
+    name: Build Watch Recorder Export Plugin (.abp)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust toolchain (wasm32-wasip2)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+
+      - name: Cache Cargo build for rec-export-plugin
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            canopus/plugins/rec-export-plugin/target
+          key: ${{ runner.os }}-rec-export-abp-${{ hashFiles('canopus/plugins/rec-export-plugin/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-rec-export-abp-
+
+      - name: Install Pillow for icon rendering
+        run: python3 -m pip install --quiet pillow
+
+      - name: Build & package .abp plugin
+        run: |
+          python3 canopus/plugins/rec-export-plugin/scripts/build_abp.py --release --package
+          ls -lh canopus/plugins/rec-export-plugin/dist/*.abp
+
+      - name: Upload rec-export .abp artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: rec-export-abp
+          path: canopus/plugins/rec-export-plugin/dist/*.abp
+          if-no-files-found: error
+
+  test-host-c-and-rec-server:
+    name: Host C Unit Tests & Recorder Server Tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Run rec_export_server unit tests
+        run: python3 -m unittest rec_export_server/test_rec_server.py -v
+
+      - name: Compile & run host C unit tests (store bridge & boot init)
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror scripts/test_store_bridge.c -o "$RUNNER_TEMP/test_store_bridge"
+          "$RUNNER_TEMP/test_store_bridge"
+          gcc -std=c11 -Wall -Wextra -Werror scripts/test_boot_init.c -o "$RUNNER_TEMP/test_boot_init"
+          "$RUNNER_TEMP/test_boot_init"

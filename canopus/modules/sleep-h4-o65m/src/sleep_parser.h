@@ -34,8 +34,24 @@
 #define O65M_SLEEP_STAGE_STRIDE   12u
 #define O65M_SLEEP_STAGE_BLK_SIZE 0x5b8u
 #define SLEEP_H4_RECENT_MAX       5u
+#define SLEEP_H4_HISTORY_MAX      7u
 #define SLEEP_H4_WINDOW_PAD_SEC   900u    /* +/- 15 min tolerance around official sleep window */
 #define SLEEP_H4_CLUSTER_GAP_SEC  21600u  /* 6h gap separates distinct overnight sleep clusters */
+
+struct sleep_h4_day_item {
+    uint32_t date_yyyymmdd;
+    uint32_t total_min;
+    uint32_t start_ts_local;
+    uint32_t end_ts_local;
+    uint8_t  animal;
+    uint8_t  segment_count;
+};
+
+struct sleep_h4_history {
+    uint8_t  count;
+    uint32_t avg_min;
+    struct sleep_h4_day_item days[SLEEP_H4_HISTORY_MAX]; /* newest first */
+};
 
 enum sleep_h4_animal {
     SLEEP_ANIMAL_NONE = 0,
@@ -730,6 +746,198 @@ static inline int sleep_h4_parse_sync_target(const char *txt, uint32_t len,
 
     *port_out = (uint16_t)port;
     return 1;
+}
+
+static inline int sleep_h4_parse_view_history(const uint8_t *buf, uint32_t len,
+                                              struct sleep_h4_history *out)
+{
+    uint32_t count;
+    uint32_t i;
+    uint32_t j;
+    uint32_t sum_min = 0u;
+
+    if (buf == 0 || out == 0) {
+        return -1;
+    }
+
+    out->count = 0u;
+    out->avg_min = 0u;
+    for (i = 0u; i < SLEEP_H4_HISTORY_MAX; i++) {
+        out->days[i].date_yyyymmdd = 0u;
+        out->days[i].total_min = 0u;
+        out->days[i].start_ts_local = 0u;
+        out->days[i].end_ts_local = 0u;
+        out->days[i].animal = SLEEP_ANIMAL_NONE;
+        out->days[i].segment_count = 0u;
+    }
+
+    if (len < O65M_SLEEP_REC_SIZE) {
+        return 0;
+    }
+
+    count = len / O65M_SLEEP_REC_SIZE;
+    for (i = 0u; i < count; i++) {
+        const uint8_t *rec = buf + i * O65M_SLEEP_REC_SIZE;
+        int8_t valid_flag = (int8_t)rec[0x14];
+        uint32_t date = sleep_rd_u32(rec + 0x00);
+        uint32_t start_ts = sleep_rd_u32(rec + 0x08);
+        uint32_t end_ts = sleep_rd_u32(rec + 0x0c);
+        uint16_t dur_field = sleep_rd_u16(rec + 0x10);
+        int8_t tz_15m = (int8_t)rec[0x13];
+        int32_t tz_sec = (int32_t)tz_15m * 900;
+        uint32_t dur_min;
+        uint32_t s_loc;
+        uint32_t e_loc;
+        int found = -1;
+
+        if (valid_flag >= 0) continue;
+        if (date < 20200101u || date > 20991231u) continue;
+        if (end_ts <= start_ts) continue;
+
+        dur_min = (dur_field > 0u && dur_field <= 1440u)
+            ? (uint32_t)dur_field
+            : ((end_ts - start_ts) / 60u);
+        if (dur_min == 0u) continue;
+
+        s_loc = (uint32_t)((int64_t)start_ts + (int64_t)tz_sec);
+        e_loc = (uint32_t)((int64_t)end_ts + (int64_t)tz_sec);
+
+        for (j = 0u; j < out->count; j++) {
+            if (out->days[j].date_yyyymmdd == date) {
+                found = (int)j;
+                break;
+            }
+        }
+
+        if (found >= 0) {
+            struct sleep_h4_day_item *d = &out->days[found];
+            d->total_min += dur_min;
+            if (s_loc < d->start_ts_local) d->start_ts_local = s_loc;
+            if (e_loc > d->end_ts_local) d->end_ts_local = e_loc;
+            if (d->segment_count < 255u) d->segment_count++;
+            continue;
+        }
+
+        /* Find insertion index keeping dates strictly descending (newest first). */
+        {
+            uint32_t ins = 0u;
+            while (ins < out->count && out->days[ins].date_yyyymmdd > date) {
+                ins++;
+            }
+            if (ins >= SLEEP_H4_HISTORY_MAX) {
+                continue;
+            }
+            if (out->count < SLEEP_H4_HISTORY_MAX) {
+                out->count++;
+            }
+            for (j = (uint32_t)out->count - 1u; j > ins; j--) {
+                out->days[j] = out->days[j - 1u];
+            }
+            out->days[ins].date_yyyymmdd = date;
+            out->days[ins].total_min = dur_min;
+            out->days[ins].start_ts_local = s_loc;
+            out->days[ins].end_ts_local = e_loc;
+            out->days[ins].animal = SLEEP_ANIMAL_NONE;
+            out->days[ins].segment_count = 1u;
+        }
+    }
+
+    for (i = 0u; i < out->count; i++) {
+        out->days[i].animal = sleep_classify_animal(
+            out->days[i].total_min, out->days[i].start_ts_local);
+        sum_min += out->days[i].total_min;
+    }
+    if (out->count > 0u) {
+        out->avg_min = (sum_min + (uint32_t)out->count / 2u) / (uint32_t)out->count;
+    }
+    return (int)out->count;
+}
+
+static inline uint32_t sleep_fmt_str(char *dst, uint32_t pos, uint32_t cap, const char *s)
+{
+    uint32_t i = 0u;
+    if (dst == 0 || s == 0 || cap == 0u) return pos;
+    while (s[i] != '\0' && pos + 1u < cap) {
+        dst[pos++] = s[i++];
+    }
+    dst[pos] = '\0';
+    return pos;
+}
+
+static inline uint32_t sleep_fmt_u32(char *dst, uint32_t pos, uint32_t cap, uint32_t val)
+{
+    char tmp[12];
+    uint32_t n = 0u;
+    if (dst == 0 || cap == 0u) return pos;
+    if (val == 0u) {
+        if (pos + 1u < cap) dst[pos++] = '0';
+        dst[pos] = '\0';
+        return pos;
+    }
+    while (val > 0u && n < sizeof(tmp)) {
+        tmp[n++] = (char)('0' + (val % 10u));
+        val /= 10u;
+    }
+    while (n > 0u && pos + 1u < cap) {
+        dst[pos++] = tmp[--n];
+    }
+    dst[pos] = '\0';
+    return pos;
+}
+
+/*
+ * Format a deterministic V6-ready sleep + nocturnal HRV JSONL snapshot line.
+ * Pure formatter: no firmware addresses or I/O dependencies.
+ */
+static inline uint32_t sleep_h4_format_export_jsonl(
+    char *dst, uint32_t cap,
+    const struct sleep_h4_summary *slp,
+    const struct sleep_h4_night_hrv *nh)
+{
+    uint32_t pos = 0u;
+    if (dst == 0 || cap < 32u || slp == 0) return 0u;
+    dst[0] = '\0';
+
+    pos = sleep_fmt_str(dst, pos, cap, "{\"v\":6,\"date\":");
+    pos = sleep_fmt_u32(dst, pos, cap, slp->date_yyyymmdd);
+    pos = sleep_fmt_str(dst, pos, cap, ",\"dur\":");
+    pos = sleep_fmt_u32(dst, pos, cap, slp->total_min);
+    pos = sleep_fmt_str(dst, pos, cap, ",\"start\":");
+    pos = sleep_fmt_u32(dst, pos, cap, slp->start_ts_utc);
+    pos = sleep_fmt_str(dst, pos, cap, ",\"end\":");
+    pos = sleep_fmt_u32(dst, pos, cap, slp->end_ts_utc);
+    pos = sleep_fmt_str(dst, pos, cap, ",\"eff\":");
+    pos = sleep_fmt_u32(dst, pos, cap, slp->efficiency_pct);
+    pos = sleep_fmt_str(dst, pos, cap, ",\"deep\":");
+    pos = sleep_fmt_u32(dst, pos, cap, slp->deep_min);
+    pos = sleep_fmt_str(dst, pos, cap, ",\"light\":");
+    pos = sleep_fmt_u32(dst, pos, cap, slp->light_min);
+    pos = sleep_fmt_str(dst, pos, cap, ",\"rem\":");
+    pos = sleep_fmt_u32(dst, pos, cap, slp->rem_min);
+    pos = sleep_fmt_str(dst, pos, cap, ",\"awake\":");
+    pos = sleep_fmt_u32(dst, pos, cap, slp->awake_min);
+    pos = sleep_fmt_str(dst, pos, cap, ",\"wk\":");
+    pos = sleep_fmt_u32(dst, pos, cap, slp->wake_count);
+    pos = sleep_fmt_str(dst, pos, cap, ",\"animal\":");
+    pos = sleep_fmt_u32(dst, pos, cap, slp->animal);
+    if (nh != 0 && nh->has_night) {
+        pos = sleep_fmt_str(dst, pos, cap, ",\"hrv_rmssd\":");
+        pos = sleep_fmt_u32(dst, pos, cap, nh->avg_rmssd);
+        pos = sleep_fmt_str(dst, pos, cap, ",\"hrv_sdnn\":");
+        pos = sleep_fmt_u32(dst, pos, cap, nh->avg_sdnn);
+        pos = sleep_fmt_str(dst, pos, cap, ",\"hrv_bpm\":");
+        pos = sleep_fmt_u32(dst, pos, cap, nh->avg_bpm);
+        pos = sleep_fmt_str(dst, pos, cap, ",\"hrv_n\":");
+        pos = sleep_fmt_u32(dst, pos, cap, nh->sample_count);
+        pos = sleep_fmt_str(dst, pos, cap, ",\"hrv_score\":");
+        pos = sleep_fmt_u32(dst, pos, cap, nh->recovery_score);
+        pos = sleep_fmt_str(dst, pos, cap, ",\"hrv_fb\":");
+        pos = sleep_fmt_u32(dst, pos, cap, nh->used_fallback_cluster);
+    } else {
+        pos = sleep_fmt_str(dst, pos, cap, ",\"hrv_n\":0");
+    }
+    pos = sleep_fmt_str(dst, pos, cap, "}\n");
+    return pos;
 }
 
 #endif /* SLEEP_H4_PARSER_H */
