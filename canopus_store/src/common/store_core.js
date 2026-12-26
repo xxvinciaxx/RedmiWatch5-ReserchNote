@@ -487,7 +487,11 @@ export function resolveOtaPackageUrls(pkg, activeCandidate, prefs) {
   return urls
 }
 
-export function buildOtaStageCommand(pkg, filename = 'ota_stage.zip') {
+export function buildOtaStageCommand(pkg, reqId = 'ota1', filename = 'ota_stage.zip') {
+  const cleanReq = String(reqId || '').trim()
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,22}$/.test(cleanReq)) {
+    throw new Error('Invalid OTA reqId')
+  }
   if (!pkg || !SHA256_RE.test(String(pkg.sha256 || '').trim())) {
     throw new Error('Invalid OTA sha256')
   }
@@ -499,7 +503,7 @@ export function buildOtaStageCommand(pkg, filename = 'ota_stage.zip') {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,88}\.zip$/.test(cleanName) || cleanName.includes('..')) {
     throw new Error('Invalid OTA stage filename')
   }
-  return `ota_stage ${String(pkg.sha256).trim().toLowerCase()} ${size} ${cleanName}\n`
+  return `ota_stage ${cleanReq} ${String(pkg.sha256).trim().toLowerCase()} ${size} ${cleanName}\n`
 }
 
 export function buildOtaClearCommand() {

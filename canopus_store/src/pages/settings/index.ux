@@ -91,6 +91,7 @@
 
 <script>
 import router from '@system.router'
+import battery from '@system.battery'
 import {
   DEFAULT_CN_PROXY_BASE,
   DEFAULT_PAGES_BASE,
@@ -249,35 +250,58 @@ export default {
 
   onDownloadOta() {
     if (this.otaBusy || !this.otaPkg) return
-    this.otaBusy = true
-    this.otaStatusText = '正在下载增量包...'
-    downloadAndStageOta(
-      this.otaPkg,
-      this.otaActiveSource,
-      this.currentPrefs(),
-      (msg) => {
-        this.otaStatusText = msg
-      },
-      (res) => {
-        if (!res || !res.ok) {
-          this.otaBusy = false
-          this.otaStatusText = `下载失败: ${(res && res.error) || '未知错误'}`
-          return
+    const startDownload = () => {
+      this.otaBusy = true
+      const reqId = `ota${Date.now() % 100000000}`
+      this.otaStatusText = '正在下载增量包...'
+      downloadAndStageOta(
+        this.otaPkg,
+        this.otaActiveSource,
+        this.currentPrefs(),
+        reqId,
+        (msg) => {
+          this.otaStatusText = msg
+        },
+        (res) => {
+          if (!res || !res.ok) {
+            this.otaBusy = false
+            this.otaStatusText = `下载失败: ${(res && res.error) || '未知错误'}`
+            return
+          }
+          this.otaStatusText = '下载完成，桥接正在流式校验 SHA-256...'
+          this.pollBridgeOtaStageResult(reqId)
         }
-        this.otaStatusText = '下载完成，桥接正在流式校验 SHA-256...'
-        this.pollBridgeOtaStageResult()
-      }
-    )
+      )
+    }
+
+    if (battery && typeof battery.getStatus === 'function') {
+      battery.getStatus({
+        success: (b) => {
+          const lvl = Number((b && b.level) || 0)
+          const pct = lvl <= 1 ? Math.round(lvl * 100) : Math.round(lvl)
+          const charging = Boolean(b && b.charging)
+          if (!charging && pct > 0 && pct < 30) {
+            this.otaStatusText = `电量不足 (${pct}%)，请充电至 ≥30% 再更新`
+            return
+          }
+          startDownload()
+        },
+        fail: () => startDownload(),
+      })
+    } else {
+      startDownload()
+    }
   },
 
-  pollBridgeOtaStageResult() {
+  pollBridgeOtaStageResult(reqId) {
     this.stopOtaPoll()
     let ticks = 0
     this.otaPollTimer = setInterval(() => {
       ticks += 1
       readStoreStatus((st) => {
         const msg = String((st && st.last_msg) || '')
-        if (st && st.last_id === 'fw_ota' && msg && msg !== 'ready') {
+        const ver = String((st && st.last_ver) || '')
+        if (st && st.last_id === 'fw_ota' && ver === reqId && msg && msg !== 'ota_verifying') {
           this.stopOtaPoll()
           this.otaBusy = false
           this.otaStaged = Boolean(st.ota_staged)

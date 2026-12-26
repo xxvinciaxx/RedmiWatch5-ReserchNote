@@ -50,6 +50,8 @@ extern int read(int fd, void *buf, uint32_t count);           /* (i*i)i */
 extern int write(int fd, const void *buf, uint32_t count);    /* (i*i)i */
 extern int close(int fd);                                     /* (i)i   */
 extern int unlink(const char *pathname);                      /* ($)i   */
+extern int rename(const char *oldpath, const char *newpath);  /* ($$)i  */
+extern int fsync(int fd);                                     /* (i)i   */
 extern int mkdir(const char *pathname, int mode);             /* ($i)i  */
 extern int poll(void *fds, uint32_t nfds, int timeout_ms);    /* (*ii)i */
 extern int usleep(uint32_t usec);                             /* (i)i   */
@@ -124,6 +126,7 @@ struct screen_ev_s {
 
 #define OTA_DIR           "/data/ota"
 #define OTA_ZIP_PATH      "/data/ota/ota.zip"
+#define OTA_PART_PATH     "/data/ota/ota.zip.part"
 #define OTA_MAX_BYTES     (25u * 1024u * 1024u)
 #define FW_VERSION_PATH   "/quickapp/.fw_version"
 #define FW_ROM_REV_PATH   "/quickapp/.rom_rev"
@@ -1769,6 +1772,7 @@ static void clear_ota_recovery_markers(void) {
 
 static void process_ota_clear_cmd(void) {
     unlink(OTA_ZIP_PATH);
+    unlink(OTA_PART_PATH);
     unlink(STAGE_DIR "ota_stage.zip");
     clear_ota_recovery_markers();
     log_str("store_bridge: cleared staged OTA package\n");
@@ -1791,22 +1795,25 @@ static int is_safe_ota_filename(const char *s) {
 }
 
 static void process_ota_stage_cmd(const char *cur) {
+    char req_id[24];
     char sha_in[72];
     char sha_expect[65];
     char size_tok[24];
     char filename[96];
     uint32_t expected_size = 0u;
 
+    next_token(&cur, req_id, sizeof(req_id));
     next_token(&cur, sha_in, sizeof(sha_in));
     next_token(&cur, size_tok, sizeof(size_tok));
     next_token(&cur, filename, sizeof(filename));
 
-    if (!is_valid_sha256_hex(sha_in, sha_expect) ||
+    if (!is_safe_ver(req_id) ||
+        !is_valid_sha256_hex(sha_in, sha_expect) ||
         !parse_u32_dec(size_tok, &expected_size) ||
         expected_size == 0u || expected_size > OTA_MAX_BYTES ||
         !is_safe_ota_filename(filename)) {
         log_str("store_bridge: invalid ota_stage command\n");
-        write_status_json_ext("fw_ota", "", 0, -1, "ota_invalid_cmd", 0);
+        write_status_json_ext("fw_ota", is_safe_ver(req_id) ? req_id : "", 0, -1, "ota_invalid_cmd", 0);
         return;
     }
 
@@ -1815,10 +1822,13 @@ static void process_ota_stage_cmd(const char *cur) {
     p = append_str(src_path, p, sizeof(src_path), STAGE_DIR);
     append_str(src_path, p, sizeof(src_path), filename);
 
+    /* Publish in-progress status immediately so QuickApp never mistakes stale status for this req */
+    write_status_json_ext("fw_ota", req_id, 1, 0, "ota_verifying", 0);
+
     /* Pass 1: streaming ZIP magic + exact size + SHA-256 verification */
     int fd_in = open(src_path, O_RDONLY, NULL);
     if (fd_in < 0) {
-        write_status_json_ext("fw_ota", "", 0, -2, "ota_open_failed", 0);
+        write_status_json_ext("fw_ota", req_id, 0, -2, "ota_open_failed", 0);
         return;
     }
 
@@ -1833,7 +1843,7 @@ static void process_ota_stage_cmd(const char *cur) {
         if (r < 0) {
             close(fd_in);
             unlink(src_path);
-            write_status_json_ext("fw_ota", "", 0, -3, "ota_read_failed", 0);
+            write_status_json_ext("fw_ota", req_id, 0, -3, "ota_read_failed", 0);
             return;
         }
         if (r == 0) break;
@@ -1847,7 +1857,7 @@ static void process_ota_stage_cmd(const char *cur) {
         if (total > OTA_MAX_BYTES) {
             close(fd_in);
             unlink(src_path);
-            write_status_json_ext("fw_ota", "", 0, -4, "ota_too_large", 0);
+            write_status_json_ext("fw_ota", req_id, 0, -4, "ota_too_large", 0);
             return;
         }
         bridge_sha256_update(&sha, g_copy_buf, ur);
@@ -1857,12 +1867,12 @@ static void process_ota_stage_cmd(const char *cur) {
     if (magic_got < 4u || magic[0] != 0x50u || magic[1] != 0x4bu ||
         magic[2] != 0x03u || magic[3] != 0x04u) {
         unlink(src_path);
-        write_status_json_ext("fw_ota", "", 0, -5, "ota_bad_zip", 0);
+        write_status_json_ext("fw_ota", req_id, 0, -5, "ota_bad_zip", 0);
         return;
     }
     if (total != expected_size) {
         unlink(src_path);
-        write_status_json_ext("fw_ota", "", 0, -6, "ota_size_mismatch", 0);
+        write_status_json_ext("fw_ota", req_id, 0, -6, "ota_size_mismatch", 0);
         return;
     }
 
@@ -1870,23 +1880,32 @@ static void process_ota_stage_cmd(const char *cur) {
     bridge_sha256_final_hex(&sha, got_hex);
     if (!c_streq(got_hex, sha_expect)) {
         unlink(src_path);
-        write_status_json_ext("fw_ota", "", 0, -7, "ota_sha_mismatch", 0);
+        write_status_json_ext("fw_ota", req_id, 0, -7, "ota_sha_mismatch", 0);
         return;
     }
 
-    /* Pass 2: stream verified ZIP into /data/ota/ota.zip */
+    /* Pass 2: atomic placement into /data/ota/ota.zip (zero half-written window) */
     mkdir(OTA_DIR, 0755);
     unlink(OTA_ZIP_PATH);
+    unlink(OTA_PART_PATH);
     clear_ota_recovery_markers();
 
+    /* Fast path: O(1) atomic rename on /data (zero double disk space, zero extra flash wear) */
+    if (rename(src_path, OTA_ZIP_PATH) == 0) {
+        log_str("store_bridge: atomically staged /data/ota/ota.zip\n");
+        write_status_json_ext("fw_ota", req_id, 1, 0, "ota_staged_reboot", 1);
+        return;
+    }
+
+    /* Fallback: stream into /data/ota/ota.zip.part -> fsync -> atomic rename */
     fd_in = open(src_path, O_RDONLY, NULL);
     uint32_t mode = 0644u;
-    int fd_out = open(OTA_ZIP_PATH, O_WRONLY | O_CREAT | O_TRUNC, &mode);
+    int fd_out = open(OTA_PART_PATH, O_WRONLY | O_CREAT | O_TRUNC, &mode);
     if (fd_in < 0 || fd_out < 0) {
         if (fd_in >= 0) close(fd_in);
         if (fd_out >= 0) close(fd_out);
-        unlink(OTA_ZIP_PATH);
-        write_status_json_ext("fw_ota", "", 0, -8, "ota_write_open_failed", 0);
+        unlink(OTA_PART_PATH);
+        write_status_json_ext("fw_ota", req_id, 0, -8, "ota_write_open_failed", 0);
         return;
     }
 
@@ -1905,19 +1924,22 @@ static void process_ota_stage_cmd(const char *cur) {
         if (!copy_ok) break;
         copied += (uint32_t)r;
     }
+    if (copy_ok && copied == expected_size) {
+        (void)fsync(fd_out);
+    }
     close(fd_in);
     close(fd_out);
 
-    if (!copy_ok || copied != expected_size) {
+    if (!copy_ok || copied != expected_size || rename(OTA_PART_PATH, OTA_ZIP_PATH) != 0) {
+        unlink(OTA_PART_PATH);
         unlink(OTA_ZIP_PATH);
-        write_status_json_ext("fw_ota", "", 0, -9, "ota_write_failed", 0);
+        write_status_json_ext("fw_ota", req_id, 0, -9, "ota_write_failed", 0);
         return;
     }
 
-    /* Free staged copy so /data keeps only /data/ota/ota.zip */
     unlink(src_path);
-    log_str("store_bridge: verified & staged /data/ota/ota.zip\n");
-    write_status_json_ext("fw_ota", "", 1, 0, "ota_staged_reboot", 1);
+    log_str("store_bridge: verified & atomically staged /data/ota/ota.zip\n");
+    write_status_json_ext("fw_ota", req_id, 1, 0, "ota_staged_reboot", 1);
 }
 
 static void process_install_cmd(void) {

@@ -9,6 +9,8 @@
 #define write mock_write
 #define mkdir mock_mkdir
 #define unlink mock_unlink
+#define rename mock_rename
+#define fsync mock_fsync
 #define poll mock_poll
 #define usleep mock_usleep
 #define main bridge_main
@@ -190,6 +192,18 @@ int mock_unlink(const char *p) {
     }
     return 0;
 }
+int mock_rename(const char *oldp, const char *newp) {
+    if (mass_mode) {
+        int oi = find_vfile(oldp);
+        if (oi < 0) return -1;
+        int ni = find_vfile(newp);
+        if (ni >= 0 && ni != oi) vfiles[ni].used = 0;
+        c_strcpy_n(vfiles[oi].path, sizeof(vfiles[oi].path), newp);
+        return 0;
+    }
+    return 0;
+}
+int mock_fsync(int fd) { (void)fd; return 0; }
 int mock_poll(void *p, uint32_t n, int t) { (void)p; (void)n; (void)t; return 0; }
 int mock_usleep(uint32_t n) { (void)n; return 0; }
 
@@ -623,9 +637,10 @@ static void test_ota_stage_and_clear(void) {
 
     /* 2a) Reject bad SHA-256 without creating /data/ota/ota.zip */
     seed_vfile_bytes(STAGE_DIR "ota_stage.zip", zip_payload, (uint32_t)sizeof(zip_payload));
-    cmd_input = "ota_stage 0000000000000000000000000000000000000000000000000000000000000000 12 ota_stage.zip\n";
+    cmd_input = "ota_stage req101 0000000000000000000000000000000000000000000000000000000000000000 12 ota_stage.zip\n";
     process_install_cmd();
     assert(strstr(g_json_buf, "\"last_msg\":\"ota_sha_mismatch\""));
+    assert(strstr(g_json_buf, "\"last_ver\":\"req101\""));
     assert(strstr(g_json_buf, "\"fw_tag\":\"v2.0.9\""));
     assert(strstr(g_json_buf, "\"fw_variant\":\"os4\""));
     assert(strstr(g_json_buf, "\"ota_staged\":false"));
@@ -635,17 +650,18 @@ static void test_ota_stage_and_clear(void) {
     /* 2b) Reject non-ZIP magic */
     const uint8_t bad_zip[] = {'N', 'O', 'T', 'Z', 'I', 'P', '1', '2'};
     seed_vfile_bytes(STAGE_DIR "ota_stage.zip", bad_zip, (uint32_t)sizeof(bad_zip));
-    cmd_input = "ota_stage 0000000000000000000000000000000000000000000000000000000000000000 8 ota_stage.zip\n";
+    cmd_input = "ota_stage req102 0000000000000000000000000000000000000000000000000000000000000000 8 ota_stage.zip\n";
     process_install_cmd();
     assert(strstr(g_json_buf, "\"last_msg\":\"ota_bad_zip\""));
 
     /* 2c) Accept valid ZIP + matching SHA-256 and stage into /data/ota/ota.zip */
     char ok_cmd[160];
-    snprintf(ok_cmd, sizeof(ok_cmd), "ota_stage %s %u ota_stage.zip\n", hex, (unsigned)sizeof(zip_payload));
+    snprintf(ok_cmd, sizeof(ok_cmd), "ota_stage req103 %s %u ota_stage.zip\n", hex, (unsigned)sizeof(zip_payload));
     seed_vfile_bytes(STAGE_DIR "ota_stage.zip", zip_payload, (uint32_t)sizeof(zip_payload));
     cmd_input = ok_cmd;
     process_install_cmd();
     assert(strstr(g_json_buf, "\"last_msg\":\"ota_staged_reboot\""));
+    assert(strstr(g_json_buf, "\"last_ver\":\"req103\""));
     assert(strstr(g_json_buf, "\"reboot_required\":true"));
     assert(strstr(g_json_buf, "\"ota_staged\":true"));
     int ota_idx = find_vfile(OTA_ZIP_PATH);

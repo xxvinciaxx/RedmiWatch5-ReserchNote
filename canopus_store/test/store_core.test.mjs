@@ -326,8 +326,8 @@ test('parseOtaManifest and findMatchingOtaPackage validate version & variant bas
   assert.equal(urls[2].source, 'github')
 
   assert.equal(
-    buildOtaStageCommand(avail.pkg),
-    `ota_stage ${digest} 3145728 ota_stage.zip\n`
+    buildOtaStageCommand(avail.pkg, 'ota42'),
+    `ota_stage ota42 ${digest} 3145728 ota_stage.zip\n`
   )
   assert.equal(buildOtaClearCommand(), 'ota_clear\n')
   assert.throws(() => buildOtaStageCommand({ sha256: digest, size: MAX_OTA_BYTES + 1 }))

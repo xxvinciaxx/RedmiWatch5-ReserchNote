@@ -546,7 +546,7 @@ export function fetchOtaManifestWithFallback(prefs, cb) {
   tryNext()
 }
 
-export function downloadAndStageOta(pkg, activeCandidate, prefs, onProgress, onDone) {
+export function downloadAndStageOta(pkg, activeCandidate, prefs, reqId, onProgress, onDone) {
   const urls = resolveOtaPackageUrls(pkg, activeCandidate, prefs)
   if (!urls.length) {
     onDone({ ok: false, error: '无有效 OTA 下载地址' })
@@ -554,7 +554,7 @@ export function downloadAndStageOta(pkg, activeCandidate, prefs, onProgress, onD
   }
   let cmd = ''
   try {
-    cmd = buildOtaStageCommand(pkg, 'ota_stage.zip')
+    cmd = buildOtaStageCommand(pkg, reqId, 'ota_stage.zip')
   } catch (e) {
     onDone({ ok: false, error: e && e.message ? e.message : 'OTA 参数无效' })
     return
@@ -595,6 +595,7 @@ export function downloadAndStageOta(pkg, activeCandidate, prefs, onProgress, onD
               source: target.label,
               size: fileLen,
               sha256: pkg.sha256,
+              reqId,
               error: cmdOk ? '' : '写入桥接命令失败',
             })
           })
