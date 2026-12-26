@@ -10,6 +10,7 @@ on:
       - "debug_bridge/**"
       - "scripts/test_store_bridge.c"
       - "scripts/test_boot_init.c"
+      - "scripts/test_ui_boost.c"
       - "rec_export_server/**"
       - ".github/workflows/build-companions.yml"
   workflow_dispatch:
@@ -126,9 +127,11 @@ jobs:
       - name: Run rec_export_server unit tests
         run: python3 -m unittest rec_export_server/test_rec_server.py -v
 
-      - name: Compile & run host C unit tests (store bridge & boot init)
+      - name: Compile & run host C unit tests (store bridge, boot init & ui boost)
         run: |
           gcc -std=c11 -Wall -Wextra -Werror scripts/test_store_bridge.c -o "$RUNNER_TEMP/test_store_bridge"
           "$RUNNER_TEMP/test_store_bridge"
           gcc -std=c11 -Wall -Wextra -Werror scripts/test_boot_init.c -o "$RUNNER_TEMP/test_boot_init"
           "$RUNNER_TEMP/test_boot_init"
+          gcc -std=c11 -Wall -Wextra -Werror scripts/test_ui_boost.c -o "$RUNNER_TEMP/test_ui_boost"
+          "$RUNNER_TEMP/test_ui_boost"

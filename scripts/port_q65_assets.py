@@ -63,10 +63,14 @@ from egmi_res_tool import (  # noqa: E402
 from patch_quickapp_romfs import (  # noqa: E402
     DATA_ALIGN,
     IMAGE_PAD_ALIGN,
+    STOCK_QUICKAPP_MAX_SIZE,
     RomfsDir,
     RomfsFile,
     build_romfs,
+    load_rpk_info,
     parse_romfs,
+    read_rpk_manifest,
+    verify_quickapp_romfs,
 )
 from port_hyperos4_assets import (  # noqa: E402
     O65M_STOCK_MISC_MAX_SIZE,
@@ -86,6 +90,25 @@ HTTP_UA = (
 )
 
 LV_IMAGE_COMPRESS_LZ4 = 2
+LV_COLOR_FORMAT_RGB888 = 15
+LV_COLOR_FORMAT_ARGB8888 = 16
+LV_COLOR_FORMAT_XRGB8888 = 17
+LV_COLOR_FORMAT_RGB565 = 18
+LV_COLOR_FORMAT_RGB565A8 = 20
+
+Q65_WATCHFACE_MAGIC = bytes.fromhex("5aa53412")
+Q65_WATCHFACE_NATIVE_SIZE = (432, 514)
+Q65_WATCHFACE_DEFAULT_MAX_SIZE = 2 * 1024 * 1024
+Q65_WATCHFACE_DEFAULT_TOTAL_MAX_SIZE = 16 * 1024 * 1024
+
+Q65_RPK_KEYWORDS: Dict[str, Tuple[str, ...]] = {
+    "wechat_rtos": ("wechat", "weixin", "wx"),
+    "smarthome": ("smarthome", "mijia", "mihome"),
+    "baidumap": ("baidumap", "baidu.map", "bdmap"),
+    "netease": ("netease", "cloudmusic"),
+    "ximalaya": ("ximalaya", "xmly"),
+    "baicizhan": ("baicizhan", "bcz"),
+}
 
 # Module name mapping from o65m `<mod>.res` to q65 `app|health|system/<q_mod>/`
 Q65_MOD_ALIASES: Dict[str, str] = {
@@ -338,7 +361,15 @@ Q65_WEATHER_BG_COMPOSITES: Tuple[Tuple[str, str, str], ...] = (
 # ---------------------------------------------------------------------------
 
 def lz4_block_decompress(src: bytes, expected_len: int) -> bytes:
-    """Decompress a raw LZ4 block (LVGL v9 `LV_IMAGE_COMPRESS_LZ4`, method=2)."""
+    """Decompress a raw LZ4 block (LVGL v9 `LV_IMAGE_COMPRESS_LZ4`, method=2).
+
+    Strictly validates bounds, extended lengths, match offsets, and expected size
+    to reject truncated or corrupt streams.
+    """
+    if expected_len < 0:
+        raise ValueError(f"Invalid expected LZ4 length: {expected_len}")
+    if expected_len == 0 and not src:
+        return b""
     out = bytearray()
     i = 0
     n = len(src)
@@ -347,12 +378,20 @@ def lz4_block_decompress(src: bytes, expected_len: int) -> bytes:
         i += 1
         lit_len = token >> 4
         if lit_len == 15:
-            while i < n:
+            while True:
+                if i >= n:
+                    raise ValueError("Truncated LZ4 extended literal length")
                 b = src[i]
                 i += 1
                 lit_len += b
                 if b != 255:
                     break
+        if i + lit_len > n:
+            raise ValueError(f"Truncated LZ4 literal run: need {lit_len} B, have {n - i} B")
+        if len(out) + lit_len > expected_len:
+            raise ValueError(
+                f"LZ4 literal run exceeds expected length ({len(out) + lit_len} > {expected_len})"
+            )
         out.extend(src[i : i + lit_len])
         i += lit_len
         if i >= n:
@@ -365,18 +404,237 @@ def lz4_block_decompress(src: bytes, expected_len: int) -> bytes:
             raise ValueError(f"Invalid LZ4 offset {offset} at out_len={len(out)}")
         match_len = (token & 0x0F) + 4
         if (token & 0x0F) == 15:
-            while i < n:
+            while True:
+                if i >= n:
+                    raise ValueError("Truncated LZ4 extended match length")
                 b = src[i]
                 i += 1
                 match_len += b
                 if b != 255:
                     break
+        if len(out) + match_len > expected_len:
+            raise ValueError(
+                f"LZ4 match exceeds expected length ({len(out) + match_len} > {expected_len})"
+            )
         start = len(out) - offset
         for k in range(match_len):
             out.append(out[start + k])
     if len(out) != expected_len:
         raise ValueError(f"LZ4 decompressed length {len(out)} != expected {expected_len}")
     return bytes(out)
+
+
+def lv_rle_decompress_blocks(data: bytes, blk_size: int = 1) -> bytes:
+    """Decode an LVGL v9 RLE stream with arbitrary `blk_size` and strict bounds checks."""
+    if blk_size <= 0:
+        raise ValueError(f"Invalid RLE block size: {blk_size}")
+    if blk_size == 1:
+        out = bytearray()
+        i = 0
+        n = len(data)
+        while i < n:
+            ctrl = data[i]
+            i += 1
+            if ctrl & 0x80:
+                cnt = ctrl & 0x7F
+                if cnt == 0 or i + cnt > n:
+                    raise ValueError(f"Corrupt RLE literal run: cnt={cnt}, rem={n - i}")
+                out.extend(data[i : i + cnt])
+                i += cnt
+            else:
+                cnt = ctrl
+                if cnt == 0 or i + 1 > n:
+                    raise ValueError(f"Corrupt RLE repeat run: cnt={cnt}, rem={n - i}")
+                out.extend(data[i : i + 1] * cnt)
+                i += 1
+        return bytes(out)
+
+    out = bytearray()
+    i = 0
+    n = len(data)
+    while i < n:
+        ctrl = data[i]
+        i += 1
+        if ctrl & 0x80:
+            cnt = ctrl & 0x7F
+            need = cnt * blk_size
+            if cnt == 0 or i + need > n:
+                raise ValueError(f"Corrupt RLE literal run: cnt={cnt}, blk={blk_size}, rem={n - i}")
+            out.extend(data[i : i + need])
+            i += need
+        else:
+            cnt = ctrl
+            if cnt == 0 or i + blk_size > n:
+                raise ValueError(f"Corrupt RLE repeat run: cnt={cnt}, blk={blk_size}, rem={n - i}")
+            out.extend(data[i : i + blk_size] * cnt)
+            i += blk_size
+    return bytes(out)
+
+
+def lv_rle_compress_blocks(raw: bytes, blk_size: int = 1) -> bytes:
+    """Pure-Python LVGL v9 RLE encoder supporting byte or multi-byte pixel blocks."""
+    if blk_size <= 0:
+        raise ValueError(f"Invalid RLE block size: {blk_size}")
+    if blk_size == 1:
+        return lv_rle_compress(raw)
+    if len(raw) % blk_size != 0:
+        raise ValueError(f"RLE input length {len(raw)} is not divisible by blk_size={blk_size}")
+
+    n_blk = len(raw) // blk_size
+    out = bytearray()
+    i = 0
+    while i < n_blk:
+        cur_off = i * blk_size
+        cur = raw[cur_off : cur_off + blk_size]
+        run = 1
+        while i + run < n_blk and run < 127:
+            nxt_off = (i + run) * blk_size
+            if raw[nxt_off : nxt_off + blk_size] != cur:
+                break
+            run += 1
+        if run >= 2:
+            out.append(run)
+            out.extend(cur)
+            i += run
+        else:
+            lit_start = i
+            lit_len = 0
+            while i < n_blk and lit_len < 127:
+                if i + 1 < n_blk:
+                    a_off = i * blk_size
+                    b_off = a_off + blk_size
+                    if raw[a_off : a_off + blk_size] == raw[b_off : b_off + blk_size]:
+                        break
+                i += 1
+                lit_len += 1
+            out.append(0x80 | lit_len)
+            out.extend(raw[lit_start * blk_size : (lit_start + lit_len) * blk_size])
+    return bytes(out)
+
+
+def lvgl_v9_rle_blk_size(cf: int) -> int:
+    """Return the LVGL v9 RLE block size in bytes for supported color formats."""
+    if cf == LV_COLOR_FORMAT_I8:
+        return 1
+    if cf == LV_COLOR_FORMAT_RGB565:
+        return 2
+    if cf == LV_COLOR_FORMAT_RGB888:
+        return 3
+    if cf in (LV_COLOR_FORMAT_ARGB8888, LV_COLOR_FORMAT_XRGB8888):
+        return 4
+    if cf == LV_COLOR_FORMAT_RGB565A8:
+        return 1
+    return 1
+
+
+def lvgl_v9_raw_body_len(cf: int, w: int, h: int, stride: int) -> Optional[int]:
+    """Return the expected raw uncompressed body length for known LVGL v9 color formats."""
+    if w <= 0 or h <= 0 or stride <= 0:
+        return None
+    if cf == LV_COLOR_FORMAT_I8:
+        return 1024 + stride * h
+    if cf == LV_COLOR_FORMAT_RGB565:
+        return stride * h
+    if cf == LV_COLOR_FORMAT_RGB888:
+        return stride * h
+    if cf in (LV_COLOR_FORMAT_ARGB8888, LV_COLOR_FORMAT_XRGB8888):
+        return stride * h
+    if cf == LV_COLOR_FORMAT_RGB565A8:
+        return stride * h + w * h
+    return None
+
+
+def transcode_lvgl_v9_lz4_to_rle(
+    data: bytes,
+    *,
+    verify_roundtrip: bool = True,
+) -> bytes:
+    """Transcode an LVGL v9 compressed image from LZ4 (`method=2`) to RLE (`method=1`).
+
+    Preserves the exact 12-byte LVGL v9 header (`magic`, `cf`, `flags`, `w`, `h`,
+    `stride`, `reserved_2`) and upper bits of `method_word`. Supports I8, RGB565,
+    RGB565A8, RGB888, ARGB8888, and XRGB8888. Returns `data` unchanged if it is
+    already uncompressed (`flags=0`) or already RLE (`method=1`).
+    """
+    if len(data) < 12:
+        raise ValueError("Data too short for LVGL v9 header")
+    magic, cf, flags, w, h, stride, reserved = struct.unpack_from("<BBHHHHH", data, 0)
+    if magic != LVGL_V9_MAGIC:
+        raise ValueError(f"Invalid LVGL v9 magic: 0x{magic:02x} (expected 0x{LVGL_V9_MAGIC:02x})")
+    if flags == 0:
+        return data
+    if (flags & LV_IMAGE_FLAGS_COMPRESSED) == 0:
+        raise ValueError(f"Unsupported LVGL v9 flags: 0x{flags:04x}")
+    if len(data) < 24:
+        raise ValueError("Data too short for LVGL v9 compressed header")
+
+    method_word, comp_sz, decomp_sz = struct.unpack_from("<III", data, 12)
+    if 24 + comp_sz > len(data):
+        raise ValueError(
+            f"Truncated LVGL v9 compressed payload: need {24 + comp_sz} B, have {len(data)} B"
+        )
+    method = method_word & 0xF
+    if method == LV_IMAGE_COMPRESS_RLE:
+        return data
+    if method != LV_IMAGE_COMPRESS_LZ4:
+        raise ValueError(f"Unsupported LVGL v9 compression method: {method}")
+
+    raw_body = lz4_block_decompress(data[24 : 24 + comp_sz], decomp_sz)
+    expected_min = lvgl_v9_raw_body_len(cf, w, h, stride)
+    if expected_min is not None and len(raw_body) < expected_min:
+        raise ValueError(
+            f"Decompressed LVGL v9 body too short for cf={cf} {w}x{h} stride={stride}: "
+            f"{len(raw_body)} < {expected_min}"
+        )
+
+    blk_size = lvgl_v9_rle_blk_size(cf)
+    if len(raw_body) % blk_size != 0:
+        blk_size = 1
+    comp_rle = lv_rle_compress_blocks(raw_body, blk_size=blk_size)
+
+    if verify_roundtrip:
+        re_decoded = lv_rle_decompress_blocks(comp_rle, blk_size=blk_size)
+        if re_decoded != raw_body:
+            raise ValueError(
+                f"LVGL v9 LZ4->RLE round-trip mismatch for cf={cf} {w}x{h} "
+                f"(orig={len(raw_body)} B, decoded={len(re_decoded)} B)"
+            )
+
+    new_method_word = (method_word & ~0xF) | LV_IMAGE_COMPRESS_RLE
+    hdr = struct.pack("<BBHHHHH", magic, cf, flags, w, h, stride, reserved)
+    comp_hdr = struct.pack("<III", new_method_word, len(comp_rle), decomp_sz)
+    return hdr + comp_hdr + comp_rle
+
+
+def transcode_egmi_lz4_to_rle(res_data: bytes) -> Tuple[bytes, Dict[str, int]]:
+    """Transcode all LZ4 (`method=2`) LVGL v9 entries inside an EGMI `.res` container to RLE."""
+    app_hash, entries = parse_egmi_res(res_data)
+    stats = {"total": len(entries), "transcoded": 0, "already_rle": 0, "uncompressed": 0, "other": 0}
+    new_entries: Dict[int, bytes] = {}
+    for img_hash, payload in entries.items():
+        if len(payload) >= 12 and payload[0] == LVGL_V9_MAGIC:
+            _, _, flags, _, _, _, _ = struct.unpack_from("<BBHHHHH", payload, 0)
+            if flags == 0:
+                stats["uncompressed"] += 1
+                new_entries[img_hash] = payload
+            elif (flags & LV_IMAGE_FLAGS_COMPRESSED) and len(payload) >= 24:
+                method = struct.unpack_from("<I", payload, 12)[0] & 0xF
+                if method == LV_IMAGE_COMPRESS_LZ4:
+                    new_entries[img_hash] = transcode_lvgl_v9_lz4_to_rle(payload, verify_roundtrip=True)
+                    stats["transcoded"] += 1
+                elif method == LV_IMAGE_COMPRESS_RLE:
+                    stats["already_rle"] += 1
+                    new_entries[img_hash] = payload
+                else:
+                    stats["other"] += 1
+                    new_entries[img_hash] = payload
+            else:
+                stats["other"] += 1
+                new_entries[img_hash] = payload
+        else:
+            stats["other"] += 1
+            new_entries[img_hash] = payload
+    return build_egmi_res(app_hash, new_entries), stats
 
 
 def decode_lvgl_v9_i8_body(data: bytes) -> Optional[Tuple[int, int, int, int, bytes]]:
@@ -1632,6 +1890,311 @@ def extract_rpks(q_files: Dict[str, bytes], out_dir: Path) -> List[Dict[str, obj
     return manifest
 
 
+def transcode_watchface_blob_lz4_to_rle(blob: bytes) -> Tuple[bytes, Dict[str, int]]:
+    """Scan a `5aa53412` watchface container for embedded LVGL v9 LZ4 images.
+
+    Transcodes embedded LZ4 (`method=2`) images to RLE (`method=1`) with round-trip
+    pixel-exact verification. For fixed-offset binary containers, an image is replaced
+    in-place only when the encoded RLE payload fits within the original LZ4 slot
+    (zero-padded to preserve all downstream offsets); larger RLE encodings are still
+    verified via round-trip decode and counted under `oversized_rle`.
+    """
+    out = bytearray(blob)
+    stats = {
+        "lz4_found": 0,
+        "transcoded_in_place": 0,
+        "verified_only": 0,
+        "oversized_rle": 0,
+        "rle_size_delta": 0,
+    }
+    supported_cfs = {
+        LV_COLOR_FORMAT_I8,
+        LV_COLOR_FORMAT_RGB888,
+        LV_COLOR_FORMAT_ARGB8888,
+        LV_COLOR_FORMAT_XRGB8888,
+        LV_COLOR_FORMAT_RGB565,
+        LV_COLOR_FORMAT_RGB565A8,
+    }
+    n = len(blob)
+    pos = 0
+    while pos + 24 <= n:
+        idx = blob.find(bytes([LVGL_V9_MAGIC]), pos)
+        if idx < 0 or idx + 24 > n:
+            break
+        _, cf, flags, w, h, stride, _ = struct.unpack_from("<BBHHHHH", blob, idx)
+        if (
+            cf not in supported_cfs
+            or flags != LV_IMAGE_FLAGS_COMPRESSED
+            or w == 0
+            or h == 0
+            or w > 1024
+            or h > 1024
+            or stride < w
+            or stride > 4096
+        ):
+            pos = idx + 1
+            continue
+        method_word, comp_sz, decomp_sz = struct.unpack_from("<III", blob, idx + 12)
+        if (method_word & 0xF) != LV_IMAGE_COMPRESS_LZ4 or comp_sz == 0 or idx + 24 + comp_sz > n:
+            pos = idx + 1
+            continue
+        expected_min = lvgl_v9_raw_body_len(cf, w, h, stride)
+        if expected_min is None or decomp_sz < expected_min or decomp_sz > expected_min + 4096:
+            pos = idx + 1
+            continue
+        slot_len = 24 + comp_sz
+        candidate = blob[idx : idx + slot_len]
+        try:
+            rle_payload = transcode_lvgl_v9_lz4_to_rle(candidate, verify_roundtrip=True)
+        except ValueError:
+            pos = idx + 1
+            continue
+        stats["lz4_found"] += 1
+        stats["rle_size_delta"] += len(rle_payload) - slot_len
+        if len(rle_payload) <= slot_len:
+            out[idx : idx + len(rle_payload)] = rle_payload
+            if len(rle_payload) < slot_len:
+                out[idx + len(rle_payload) : idx + slot_len] = b"\x00" * (slot_len - len(rle_payload))
+            stats["transcoded_in_place"] += 1
+        else:
+            stats["oversized_rle"] += 1
+            stats["verified_only"] += 1
+        pos = idx + slot_len
+    return bytes(out), stats
+
+
+def port_watchfaces(
+    q_files: Dict[str, bytes],
+    out_dir: Path,
+    *,
+    max_watchface_size: int = Q65_WATCHFACE_DEFAULT_MAX_SIZE,
+    max_total_size: int = Q65_WATCHFACE_DEFAULT_TOTAL_MAX_SIZE,
+) -> Dict[str, object]:
+    """Discover q65 native 432x514 main + AOD watchfaces, transcode LZ4->RLE, and check budgets."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    items: List[Dict[str, object]] = []
+    total_bytes = 0
+    total_transcoded = 0
+    total_oversized_rle = 0
+    over_budget: List[str] = []
+
+    for path in sorted(q_files):
+        if not path.startswith("watchface/"):
+            continue
+        data = q_files[path]
+        parts = path.split("/")
+        if path.endswith("/resource.bin") and len(parts) == 3:
+            wf_id = parts[1]
+            kind = "main"
+            dest = out_dir / f"{wf_id}.bin"
+        elif path.endswith("/resource.bin") and len(parts) == 4 and parts[1] == "aod":
+            wf_id = parts[2]
+            kind = "aod"
+            (out_dir / "aod").mkdir(parents=True, exist_ok=True)
+            dest = out_dir / "aod" / f"{wf_id}.bin"
+        elif path.endswith(".res"):
+            wf_id = Path(path).stem
+            kind = "aod" if len(parts) >= 3 and parts[1] == "aod" else "res"
+            sub = out_dir / "aod" if kind == "aod" else out_dir
+            sub.mkdir(parents=True, exist_ok=True)
+            dest = sub / Path(path).name
+        else:
+            continue
+
+        if data[:4] == b"EGMI":
+            out_data, wf_stats = transcode_egmi_lz4_to_rle(data)
+            total_transcoded += wf_stats["transcoded"]
+            fmt = "egmi"
+        elif data[:4] == Q65_WATCHFACE_MAGIC:
+            out_data, wf_stats = transcode_watchface_blob_lz4_to_rle(data)
+            total_transcoded += wf_stats["transcoded_in_place"]
+            total_oversized_rle += wf_stats["oversized_rle"]
+            fmt = "5aa53412"
+        elif data[:1] == bytes([LVGL_V9_MAGIC]):
+            out_data = transcode_lvgl_v9_lz4_to_rle(data, verify_roundtrip=True)
+            transcoded = 1 if out_data != data else 0
+            wf_stats = {"transcoded": transcoded}
+            total_transcoded += transcoded
+            fmt = "lvgl_v9"
+        else:
+            continue
+
+        dest.write_bytes(out_data)
+        total_bytes += len(out_data)
+        within_budget = len(out_data) <= max_watchface_size
+        if not within_budget:
+            over_budget.append(str(dest.relative_to(out_dir)))
+        items.append(
+            {
+                "id": wf_id,
+                "kind": kind,
+                "format": fmt,
+                "file": str(dest.relative_to(out_dir)),
+                "src_size": len(data),
+                "out_size": len(out_data),
+                "within_budget": within_budget,
+                "sha256": hashlib.sha256(out_data).hexdigest(),
+                "stats": wf_stats,
+            }
+        )
+
+    total_within_budget = total_bytes <= max_total_size
+    report = {
+        "source": "miwear.watch.q65 (4.100.125)",
+        "native_size": list(Q65_WATCHFACE_NATIVE_SIZE),
+        "max_watchface_size": max_watchface_size,
+        "max_total_size": max_total_size,
+        "total_bytes": total_bytes,
+        "total_within_budget": total_within_budget,
+        "over_budget": over_budget,
+        "total_transcoded": total_transcoded,
+        "total_oversized_rle": total_oversized_rle,
+        "watchfaces": items,
+    }
+    (out_dir / "watchface_port_manifest.json").write_text(
+        json.dumps(report, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    print(
+        f"[Q65-WF-PORT] Processed {len(items)} watchfaces "
+        f"({total_bytes:,} B / budget {max_total_size:,} B, "
+        f"transcoded={total_transcoded}, oversized_rle={total_oversized_rle}, "
+        f"over_budget={len(over_budget)}) -> {out_dir}"
+    )
+    return report
+
+
+def _classify_q65_rpk_family(pkg_id: str, fname: str) -> Optional[str]:
+    hay = f"{pkg_id} {fname}".lower()
+    for family, keywords in Q65_RPK_KEYWORDS.items():
+        if any(kw in hay for kw in keywords):
+            return family
+    return None
+
+
+def port_q65_rpks(
+    q_files: Dict[str, bytes],
+    o65m_source: Path,
+    out_path: Path,
+    *,
+    max_size: int = STOCK_QUICKAPP_MAX_SIZE,
+) -> Dict[str, object]:
+    """Port updated q65 QuickApp `.rpk` packages into o65m `vela_quickapp.bin`.
+
+    Targets the 6 updated q65 families (WeChat RTOS, SmartHome, BaiduMap, NetEase,
+    Ximalaya, Baicizhan) plus any exact package match already listed in `rpk_info.json`.
+    Strictly enforces `len(rebuilt) <= max_size` (default: 9,304,064 B).
+    """
+    o_raw = load_bin_from_dir_or_zip(o65m_source, "vela_quickapp.bin")
+    vol_name, root, _ = parse_romfs(o_raw, verify_checksums=True)
+    info = load_rpk_info(root)
+    app_list = info.get("appList")
+    if not isinstance(app_list, list):
+        raise ValueError("rpk_info.json missing 'appList' array")
+
+    existing_by_pkg: Dict[str, Dict[str, object]] = {}
+    for entry in app_list:
+        if isinstance(entry, dict) and entry.get("package"):
+            existing_by_pkg[str(entry["package"])] = entry
+
+    updated: List[Dict[str, object]] = []
+    skipped_unmatched: List[str] = []
+
+    for path in sorted(q_files):
+        if not (path.startswith("quickapp/") and path.endswith(".rpk")):
+            continue
+        rpk_bytes = q_files[path]
+        fname = Path(path).name
+        try:
+            manifest = read_rpk_manifest(rpk_bytes, fname)
+        except Exception:
+            skipped_unmatched.append(fname)
+            continue
+        pkg_id = str(manifest.get("package") or "")
+        if not pkg_id:
+            skipped_unmatched.append(fname)
+            continue
+
+        family = _classify_q65_rpk_family(pkg_id, fname)
+        target_entry = existing_by_pkg.get(pkg_id)
+        if target_entry is None and family is None:
+            skipped_unmatched.append(fname)
+            continue
+
+        if target_entry is not None:
+            dest_name = str(target_entry.get("fileName") or target_entry.get("file") or fname)
+            old_file = root.get_file(dest_name)
+            old_size = len(old_file.data) if old_file is not None else 0
+            root.set_file(dest_name, rpk_bytes, executable=(old_file.executable if old_file else False))
+            target_entry["fileName"] = dest_name
+            target_entry["size"] = len(rpk_bytes)
+            if "versionName" in manifest:
+                target_entry["versionName"] = manifest["versionName"]
+            if "versionCode" in manifest:
+                target_entry["versionCode"] = manifest["versionCode"]
+            if "md5" in target_entry:
+                target_entry["md5"] = hashlib.md5(rpk_bytes).hexdigest()
+            action = "updated"
+        else:
+            dest_name = fname
+            old_size = 0
+            root.set_file(dest_name, rpk_bytes, executable=False)
+            new_entry: Dict[str, object] = {
+                "package": pkg_id,
+                "fileName": dest_name,
+                "size": len(rpk_bytes),
+            }
+            if "name" in manifest:
+                new_entry["name"] = manifest["name"]
+            if "versionName" in manifest:
+                new_entry["versionName"] = manifest["versionName"]
+            if "versionCode" in manifest:
+                new_entry["versionCode"] = manifest["versionCode"]
+            app_list.append(new_entry)
+            existing_by_pkg[pkg_id] = new_entry
+            action = "added"
+
+        updated.append(
+            {
+                "package": pkg_id,
+                "family": family or "exact_match",
+                "file": dest_name,
+                "action": action,
+                "old_size": old_size,
+                "new_size": len(rpk_bytes),
+                "versionName": manifest.get("versionName"),
+                "versionCode": manifest.get("versionCode"),
+            }
+        )
+
+    info_bytes = (json.dumps(info, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    root.set_file("rpk_info.json", info_bytes, executable=True)
+
+    rebuilt = build_romfs(vol_name, root, data_align=DATA_ALIGN, pad_align=IMAGE_PAD_ALIGN)
+    if len(rebuilt) > max_size:
+        raise ValueError(
+            f"Rebuilt vela_quickapp.bin ({len(rebuilt):,} B) exceeds ceiling "
+            f"({max_size:,} B, over by {len(rebuilt) - max_size:,} B)"
+        )
+    verify_quickapp_romfs(rebuilt, max_size=max_size)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(rebuilt)
+    sha = hashlib.sha256(rebuilt).hexdigest()[:12]
+    print(
+        f"[Q65-RPK-PORT] Built {out_path} ({len(rebuilt):,} B / ceiling {max_size:,} B, "
+        f"delta={len(rebuilt) - len(o_raw):+,} B, updated={len(updated)} rpks, sha256={sha})"
+    )
+    return {
+        "out": str(out_path),
+        "size": len(rebuilt),
+        "max_size": max_size,
+        "delta": len(rebuilt) - len(o_raw),
+        "updated": updated,
+        "skipped_unmatched": skipped_unmatched,
+    }
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -1654,7 +2217,7 @@ def main() -> int:
     parser.add_argument(
         "--o65m",
         type=Path,
-        help="Input o65m OTA .zip or directory of vela_*.bin files (required for --patch-*)",
+        help="Input o65m OTA .zip or directory of vela_*.bin files (required for --patch-* / --port-q65-rpks)",
     )
     parser.add_argument(
         "--grasslte",
@@ -1677,7 +2240,29 @@ def main() -> int:
     parser.add_argument("--patch-drain", action="store_true", help="Patch 249 water-ejection animation frames in vela_system.bin")
     parser.add_argument("--patch-misc", action="store_true", help="Update ca-certificates, zoneinfo, run_course in vela_misc.bin")
     parser.add_argument("--extract-watchfaces", type=Path, help="Extract 9 main + 6 AOD watchfaces to this directory")
+    parser.add_argument(
+        "--port-watchfaces",
+        type=Path,
+        help="Discover q65 432x514 main + AOD watchfaces, transcode LZ4->RLE, verify round-trip, and check budgets",
+    )
+    parser.add_argument(
+        "--watchface-max-bytes",
+        type=int,
+        default=Q65_WATCHFACE_DEFAULT_MAX_SIZE,
+        help=f"Per-watchface size budget in bytes for --port-watchfaces (default: {Q65_WATCHFACE_DEFAULT_MAX_SIZE})",
+    )
+    parser.add_argument(
+        "--watchface-total-max-bytes",
+        type=int,
+        default=Q65_WATCHFACE_DEFAULT_TOTAL_MAX_SIZE,
+        help=f"Total watchface budget in bytes for --port-watchfaces (default: {Q65_WATCHFACE_DEFAULT_TOTAL_MAX_SIZE})",
+    )
     parser.add_argument("--extract-rpks", type=Path, help="Extract 6 QuickApp .rpk packages to this directory")
+    parser.add_argument(
+        "--port-q65-rpks",
+        action="store_true",
+        help="Port updated q65 RPKs (WeChat RTOS, SmartHome, BaiduMap, NetEase, Ximalaya, Baicizhan) into vela_quickapp.bin with 9,304,064 B ceiling",
+    )
     args = parser.parse_args()
 
     if not args.q65.exists():
@@ -1685,14 +2270,20 @@ def main() -> int:
 
     q_files = load_q65_resource_files(args.q65)
 
-    need_patch = args.patch_egmi or args.patch_whatsapp or args.patch_drain or args.patch_misc
+    need_patch = (
+        args.patch_egmi
+        or args.patch_whatsapp
+        or args.patch_drain
+        or args.patch_misc
+        or args.port_q65_rpks
+    )
     if need_patch:
         if args.in_place_bins_dir is not None:
             bins_dir = args.in_place_bins_dir
             bins_dir.mkdir(parents=True, exist_ok=True)
         else:
             if args.out_dir is None:
-                parser.error("--out-dir or --in-place-bins-dir is required with --patch-*")
+                parser.error("--out-dir or --in-place-bins-dir is required with --patch-* / --port-q65-rpks")
             bins_dir = args.out_dir / "patched_bins"
             bins_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1725,8 +2316,22 @@ def main() -> int:
                 parser.error("--o65m is required when vela_misc.bin is not in --in-place-bins-dir")
             patch_misc(q_files, src, bins_dir / "vela_misc.bin")
 
+        if args.port_q65_rpks:
+            src = bins_dir / "vela_quickapp.bin" if (bins_dir / "vela_quickapp.bin").is_file() else args.o65m
+            if src is None:
+                parser.error("--o65m is required when vela_quickapp.bin is not in --in-place-bins-dir")
+            port_q65_rpks(q_files, src, bins_dir / "vela_quickapp.bin", max_size=STOCK_QUICKAPP_MAX_SIZE)
+
     if args.extract_watchfaces:
         extract_watchfaces(q_files, args.extract_watchfaces)
+
+    if args.port_watchfaces:
+        port_watchfaces(
+            q_files,
+            args.port_watchfaces,
+            max_watchface_size=args.watchface_max_bytes,
+            max_total_size=args.watchface_total_max_bytes,
+        )
 
     if args.extract_rpks:
         extract_rpks(q_files, args.extract_rpks)

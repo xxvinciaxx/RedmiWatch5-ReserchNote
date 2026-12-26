@@ -50,11 +50,16 @@ def run(cmd, cwd=ROOT):
     subprocess.run(cmd, cwd=cwd, check=True)
 
 
-def ensure_wit():
+def ensure_wit(wit_ref: str | None = None):
     if WIT_DIR.exists() and any(WIT_DIR.iterdir()):
         return
-    print(f"Fetching AstroBox-Plugin-WIT into {WIT_DIR} ...")
-    run(["git", "clone", "--depth", "1", WIT_REPO, str(WIT_DIR)])
+    ref = (wit_ref or "").strip()
+    print(f"Fetching AstroBox-Plugin-WIT ({ref or 'HEAD'}) into {WIT_DIR} ...")
+    if ref:
+        run(["git", "clone", "--no-checkout", WIT_REPO, str(WIT_DIR)])
+        run(["git", "checkout", ref], cwd=WIT_DIR)
+    else:
+        run(["git", "clone", "--depth", "1", WIT_REPO, str(WIT_DIR)])
 
 
 def build_wasm(release: bool) -> Path:
@@ -95,10 +100,15 @@ def main():
     parser = argparse.ArgumentParser(description="Build & package Watch Recorder Export .abp plugin")
     parser.add_argument("--release", action="store_true", help="Build in release mode")
     parser.add_argument("--package", action="store_true", help="Package dist/watch-rec-export-<ver>.abp")
+    parser.add_argument(
+        "--wit-ref",
+        default=os.environ.get("ASTROBOX_WIT_REF") or None,
+        help="Optional git ref (commit SHA, tag, or branch) to pin AstroBox-Plugin-WIT (env: ASTROBOX_WIT_REF)",
+    )
     args = parser.parse_args()
 
     ensure_icon()
-    ensure_wit()
+    ensure_wit(args.wit_ref)
     wasm_path = build_wasm(args.release)
     package_abp(wasm_path, args.package)
 

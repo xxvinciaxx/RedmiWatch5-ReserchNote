@@ -11,6 +11,7 @@
  *        `/data/quickapp/files/com.canopus.store/install_cmd.txt`
  *      Supported commands:
  *        - `install <id> <version> <sha256> <filename>`
+ *        - `mass_install <bundle_filename>`
  *        - `disable <id>`
  *        - `remove <id>`
  *        - `probe <id1> <id2> ...`  (detects modules installed via canopus-push / manually)
@@ -105,6 +106,13 @@ struct screen_ev_s {
 #define INSTALLED_DB_PATH "/data/canopus/store_installed.db"
 #define INBOX_PATH        "/data/canopus/inbox"
 #define INBOX_DIR         "/data/canopus/inbox/"
+#define MASS_DIR          "/data/mass"
+#define MASS_DIR_PREFIX   "/data/mass/"
+#define MASS_MANIFEST_SCHEMA    1u
+#define MASS_MAX_MANIFEST_BYTES 4096u
+#define MASS_MAX_SHASUMS_BYTES  16384u
+#define MASS_MAX_FILE_BYTES     (2u * 1024u * 1024u)
+#define MASS_MAX_TOTAL_BYTES    (8u * 1024u * 1024u)
 #define TARGET_ID         "redmi-watch-5-esim-3.110.078"
 #define TAR_ELF_PATH          "artifacts/" TARGET_ID "/module.elf"
 #define TAR_CMI_PATH          "receipts/" TARGET_ID ".cmi"
@@ -130,6 +138,7 @@ static uint8_t g_req_buf[CPC2_HEADER_SIZE + 128];
 static uint8_t g_resp_buf[64];
 static char    g_json_buf[2048];
 static char    g_db_buf[2048];
+static char    g_mass_manifest[MASS_MAX_MANIFEST_BYTES];
 static uint32_t g_req_seq = 500u;
 
 static uint32_t c_strlen(const char *s) {
@@ -262,6 +271,17 @@ static int is_safe_res_filename(const char *s) {
         if (!ok) return 0;
     }
     return 1;
+}
+
+static int has_disallowed_mass_suffix(const char *s) {
+    uint32_t n = c_strlen(s);
+    if (n >= 5u && c_streq(s + n - 5u, ".part")) return 1;
+    if (n >= 4u && c_streq(s + n - 4u, ".tmp")) return 1;
+    return 0;
+}
+
+static int is_safe_mass_filename(const char *s) {
+    return is_safe_res_filename(s) && !has_disallowed_mass_suffix(s);
 }
 
 static int is_safe_filename(const char *s) {
@@ -750,6 +770,417 @@ static int extract_canopus_pkg(const char *pkg_path,
     return 0;
 }
 
+static void skip_json_ws(const char **p) {
+    while (**p == ' ' || **p == '\t' || **p == '\r' || **p == '\n') (*p)++;
+}
+
+static int read_json_string(const char **p, char *out, uint32_t cap) {
+    if (**p != '"') return -1;
+    (*p)++;
+    uint32_t i = 0;
+    while (**p != '\0' && **p != '"') {
+        char c = **p;
+        if (c == '\\') {
+            (*p)++;
+            if (**p == '\0') return -1;
+            c = **p;
+        }
+        if (out && cap > 0u) {
+            if (i + 1u >= cap) return -1;
+            out[i++] = c;
+        }
+        (*p)++;
+    }
+    if (**p != '"') return -1;
+    (*p)++;
+    if (out && cap > 0u) out[i] = '\0';
+    return 0;
+}
+
+static int parse_mass_manifest_json(const char *json,
+                                    char *out_id, uint32_t id_cap,
+                                    char *out_ver, uint32_t ver_cap) {
+    const char *p = json;
+    int brace_depth = 0;
+    int bracket_depth = 0;
+    int has_schema = 0;
+    uint32_t schema = 0u;
+    int has_id = 0;
+    int has_ver = 0;
+    int has_dest_subdir = 0;
+    char dest_subdir[40];
+
+    out_id[0] = '\0';
+    out_ver[0] = '\0';
+    dest_subdir[0] = '\0';
+
+    while (*p != '\0') {
+        if (*p == '{') {
+            brace_depth++;
+            p++;
+        } else if (*p == '}') {
+            brace_depth--;
+            if (brace_depth < 0) return -1;
+            p++;
+        } else if (*p == '[') {
+            bracket_depth++;
+            p++;
+        } else if (*p == ']') {
+            bracket_depth--;
+            if (bracket_depth < 0) return -1;
+            p++;
+        } else if (*p == '"') {
+            if (brace_depth == 1 && bracket_depth == 0) {
+                char key[32];
+                if (read_json_string(&p, key, sizeof(key)) < 0) return -1;
+                skip_json_ws(&p);
+                if (*p != ':') return -1;
+                p++;
+                skip_json_ws(&p);
+                if (c_streq(key, "schema")) {
+                    if (*p < '0' || *p > '9') return -1;
+                    uint32_t v = 0u;
+                    while (*p >= '0' && *p <= '9') {
+                        uint32_t d = (uint32_t)(*p - '0');
+                        if (v > (0xffffffffu - d) / 10u) return -1;
+                        v = v * 10u + d;
+                        p++;
+                    }
+                    schema = v;
+                    has_schema = 1;
+                } else if (c_streq(key, "module_id")) {
+                    if (read_json_string(&p, out_id, id_cap) < 0) return -1;
+                    has_id = 1;
+                } else if (c_streq(key, "version")) {
+                    if (read_json_string(&p, out_ver, ver_cap) < 0) return -1;
+                    has_ver = 1;
+                } else if (c_streq(key, "dest_subdir")) {
+                    if (read_json_string(&p, dest_subdir, sizeof(dest_subdir)) < 0) return -1;
+                    has_dest_subdir = 1;
+                } else if (*p == '"') {
+                    if (read_json_string(&p, NULL, 0u) < 0) return -1;
+                }
+            } else {
+                if (read_json_string(&p, NULL, 0u) < 0) return -1;
+            }
+        } else {
+            p++;
+        }
+    }
+
+    if (brace_depth != 0 || bracket_depth != 0) return -1;
+    if (!has_schema || schema != MASS_MANIFEST_SCHEMA) return -1;
+    if (!has_id || !is_safe_id(out_id)) return -1;
+    if (!has_ver || !is_safe_ver(out_ver)) return -1;
+    if (has_dest_subdir) {
+        char expected[40];
+        uint32_t ep = append_str(expected, 0u, sizeof(expected), "m.");
+        append_str(expected, ep, sizeof(expected), out_id);
+        if (!c_streq(dest_subdir, expected)) return -1;
+    }
+    return 0;
+}
+
+static void tar_extract_name(const uint8_t *hdr, char *full_name, uint32_t cap) {
+    uint32_t np = 0u;
+    if (hdr[345] != 0u) {
+        for (uint32_t i = 0u; i < 155u && hdr[345 + i] != 0u; i++) {
+            if (np + 1u < cap) full_name[np++] = (char)hdr[345 + i];
+        }
+        if (np > 0u && full_name[np - 1u] != '/' && np + 1u < cap) {
+            full_name[np++] = '/';
+        }
+    }
+    for (uint32_t i = 0u; i < 100u && hdr[i] != 0u; i++) {
+        if (np + 1u < cap) full_name[np++] = (char)hdr[i];
+    }
+    full_name[np] = '\0';
+}
+
+static int is_safe_raw_tar_path(const char *raw) {
+    if (!raw || raw[0] == '\0') return 0;
+    if (raw[0] == '/' || raw[0] == '\\') return 0;
+    if (raw[0] != '\0' && raw[1] == ':') return 0;
+    const char *p = raw;
+    if (p[0] == '.' && p[1] == '/') p += 2;
+    const char *seg = p;
+    for (;;) {
+        if (*p == '/' || *p == '\\' || *p == '\0') {
+            if (*p == '\\') return 0;
+            uint32_t slen = (uint32_t)(p - seg);
+            if (slen == 2u && seg[0] == '.' && seg[1] == '.') return 0;
+            if (*p == '\0') break;
+            seg = p + 1;
+        }
+        p++;
+    }
+    return 1;
+}
+
+static int copy_file_to_file(const char *src, const char *dst) {
+    int sfd = open(src, O_RDONLY, NULL);
+    if (sfd < 0) return -31;
+    uint32_t mode = 0666u;
+    int dfd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, &mode);
+    if (dfd < 0) {
+        close(sfd);
+        return -32;
+    }
+    int err = 0;
+    for (;;) {
+        int r = read(sfd, g_copy_buf, COPY_BUF_SIZE);
+        if (r == 0) break;
+        if (r < 0) {
+            err = -33;
+            break;
+        }
+        uint32_t off = 0u;
+        uint32_t chunk = (uint32_t)r;
+        while (off < chunk) {
+            int w = write(dfd, g_copy_buf + off, chunk - off);
+            if (w <= 0) {
+                err = -34;
+                break;
+            }
+            off += (uint32_t)w;
+        }
+        if (err < 0) break;
+    }
+    close(dfd);
+    close(sfd);
+    if (err < 0) (void)unlink(dst);
+    return err;
+}
+
+/* Validate and extract a MASS USTAR tar bundle from /data/mass/<bundle> into
+ * /data/canopus/m.<id>/ (two-pass: full validation before any file write). */
+static int extract_mass_bundle(const char *bundle_path,
+                               char *out_id, uint32_t id_cap,
+                               char *out_ver, uint32_t ver_cap) {
+    int sfd = open(bundle_path, O_RDONLY, NULL);
+    if (sfd < 0) return -10;
+
+    int got_manifest = 0;
+    int got_elf = 0;
+    int got_cmi = 0;
+    uint32_t total_payload = 0u;
+    char prefix[40];
+    prefix[0] = '\0';
+    int err = 0;
+
+    /* Pass 1: validate manifest.json and every tar entry before writing to flash. */
+    for (;;) {
+        int r = read_exact(sfd, g_tar_hdr, 512u);
+        if (r == 0) break;
+        if (r < 0) {
+            err = -12;
+            break;
+        }
+        if (tar_is_zero_block(g_tar_hdr)) break;
+
+        uint32_t fsize = 0u;
+        parse_tar_octal(g_tar_hdr + 124, 12u, &fsize);
+        uint32_t pad = (512u - (fsize & 511u)) & 511u;
+        uint8_t tf = g_tar_hdr[156];
+
+        char full_name[260];
+        tar_extract_name(g_tar_hdr, full_name, sizeof(full_name));
+        if (!is_safe_raw_tar_path(full_name)) {
+            err = -16;
+            break;
+        }
+
+        const char *name = full_name;
+        if (name[0] == '.' && name[1] == '/') name += 2;
+
+        if (tf == '5') {
+            /* Allow only module directory entries matching m.<id> or m.<id>/ */
+            if (!got_manifest) {
+                err = -17;
+                break;
+            }
+            uint32_t plen = c_strlen(prefix);
+            if (!(c_streq(name, prefix) ||
+                  (c_strlen(name) + 1u == plen && c_starts_with(prefix, name)))) {
+                err = -16;
+                break;
+            }
+            if (skip_bytes(sfd, fsize + pad) < 0) {
+                err = -12;
+                break;
+            }
+            continue;
+        }
+
+        if (tf != '0' && tf != 0u) {
+            /* Reject symlinks, hardlinks, FIFOs, devices, etc. */
+            err = -18;
+            break;
+        }
+
+        if (c_streq(name, "manifest.json")) {
+            if (got_manifest || fsize == 0u || fsize >= MASS_MAX_MANIFEST_BYTES) {
+                err = -17;
+                break;
+            }
+            if (read_exact(sfd, (uint8_t *)g_mass_manifest, fsize) != (int)fsize) {
+                err = -12;
+                break;
+            }
+            g_mass_manifest[fsize] = '\0';
+            if (pad > 0u && skip_bytes(sfd, pad) < 0) {
+                err = -12;
+                break;
+            }
+            if (parse_mass_manifest_json(g_mass_manifest, out_id, id_cap, out_ver, ver_cap) < 0) {
+                err = -17;
+                break;
+            }
+            uint32_t pp = append_str(prefix, 0u, sizeof(prefix), "m.");
+            pp = append_str(prefix, pp, sizeof(prefix), out_id);
+            append_str(prefix, pp, sizeof(prefix), "/");
+            got_manifest = 1;
+            continue;
+        }
+
+        if (c_streq(name, "SHA256SUMS")) {
+            if (fsize > MASS_MAX_SHASUMS_BYTES) {
+                err = -19;
+                break;
+            }
+            if (skip_bytes(sfd, fsize + pad) < 0) {
+                err = -12;
+                break;
+            }
+            continue;
+        }
+
+        if (!got_manifest || !c_starts_with(name, prefix)) {
+            err = -16;
+            break;
+        }
+
+        const char *base = name + c_strlen(prefix);
+        if (c_streq(base, ".store_files")) {
+            if (fsize > 1024u) {
+                err = -19;
+                break;
+            }
+            if (skip_bytes(sfd, fsize + pad) < 0) {
+                err = -12;
+                break;
+            }
+            continue;
+        }
+
+        if (!is_safe_mass_filename(base)) {
+            err = -16;
+            break;
+        }
+        if (fsize == 0u || fsize > MASS_MAX_FILE_BYTES) {
+            err = -19;
+            break;
+        }
+        if (total_payload > MASS_MAX_TOTAL_BYTES - fsize) {
+            err = -19;
+            break;
+        }
+        total_payload += fsize;
+        if (c_streq(base, "module.elf")) got_elf = 1;
+        if (c_streq(base, TARGET_ID ".cmi")) got_cmi = 1;
+
+        if (skip_bytes(sfd, fsize + pad) < 0) {
+            err = -12;
+            break;
+        }
+    }
+    close(sfd);
+
+    if (err < 0) return err;
+    if (!got_manifest) return -17;
+    if (!got_elf || !got_cmi) return -15;
+
+    /* Pass 2: all entries validated; extract directly into /data/canopus/m.<id>/. */
+    sfd = open(bundle_path, O_RDONLY, NULL);
+    if (sfd < 0) return -10;
+
+    char mod_dir[96];
+    char dst_path[192];
+    char store_files[1024];
+    uint32_t sf_len = 0u;
+    store_files[0] = '\0';
+    {
+        uint32_t dp = append_str(mod_dir, 0u, sizeof(mod_dir), CANOPUS_DIR "/m.");
+        append_str(mod_dir, dp, sizeof(mod_dir), out_id);
+    }
+    (void)mkdir(CANOPUS_DIR, 0755);
+    (void)mkdir(mod_dir, 0755);
+
+    for (;;) {
+        int r = read_exact(sfd, g_tar_hdr, 512u);
+        if (r == 0) break;
+        if (r < 0) {
+            err = -12;
+            break;
+        }
+        if (tar_is_zero_block(g_tar_hdr)) break;
+
+        uint32_t fsize = 0u;
+        parse_tar_octal(g_tar_hdr + 124, 12u, &fsize);
+        uint32_t pad = (512u - (fsize & 511u)) & 511u;
+        uint8_t tf = g_tar_hdr[156];
+
+        char full_name[260];
+        tar_extract_name(g_tar_hdr, full_name, sizeof(full_name));
+        const char *name = full_name;
+        if (name[0] == '.' && name[1] == '/') name += 2;
+
+        if ((tf == '0' || tf == 0u) && c_starts_with(name, prefix)) {
+            const char *base = name + c_strlen(prefix);
+            if (c_streq(base, ".store_files")) {
+                if (skip_bytes(sfd, fsize + pad) < 0) {
+                    err = -12;
+                    break;
+                }
+                continue;
+            }
+            uint32_t dp = append_str(dst_path, 0u, sizeof(dst_path), mod_dir);
+            dp = append_str(dst_path, dp, sizeof(dst_path), "/");
+            append_str(dst_path, dp, sizeof(dst_path), base);
+            int cr = copy_exact_to_file(sfd, dst_path, fsize);
+            if (cr < 0) {
+                err = cr;
+                break;
+            }
+            if (pad > 0u && skip_bytes(sfd, pad) < 0) {
+                err = -12;
+                break;
+            }
+            sf_len = append_str(store_files, sf_len, sizeof(store_files), base);
+            sf_len = append_str(store_files, sf_len, sizeof(store_files), "\n");
+        } else {
+            if (skip_bytes(sfd, fsize + pad) < 0) {
+                err = -12;
+                break;
+            }
+        }
+    }
+    close(sfd);
+
+    if (sf_len > 0u) {
+        char manifest_path[128];
+        uint32_t mp = append_str(manifest_path, 0u, sizeof(manifest_path), mod_dir);
+        append_str(manifest_path, mp, sizeof(manifest_path), "/.store_files");
+        uint32_t mode = 0666u;
+        int mfd = open(manifest_path, O_WRONLY | O_CREAT | O_TRUNC, &mode);
+        if (mfd >= 0) {
+            write(mfd, store_files, sf_len);
+            close(mfd);
+        }
+    }
+    return err;
+}
+
 /* Send one CPC2 v2 request to /dev/canopus and return result code (5/8 = OK, <0 = error) */
 static int send_cpc2_raw(uint32_t cmd, const void *payload, uint32_t plen) {
     if (plen > 128u) return -20;
@@ -969,6 +1400,133 @@ static void process_remove_cmd(const char *cur) {
                           reboot_req ? "removed_reboot" : "removed", reboot_req);
 }
 
+/* Shared CPC2 install completion flow for both `install` and `mass_install`. */
+static void finish_install_cpc2(const char *id, const char *ver, const char *src_path) {
+    /* 1. CMD_INSTALL: NUL-terminated module id token (matches <id>.cmi.next + <id>.ko.next) */
+    uint32_t id_len = c_strlen(id);
+    int install_rc = send_cpc2_raw(CMD_INSTALL, id, id_len + 1u);
+    int rc = install_rc;
+    log_str("store_bridge: INSTALL rc=");
+    log_int(rc);
+    log_str("\n");
+    if (!is_cpc2_ok(rc)) {
+        write_status_json(id, ver, 0, rc, "cpc_install_err");
+        return;
+    }
+
+    int cleanup_rc = cleanup_conflicting_modules(id);
+    if (!is_cpc2_ok(cleanup_rc)) {
+        write_status_json(id, ver, 0, cleanup_rc, "conflict_remove_err");
+        return;
+    }
+
+    /* 2. CMD_ENABLE: module id bytes */
+    rc = send_cpc2_raw(CMD_ENABLE, id, id_len);
+    log_str("store_bridge: ENABLE rc=");
+    log_int(rc);
+    log_str("\n");
+    if (!is_cpc2_ok(rc)) {
+        write_status_json(id, ver, 0, rc, "cpc_enable_err");
+        return;
+    }
+
+    /* ENABLE sets boot intent. ACTIVATE can complete it now unless the
+     * old code will stay resident until reboot (including pending removal). */
+    if (install_rc == RESULT_REBOOT_REQUIRED || cleanup_rc == RESULT_REBOOT_REQUIRED) {
+        rc = RESULT_REBOOT_REQUIRED;
+    } else {
+        rc = send_cpc2_raw(CMD_ACTIVATE, id, id_len);
+        if (!is_cpc2_ok(rc)) {
+            write_status_json(id, ver, 0, rc, "cpc_activate_err");
+            return;
+        }
+    }
+    if (rc == RESULT_COMPLETED) {
+        (void)send_cpc2_u32(CMD_NATIVE_STAGE, 1u);
+        (void)send_cpc2_u32(CMD_NATIVE_STAGE, 2u);
+    }
+    (void)prune_missing_installed();
+
+    /* Free staged package/bundle */
+    unlink(src_path);
+
+    record_installed(id, ver);
+    save_installed_db();
+    write_status_json(id, ver, 1, rc,
+                      rc == (int)RESULT_REBOOT_REQUIRED ? "installed_reboot" : "installed");
+    log_str("store_bridge: installed ");
+    log_str(id);
+    log_str("\n");
+}
+
+static void process_mass_install_cmd(const char *cur) {
+    char bundle_name[96];
+    next_token(&cur, bundle_name, sizeof(bundle_name));
+    if (!is_safe_mass_filename(bundle_name)) {
+        log_str("store_bridge: invalid mass_install bundle name\n");
+        write_status_json("", "", 0, -1, "invalid_cmd");
+        return;
+    }
+
+    char bundle_path[192];
+    uint32_t bp = append_str(bundle_path, 0u, sizeof(bundle_path), MASS_DIR_PREFIX);
+    append_str(bundle_path, bp, sizeof(bundle_path), bundle_name);
+
+    log_str("store_bridge: mass_install ");
+    log_str(bundle_name);
+    log_str("\n");
+
+    ensure_inbox_dirs();
+    char id[32];
+    char ver[24];
+    id[0] = '\0';
+    ver[0] = '\0';
+    int ext_rc = extract_mass_bundle(bundle_path, id, sizeof(id), ver, sizeof(ver));
+    if (ext_rc < 0) {
+        log_str("store_bridge: mass unpack failed rc=");
+        log_int(ext_rc);
+        log_str("\n");
+        write_status_json(id, ver, 0, ext_rc, "mass_unpack_failed");
+        return;
+    }
+
+    /* Stage module.elf and <target>.cmi into /data/canopus/inbox/ for CMD_INSTALL. */
+    char src_ko[192];
+    char src_cmi[192];
+    char dst_ko[192];
+    char dst_cmi[192];
+    uint32_t p;
+
+    p = append_str(src_ko, 0u, sizeof(src_ko), CANOPUS_DIR "/m.");
+    p = append_str(src_ko, p, sizeof(src_ko), id);
+    append_str(src_ko, p, sizeof(src_ko), "/module.elf");
+
+    p = append_str(src_cmi, 0u, sizeof(src_cmi), CANOPUS_DIR "/m.");
+    p = append_str(src_cmi, p, sizeof(src_cmi), id);
+    append_str(src_cmi, p, sizeof(src_cmi), "/" TARGET_ID ".cmi");
+
+    p = append_str(dst_ko, 0u, sizeof(dst_ko), INBOX_DIR);
+    p = append_str(dst_ko, p, sizeof(dst_ko), id);
+    append_str(dst_ko, p, sizeof(dst_ko), ".ko.next");
+
+    p = append_str(dst_cmi, 0u, sizeof(dst_cmi), INBOX_DIR);
+    p = append_str(dst_cmi, p, sizeof(dst_cmi), id);
+    append_str(dst_cmi, p, sizeof(dst_cmi), ".cmi.next");
+
+    int cp_rc = copy_file_to_file(src_ko, dst_ko);
+    if (cp_rc == 0) {
+        cp_rc = copy_file_to_file(src_cmi, dst_cmi);
+    }
+    if (cp_rc < 0) {
+        (void)unlink(dst_ko);
+        (void)unlink(dst_cmi);
+        write_status_json(id, ver, 0, cp_rc, "mass_stage_failed");
+        return;
+    }
+
+    finish_install_cpc2(id, ver, bundle_path);
+}
+
 static void process_install_cmd(void) {
     int fd = open(CMD_PATH, O_RDONLY, NULL);
     if (fd < 0) return;
@@ -995,6 +1553,10 @@ static void process_install_cmd(void) {
     }
     if (c_streq(action, "remove")) {
         process_remove_cmd(cur);
+        return;
+    }
+    if (c_streq(action, "mass_install")) {
+        process_mass_install_cmd(cur);
         return;
     }
 
@@ -1047,61 +1609,7 @@ static void process_install_cmd(void) {
         return;
     }
 
-    /* 1. CMD_INSTALL: NUL-terminated module id token (matches <id>.cmi.next + <id>.ko.next) */
-    uint32_t id_len = c_strlen(id);
-    int install_rc = send_cpc2_raw(CMD_INSTALL, id, id_len + 1u);
-    int rc = install_rc;
-    log_str("store_bridge: INSTALL rc=");
-    log_int(rc);
-    log_str("\n");
-    if (!is_cpc2_ok(rc)) {
-        write_status_json(id, ver, 0, rc, "cpc_install_err");
-        return;
-    }
-
-    int cleanup_rc = cleanup_conflicting_modules(id);
-    if (!is_cpc2_ok(cleanup_rc)) {
-        write_status_json(id, ver, 0, cleanup_rc, "conflict_remove_err");
-        return;
-    }
-
-    /* 2. CMD_ENABLE: module id bytes */
-    rc = send_cpc2_raw(CMD_ENABLE, id, id_len);
-    log_str("store_bridge: ENABLE rc=");
-    log_int(rc);
-    log_str("\n");
-    if (!is_cpc2_ok(rc)) {
-        write_status_json(id, ver, 0, rc, "cpc_enable_err");
-        return;
-    }
-
-    /* ENABLE sets boot intent. ACTIVATE can complete it now unless the
-     * old code will stay resident until reboot (including pending removal). */
-    if (install_rc == RESULT_REBOOT_REQUIRED || cleanup_rc == RESULT_REBOOT_REQUIRED) {
-        rc = RESULT_REBOOT_REQUIRED;
-    } else {
-        rc = send_cpc2_raw(CMD_ACTIVATE, id, id_len);
-        if (!is_cpc2_ok(rc)) {
-            write_status_json(id, ver, 0, rc, "cpc_activate_err");
-            return;
-        }
-    }
-    if (rc == RESULT_COMPLETED) {
-        (void)send_cpc2_u32(CMD_NATIVE_STAGE, 1u);
-        (void)send_cpc2_u32(CMD_NATIVE_STAGE, 2u);
-    }
-    (void)prune_missing_installed();
-
-    /* Free staged copy in QuickApp sandbox */
-    unlink(src_path);
-
-    record_installed(id, ver);
-    save_installed_db();
-    write_status_json(id, ver, 1, rc,
-                      rc == (int)RESULT_REBOOT_REQUIRED ? "installed_reboot" : "installed");
-    log_str("store_bridge: installed ");
-    log_str(id);
-    log_str("\n");
+    finish_install_cpc2(id, ver, src_path);
 }
 
 static void drain_screen_ev(int fd, int *screen_on) {

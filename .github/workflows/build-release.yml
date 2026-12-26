@@ -118,6 +118,9 @@ jobs:
           clang --target=wasm32 -Os -nostdlib -fno-builtin \
             -Wl,--no-entry -Wl,--export=main -Wl,--allow-undefined \
             -o out/debug_agent.wasm debug_bridge/debug_agent.c
+          clang --target=wasm32 -Os -nostdlib -fno-builtin \
+            -Wl,--no-entry -Wl,--export=main -Wl,--allow-undefined \
+            -o out/ui_boost.wasm debug_bridge/ui_boost.c
           python3 - << 'PY'
           data = open("out/hrv_daemon.wasm", "rb").read()
           for marker in (b"sensor_temp1", b"app_data_sleep_stage_flag0", b"daemon-sync"):
@@ -259,6 +262,7 @@ jobs:
               (Path("release_assets/cpc_boot_init.wasm"), "cpc_boot_init.wasm"),
               (Path("release_assets/canopus_store_bridge.wasm"), "canopus_store_bridge.wasm"),
               (Path("release_assets/debug_agent.wasm"), "debug_agent.wasm"),
+              (Path("release_assets/ui_boost.wasm"), "ui_boost.wasm"),
               (Path("out_canopus_supervisor/canopus_supervisor.elf"), "canopus_supervisor.elf"),
               (Path("canopus/manager_icon.bin"), "manager_icon.bin"),
               (Path("out_canopus_supervisor/canopus_i18n.bin"), "canopus_i18n.bin"),
@@ -271,8 +275,8 @@ jobs:
           with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
               for src, arcname in bundle_files:
                   zf.write(src, arcname=arcname)
-          # Remove the 4 loose WASM files from top-level release_assets/ (bundled into o65m_dev_runtime.zip)
-          for src, _ in bundle_files[:4]:
+          # Remove the 5 loose WASM files from top-level release_assets/ (bundled into o65m_dev_runtime.zip)
+          for src, _ in bundle_files[:5]:
               src.unlink()
           print(f"Bundled {len(bundle_files)} dev runtime files into {out_zip} ({out_zip.stat().st_size} bytes)")
           PY
