@@ -267,7 +267,8 @@ typedef int (*fn_media_graph_send_cmd_t)(const char *, const char *, const char 
 #define VP_STATUS_FILENAME    "vp_status.json"
 #define VP_STATUS_TMP_NAME    "vp_status.tmp"
 #define VP_IPC_POLL_MS        250u
-#define VP_IPC_SCAN_DIV       18u    /* Scan /data/quickapp/files every ~4.5s */
+#define VP_IPC_SCAN_DIV       18u    /* Check /data/quickapp/files stat every ~4.5s */
+#define VP_IPC_SCAN_SAFETY_DIV 120u  /* Unconditional fallback full scan every ~30.0s */
 
 /* Post-stop mediad teardown cooldown before 2nd play can safely reopen Video0 */
 #define VP_REOPEN_COOLDOWN_MS 600u
@@ -340,6 +341,8 @@ static struct {
     int32_t  ipc_timer_id;
     void    *ipc_timer;
     uint32_t ipc_tick_count;
+    uint32_t ipc_qa_root_mtime;
+    uint8_t  ipc_qa_root_stat_valid;
     uint32_t ipc_cmd_count;
     uint32_t ipc_last_seq;
     uint32_t ipc_has_caller;
@@ -2405,27 +2408,46 @@ static void vp_ipc_tick_cb(void *timer)
     }
 
     {
-        void *d = CALL_FW(fn_opendir_t, FW_NUTTX_OPENDIR)(VP_QA_FILES_ROOT);
-        if (d) {
-            const uint8_t *ent;
-            uint32_t guard = 0u;
-            while (guard < 64u && (ent = CALL_FW(fn_readdir_t, FW_NUTTX_READDIR)(d)) != 0) {
-                /* NuttX struct dirent: d_type at +0, d_name at +1 */
-                uint8_t dtype = ent[0];
-                const char *name = (const char *)(ent + 1);
-                guard++;
-                if (name[0] == '\0' || name[0] == '.') continue;
-                if (dtype != 0u && dtype != VP_DT_DIR) continue;
-                {
-                    uint32_t p = 0u;
-                    p = vp_append_str(s_ipc_pkg_dir, p, sizeof(s_ipc_pkg_dir), VP_QA_FILES_ROOT "/");
-                    (void)vp_append_str(s_ipc_pkg_dir, p, sizeof(s_ipc_pkg_dir), name);
-                    if (vp_ipc_try_consume_dir(s_ipc_pkg_dir, name, 0u)) {
-                        break;
+        uint8_t do_full_scan = 1u;
+        if (g_vp.ctx && g_vp.ctx->fs && g_vp.ctx->fs->stat) {
+            struct canopus_fs_stat st;
+            st.size = 0u;
+            st.is_dir = 1u;
+            st.mtime = 0u;
+            if (g_vp.ctx->fs->stat(g_vp.ctx, VP_QA_FILES_ROOT, &st) == CANOPUS_SVC_OK &&
+                st.mtime != 0u) {
+                if (g_vp.ipc_qa_root_stat_valid &&
+                    st.mtime == g_vp.ipc_qa_root_mtime &&
+                    (g_vp.ipc_tick_count % VP_IPC_SCAN_SAFETY_DIV) != 0u) {
+                    do_full_scan = 0u;
+                }
+                g_vp.ipc_qa_root_mtime = st.mtime;
+                g_vp.ipc_qa_root_stat_valid = 1u;
+            }
+        }
+        if (do_full_scan) {
+            void *d = CALL_FW(fn_opendir_t, FW_NUTTX_OPENDIR)(VP_QA_FILES_ROOT);
+            if (d) {
+                const uint8_t *ent;
+                uint32_t guard = 0u;
+                while (guard < 64u && (ent = CALL_FW(fn_readdir_t, FW_NUTTX_READDIR)(d)) != 0) {
+                    /* NuttX struct dirent: d_type at +0, d_name at +1 */
+                    uint8_t dtype = ent[0];
+                    const char *name = (const char *)(ent + 1);
+                    guard++;
+                    if (name[0] == '\0' || name[0] == '.') continue;
+                    if (dtype != 0u && dtype != VP_DT_DIR) continue;
+                    {
+                        uint32_t p = 0u;
+                        p = vp_append_str(s_ipc_pkg_dir, p, sizeof(s_ipc_pkg_dir), VP_QA_FILES_ROOT "/");
+                        (void)vp_append_str(s_ipc_pkg_dir, p, sizeof(s_ipc_pkg_dir), name);
+                        if (vp_ipc_try_consume_dir(s_ipc_pkg_dir, name, 0u)) {
+                            break;
+                        }
                     }
                 }
+                (void)CALL_FW(fn_closedir_t, FW_NUTTX_CLOSEDIR)(d);
             }
-            (void)CALL_FW(fn_closedir_t, FW_NUTTX_CLOSEDIR)(d);
         }
     }
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate accurate, diff-driven GitHub Release notes for RedmiWatch5-ReserchNote.
+"""Generate accurate, diff-driven GitHub Release notes for o65m-hyperos4-hybrid.
 
 Inspects git history between the previous `v*` release tag and HEAD so every
 release explicitly states:

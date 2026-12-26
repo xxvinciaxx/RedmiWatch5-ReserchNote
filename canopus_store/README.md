@@ -7,7 +7,7 @@
 - **主源（Cloudflare Pages）**：`<pages_base>/manifest.json` + `/modules/<filename>.canopus`
   - 静态托管，免费额度无限流量与请求数，天然免疫存储 API 刷量计费风险。
   - `_headers` 为 `/modules/*` 设置 1 年 `immutable` CDN 缓存，`/manifest.json` 设置 5 分钟缓存。
-- **备用源（GitHub Releases）**：`https://github.com/xxvinciaxx/RedmiWatch5-ReserchNote/releases/latest/download/canopus_manifest.json`
+- **备用源（GitHub Releases）**：`https://github.com/xxvinciaxx/o65m-hyperos4-hybrid/releases/latest/download/canopus_manifest.json`
   - 当 Cloudflare Pages 未配置或网络不可达时自动回退。
 
 ## 本地暂存协议

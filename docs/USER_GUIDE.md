@@ -6,7 +6,7 @@
 
 ## 一、30 秒选对适合你的固件
 
-直接去 [在线下载页 (`/releases/`)](https://canopus-store-o65m.pages.dev/releases/)（国内直连）或 [GitHub Releases](https://github.com/xxvinciaxx/RedmiWatch5-ReserchNote/releases/latest) 下载。原 `os4_lab` 实验项已全部验证成熟并合入主线，全线精简为 **2 款 HyperOS 4 杂交固件**，**全部默认内置**：全套 HyperOS 4 视听与原生 App 资源（含 **829 枚全量零解压热图标 + 255 KB 字体缓存 + 内置 2.97 MiB 精简 OS 4 呼吸动画**）、低功耗 HRV 后台与快应用、完整 GPS/GNSS 修复、Canopus 模块商店与精简预装：
+直接去 [在线下载页 (`/releases/`)](https://canopus-store-o65m.pages.dev/releases/)（国内直连）或 [GitHub Releases](https://github.com/xxvinciaxx/o65m-hyperos4-hybrid/releases/latest) 下载。原 `os4_lab` 实验项已全部验证成熟并合入主线，全线精简为 **2 款 HyperOS 4 杂交固件**，**全部默认内置**：全套 HyperOS 4 视听与原生 App 资源（含 **829 枚全量零解压热图标 + 255 KB 字体缓存 + 内置 2.97 MiB 精简 OS 4 呼吸动画**）、低功耗 HRV 后台与快应用、完整 GPS/GNSS 修复、Canopus 模块商店与精简预装：
 
 | 固件全量包（首次刷入） | 同档增量包（需核对代码和资源基线） | 核心特性 | 适用人群 |
 | :--- | :--- | :--- | :--- |
@@ -81,7 +81,7 @@
 
 ```bash
 mkdir -p hrv-server/exports && cd hrv-server
-curl -fsSLO https://raw.githubusercontent.com/xxvinciaxx/RedmiWatch5-ReserchNote/main/deploy/hrv-server/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/xxvinciaxx/o65m-hyperos4-hybrid/main/deploy/hrv-server/docker-compose.yml
 docker compose up -d
 ```
 

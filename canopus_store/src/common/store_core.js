@@ -10,7 +10,7 @@ import { sha256Hex } from './sha256.js'
 
 export const DEFAULT_PAGES_BASE = 'https://canopus-store-o65m.pages.dev'
 export const DEFAULT_GITHUB_RELEASE_BASE =
-  'https://github.com/xxvinciaxx/RedmiWatch5-ReserchNote/releases/latest/download'
+  'https://github.com/xxvinciaxx/o65m-hyperos4-hybrid/releases/latest/download'
 
 export const MAX_MODULE_BYTES = 2 * 1024 * 1024 // 2 MB hard safety cap for watch RAM
 export const TARGET_DEVICE_ID = 'redmi-watch-5-esim-3.110.078'
@@ -225,4 +225,26 @@ export function formatBytes(bytes) {
 
 export function buildInstallCommand(mod) {
   return `install ${mod.id} ${mod.version} ${mod.sha256} ${mod.filename}\n`
+}
+
+const BRIDGE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,30}$/
+
+export function isSafeCommandId(id) {
+  return BRIDGE_ID_RE.test(String(id || '').trim())
+}
+
+export function buildDisableCommand(id) {
+  const clean = String(id || '').trim()
+  if (!BRIDGE_ID_RE.test(clean)) {
+    throw new Error(`Invalid module id for disable: ${clean}`)
+  }
+  return `disable ${clean}\n`
+}
+
+export function buildRemoveCommand(id) {
+  const clean = String(id || '').trim()
+  if (!BRIDGE_ID_RE.test(clean)) {
+    throw new Error(`Invalid module id for remove: ${clean}`)
+  }
+  return `remove ${clean}\n`
 }

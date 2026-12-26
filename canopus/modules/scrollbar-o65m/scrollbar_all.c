@@ -51,7 +51,7 @@
 #include "canopus_ui.h"
 
 #define SB_MODULE_ID      "scrollbar"
-#define SB_MODULE_VERSION "7.0.1"
+#define SB_MODULE_VERSION "7.0.2"
 
 #ifndef CANOPUS_TARGET_ID
 #define CANOPUS_TARGET_ID "redmi-watch-5-esim-3.110.078"
@@ -98,7 +98,7 @@
 #define SB_XWIN_MODE_AUTO               2u
 
 #define SB_SCAN_PERIOD_MS               300u
-#define SB_FORCE_SCAN_EVERY             10u     /* 每10 tick(约3s)强制全扫一次兜底 */
+#define SB_FORCE_SCAN_EVERY             0u      /* 0 = 禁用周期性强制全扫，仅在页面指纹变化或手动触发时扫描 */
 #define SB_MIN_CONTAINER_W              1
 #define SB_MIN_CONTAINER_H              1
 #define SB_MAX_STACK_DEPTH              96u
@@ -421,7 +421,7 @@ static void sb_scan_tick(void *arg)
     if (g_sb.dirty_check && g_sb.dirty_valid && !g_sb.force_scan &&
         g_sb.last_screen == screen && g_sb.last_top == top &&
         g_sb.last_child_cnt == child_cnt &&
-        (g_sb.scan_ticks % SB_FORCE_SCAN_EVERY) != 0u) {
+        (SB_FORCE_SCAN_EVERY == 0u || (g_sb.scan_ticks % SB_FORCE_SCAN_EVERY) != 0u)) {
         skip = 1u;
     }
     g_sb.force_scan = 0u;

@@ -168,7 +168,7 @@ def main() -> int:
     parser.add_argument("--pages-dir", type=Path, required=True, help="Cloudflare Pages output directory (pages_dist)")
     parser.add_argument("--resource-report", type=Path)
     parser.add_argument("--release-tag", required=True, help="Release tag, e.g. v1.3.12")
-    parser.add_argument("--github-repo", default="xxvinciaxx/RedmiWatch5-ReserchNote")
+    parser.add_argument("--github-repo", default="xxvinciaxx/o65m-hyperos4-hybrid")
     parser.add_argument("--pages-base-url", default="https://canopus-store-o65m.pages.dev")
     parser.add_argument("--max-bytes", type=int, default=CF_PAGES_MAX_FILE_BYTES)
     parser.add_argument("--allow-non-hybrid-oversize", action="store_true")

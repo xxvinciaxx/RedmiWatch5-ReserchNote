@@ -56,7 +56,7 @@ termux-setup-storage
 复制下面**一整行**命令，粘贴进 Termux 并回车（期间如果提示 `[Y/n]` 或询问是否保留配置，直接按回车即可）：
 
 ```bash
-pkg update -y && pkg install -y python curl && curl -fsSL https://raw.githubusercontent.com/xxvinciaxx/RedmiWatch5-ReserchNote/main/rec_export_server/rec_server.py -o ~/rec_server.py
+pkg update -y && pkg install -y python curl && curl -fsSL https://raw.githubusercontent.com/xxvinciaxx/o65m-hyperos4-hybrid/main/rec_export_server/rec_server.py -o ~/rec_server.py
 ```
 
 *(如果国内访问 GitHub Raw 较慢，也可以直接从电脑把本仓库的 `rec_export_server/rec_server.py` 发到手机的 `Download` 文件夹，然后在 Termux 里运行 `cp ~/storage/downloads/rec_server.py ~/rec_server.py` 即可。)*

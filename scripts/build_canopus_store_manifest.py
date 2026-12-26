@@ -83,6 +83,18 @@ MODULE_DISPLAY_META: dict[str, dict[str, object]] = {
         "requires_uiboost": False,
         "order": 90,
     },
+    "pressure_h4": {
+        "title": "HyperOS 4 压力（前端测试）",
+        "description": "【前端测试】HyperOS 4 风格压力/情绪监测原生应用：直读原厂压力明细与日分布数据，提供四档状态视觉（放松/轻度/中度/偏高）与零传感器算法侵入安全展示。",
+        "requires_uiboost": False,
+        "order": 95,
+    },
+    "breath_h4": {
+        "title": "HyperOS 4 呼吸训练（前端测试）",
+        "description": "【前端测试】HyperOS 4 风格呼吸训练原生应用：支持舒缓 4-4、深呼吸 4-7-8、平衡 5-5 三种节奏与 1/2/3/5 分钟时长，提供平滑视觉引导与可选震动节奏提示。",
+        "requires_uiboost": False,
+        "order": 96,
+    },
 }
 
 # Retired modules kept in-repo for archival reference only (never published to store).
@@ -270,7 +282,7 @@ def main() -> int:
     parser.add_argument("--repo-root", default=".", help="Repository root containing canopus/modules/")
     parser.add_argument("--modules-dir", required=True, help="Directory containing built *.canopus files")
     parser.add_argument("--release-tag", default="", help="GitHub release tag (e.g. v1.0.17)")
-    parser.add_argument("--github-repo", default="xxvinciaxx/RedmiWatch5-ReserchNote", help="GitHub owner/repo")
+    parser.add_argument("--github-repo", default="xxvinciaxx/o65m-hyperos4-hybrid", help="GitHub owner/repo")
     parser.add_argument("--pages-base-url", default="https://canopus-store-o65m.pages.dev", help="Cloudflare Pages base URL")
     parser.add_argument("--github-manifest", default="", help="Output path for GitHub Releases canopus_manifest.json")
     parser.add_argument("--pages-dir", default="", help="Output directory for Cloudflare Pages static bundle")

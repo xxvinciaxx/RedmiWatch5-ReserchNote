@@ -2,13 +2,13 @@ schema = 1
 
 [module]
 id = "scrollbar"
-version = "7.0.1"
-version_code = 15
+version = "7.0.2"
+version_code = 16
 kind = "target"
 language = "c"
 lifecycle = "removable"
 canopus_abi = "2"
-description = "Native scrollbar enabler v7 - v1.1.0 engine (only OFF->AUTO, never touch ON/AUTO) + dirty-page skip via (screen,top,child_count) fingerprint with 3s forced full-scan safety net; watchface/calendar/world-clock/horizontal untouched for REDMI Watch 5 eSIM (o65m 3.110.078)"
+description = "Native scrollbar enabler v7 - v1.1.0 engine (only OFF->AUTO, never touch ON/AUTO) + dirty-page skip via (screen,top,child_count) fingerprint (forced 3s full-scan disabled for idle power); watchface/calendar/world-clock/horizontal untouched for REDMI Watch 5 eSIM (o65m 3.110.078)"
 
 [build]
 sources = ["scrollbar_all.c"]

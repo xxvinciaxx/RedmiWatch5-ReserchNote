@@ -46,7 +46,7 @@
 <details>
 <summary>展开查看开发者与架构档案直达链接</summary>
 
-- [最新 GitHub Releases 下载](https://github.com/xxvinciaxx/RedmiWatch5-ReserchNote/releases/latest)
+- [最新 GitHub Releases 下载](https://github.com/xxvinciaxx/o65m-hyperos4-hybrid/releases/latest)
 - [录音机高速导出与手机视频中转教程](rec_export_server/README.md)
 - [Canopus `o65m` 模块开发规范](docs/CANOPUS_O65M_MODULE_DEV_GUIDE.md)
 - [Canopus 全模块功耗、唤醒与收益比审计报告](analysis/CANOPUS-POWER-WAKEUP-AUDIT.md)

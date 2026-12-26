@@ -12,6 +12,9 @@ import {
   verifyModulePayload,
   formatBytes,
   buildInstallCommand,
+  isSafeCommandId,
+  buildDisableCommand,
+  buildRemoveCommand,
 } from '../src/common/store_core.js'
 
 test('sha256Hex matches FIPS 180-4 test vectors', () => {
@@ -151,4 +154,21 @@ test('formatFetchError translates Vela error codes clearly', () => {
   assert.equal(formatFetchError('204', 'timeout'), '请求超时(204)')
   assert.equal(formatFetchError(200, ''), '网络错误(200)')
   assert.equal(formatFetchError(undefined, 'offline'), 'offline')
+})
+
+test('disable and remove command builders enforce safe module IDs', () => {
+  assert.equal(isSafeCommandId('o65m_core'), true)
+  assert.equal(isSafeCommandId('ui-demo-1'), true)
+  assert.equal(isSafeCommandId('../evil'), false)
+  assert.equal(isSafeCommandId('a/b'), false)
+  assert.equal(isSafeCommandId(''), false)
+  assert.equal(isSafeCommandId('a'.repeat(32)), false)
+
+  assert.equal(buildDisableCommand('cpu_freq'), 'disable cpu_freq\n')
+  assert.equal(buildRemoveCommand('cpu_freq'), 'remove cpu_freq\n')
+  assert.equal(buildDisableCommand('  scrollbar  '), 'disable scrollbar\n')
+
+  assert.throws(() => buildDisableCommand('../etc/passwd'))
+  assert.throws(() => buildRemoveCommand('foo;rm'))
+  assert.throws(() => buildRemoveCommand('BAD_CASE'))
 })

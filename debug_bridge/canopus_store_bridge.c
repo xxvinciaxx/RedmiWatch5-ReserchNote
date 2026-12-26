@@ -11,6 +11,8 @@
  *        `/data/quickapp/files/com.canopus.store/install_cmd.txt`
  *      Supported commands:
  *        - `install <id> <version> <sha256> <filename>`
+ *        - `disable <id>`
+ *        - `remove <id>`
  *        - `probe <id1> <id2> ...`  (detects modules installed via canopus-push / manually)
  *   4. Extracts `artifacts/<target>/module.elf` and `receipts/<target>.cmi`
  *      from `/data/quickapp/files/com.canopus.store/stage/<id>.canopus` (tar)
@@ -18,11 +20,14 @@
  *   5. Sends verified CPC2 v2 frames to `/dev/canopus`:
  *        - CMD_INSTALL      (2):  payload = "<id>\0"
  *        - CMD_ENABLE       (3):  payload = "<id>"
+ *        - CMD_DISABLE      (4):  payload = "<id>"
+ *        - CMD_REMOVE       (5):  payload = "<id>"
  *        - CMD_ACTIVATE     (11): payload = "<id>"
  *        - CMD_NATIVE_STAGE (13): payload = u32le(1) (register module pages)
  *        - CMD_NATIVE_STAGE (13): payload = u32le(2) (refresh launcher list)
  *   6. Persists installed versions to `/data/canopus/store_installed.db` and writes
- *      live status JSON to `/data/quickapp/files/com.canopus.store/store_status.json`.
+ *      live status JSON to `/data/quickapp/files/com.canopus.store/store_status.json`
+ *      (including `reboot_required` hint for resident modules).
  *
  * Kill-switch: `/data/no_canopus_store` or `/data/no_canopus`
  *
@@ -478,8 +483,9 @@ static int prune_missing_installed(void) {
     return changed;
 }
 
-static void write_status_json(const char *last_id, const char *last_ver,
-                              int last_ok, int last_rc, const char *last_msg) {
+static void write_status_json_ext(const char *last_id, const char *last_ver,
+                                  int last_ok, int last_rc, const char *last_msg,
+                                  int reboot_required) {
     uint32_t p = 0;
     const uint32_t cap = sizeof(g_json_buf);
     p = append_str(g_json_buf, p, cap, "{\"bridge\":\"online\",\"last_id\":\"");
@@ -490,6 +496,8 @@ static void write_status_json(const char *last_id, const char *last_ver,
     p = append_str(g_json_buf, p, cap, last_ok ? "true" : "false");
     p = append_str(g_json_buf, p, cap, ",\"last_rc\":");
     p = append_int(g_json_buf, p, cap, last_rc);
+    p = append_str(g_json_buf, p, cap, ",\"reboot_required\":");
+    p = append_str(g_json_buf, p, cap, reboot_required ? "true" : "false");
     p = append_str(g_json_buf, p, cap, ",\"last_msg\":\"");
     p = append_str(g_json_buf, p, cap, last_msg ? last_msg : "");
     p = append_str(g_json_buf, p, cap, "\",\"installed\":{");
@@ -517,6 +525,12 @@ static void write_status_json(const char *last_id, const char *last_ver,
         write(fd, g_json_buf, p);
         close(fd);
     }
+}
+
+static void write_status_json(const char *last_id, const char *last_ver,
+                              int last_ok, int last_rc, const char *last_msg) {
+    write_status_json_ext(last_id, last_ver, last_ok, last_rc, last_msg,
+                          last_ok && last_rc == (int)RESULT_REBOOT_REQUIRED);
 }
 
 static int read_exact(int fd, uint8_t *buf, uint32_t len) {
@@ -620,6 +634,9 @@ static int extract_canopus_pkg(const char *pkg_path,
     int err = 0;
     char res_dir[96];
     char res_dst[192];
+    char res_list[1024];
+    uint32_t res_list_len = 0u;
+    res_list[0] = '\0';
     {
         uint32_t rp = 0;
         rp = append_str(res_dir, rp, sizeof(res_dir), CANOPUS_DIR "/m.");
@@ -659,13 +676,14 @@ static int extract_canopus_pkg(const char *pkg_path,
         if (name[0] == '.' && name[1] == '/') name += 2;
 
         const char *out_path = NULL;
+        const char *res_base = NULL;
         if ((tf == '0' || tf == 0u) && fsize > 0u) {
             if (c_streq(name, TAR_ELF_PATH)) {
                 out_path = ko_dst;
             } else if (c_streq(name, TAR_CMI_PATH)) {
                 out_path = cmi_dst;
             } else {
-                const char *res_base = match_tar_resource_name(name);
+                res_base = match_tar_resource_name(name);
                 if (res_base != NULL) {
                     if (!made_res_dir) {
                         (void)mkdir(res_dir, 0755);
@@ -688,6 +706,10 @@ static int extract_canopus_pkg(const char *pkg_path,
             }
             if (out_path == ko_dst) got_ko = 1;
             if (out_path == cmi_dst) got_cmi = 1;
+            if (res_base != NULL) {
+                res_list_len = append_str(res_list, res_list_len, sizeof(res_list), res_base);
+                res_list_len = append_str(res_list, res_list_len, sizeof(res_list), "\n");
+            }
             if (pad > 0u && skip_bytes(sfd, pad) < 0) {
                 err = -12;
                 break;
@@ -703,6 +725,18 @@ static int extract_canopus_pkg(const char *pkg_path,
     }
 
     close(sfd);
+    if (made_res_dir && res_list_len > 0u) {
+        char manifest_path[128];
+        uint32_t mp = 0;
+        mp = append_str(manifest_path, mp, sizeof(manifest_path), res_dir);
+        append_str(manifest_path, mp, sizeof(manifest_path), "/.store_files");
+        uint32_t mode = 0666u;
+        int mfd = open(manifest_path, O_WRONLY | O_CREAT | O_TRUNC, &mode);
+        if (mfd >= 0) {
+            write(mfd, res_list, res_list_len);
+            close(mfd);
+        }
+    }
     if (err < 0) {
         unlink(ko_dst);
         unlink(cmi_dst);
@@ -811,6 +845,130 @@ static int cleanup_conflicting_modules(const char *installing_id) {
     return result;
 }
 
+/* Remove tracked extracted files under /data/canopus/m.<id>/ and staged copy.
+ * Uses only verified WAMR imports (open/read/close/unlink) rather than opendir/rmdir. */
+static void remove_module_resources(const char *id) {
+    if (!is_safe_id(id)) return;
+
+    char res_dir[96];
+    uint32_t rp = 0;
+    rp = append_str(res_dir, rp, sizeof(res_dir), CANOPUS_DIR "/m.");
+    append_str(res_dir, rp, sizeof(res_dir), id);
+
+    char manifest_path[128];
+    uint32_t mp = 0;
+    mp = append_str(manifest_path, mp, sizeof(manifest_path), res_dir);
+    append_str(manifest_path, mp, sizeof(manifest_path), "/.store_files");
+
+    int mfd = open(manifest_path, O_RDONLY, NULL);
+    if (mfd >= 0) {
+        char buf[1024];
+        int n = read(mfd, buf, sizeof(buf) - 1u);
+        close(mfd);
+        if (n > 0) {
+            buf[n] = '\0';
+            const char *cur = buf;
+            char fname[96];
+            char fpath[208];
+            while (*cur) {
+                next_token(&cur, fname, sizeof(fname));
+                if (!fname[0]) break;
+                if (!is_safe_res_filename(fname)) continue;
+                uint32_t fp = 0;
+                fp = append_str(fpath, fp, sizeof(fpath), res_dir);
+                fp = append_str(fpath, fp, sizeof(fpath), "/");
+                append_str(fpath, fp, sizeof(fpath), fname);
+                (void)unlink(fpath);
+            }
+        }
+        (void)unlink(manifest_path);
+    }
+
+    char stage_path[192];
+    uint32_t sp = 0;
+    sp = append_str(stage_path, sp, sizeof(stage_path), STAGE_DIR);
+    sp = append_str(stage_path, sp, sizeof(stage_path), id);
+    append_str(stage_path, sp, sizeof(stage_path), ".canopus");
+    (void)unlink(stage_path);
+
+    /* Attempt unlink on directory itself (no-op on POSIX, succeeds on some NuttX FS). */
+    (void)unlink(res_dir);
+}
+
+static void process_disable_cmd(const char *cur) {
+    char id[32];
+    next_token(&cur, id, sizeof(id));
+    if (!is_safe_id(id)) {
+        log_str("store_bridge: invalid disable id\n");
+        write_status_json_ext(id, "", 0, -1, "invalid_cmd", 0);
+        return;
+    }
+
+    uint32_t id_len = c_strlen(id);
+    int rc = send_cpc2_raw(CMD_DISABLE, id, id_len);
+    log_str("store_bridge: DISABLE ");
+    log_str(id);
+    log_str(" rc=");
+    log_int(rc);
+    log_str("\n");
+
+    if (!is_cpc2_ok(rc)) {
+        write_status_json_ext(id, "", 0, rc, "cpc_disable_err", 0);
+        return;
+    }
+
+    int reboot_req = (rc == (int)RESULT_REBOOT_REQUIRED);
+    if (!reboot_req) {
+        (void)send_cpc2_u32(CMD_NATIVE_STAGE, 2u);
+    }
+    write_status_json_ext(id, "", 1, rc,
+                          reboot_req ? "disabled_reboot" : "disabled", reboot_req);
+}
+
+static void process_remove_cmd(const char *cur) {
+    char id[32];
+    next_token(&cur, id, sizeof(id));
+    if (!is_safe_id(id)) {
+        log_str("store_bridge: invalid remove id\n");
+        write_status_json_ext(id, "", 0, -1, "invalid_cmd", 0);
+        return;
+    }
+
+    uint32_t id_len = c_strlen(id);
+    int rc = send_cpc2_raw(CMD_REMOVE, id, id_len);
+    log_str("store_bridge: REMOVE ");
+    log_str(id);
+    log_str(" rc=");
+    log_int(rc);
+    log_str("\n");
+
+    if (!is_cpc2_ok(rc)) {
+        write_status_json_ext(id, "", 0, rc, "cpc_remove_err", 0);
+        return;
+    }
+
+    remove_module_resources(id);
+
+    int reboot_req = (rc == (int)RESULT_REBOOT_REQUIRED);
+    if (!reboot_req) {
+        int idx = find_installed_idx(id);
+        if (idx >= 0) {
+            g_installed[idx].used = 0;
+            save_installed_db();
+        }
+        (void)send_cpc2_u32(CMD_NATIVE_STAGE, 2u);
+    } else if (!module_exists_on_disk(id)) {
+        int idx = find_installed_idx(id);
+        if (idx >= 0) {
+            g_installed[idx].used = 0;
+            save_installed_db();
+        }
+    }
+
+    write_status_json_ext(id, "", 1, rc,
+                          reboot_req ? "removed_reboot" : "removed", reboot_req);
+}
+
 static void process_install_cmd(void) {
     int fd = open(CMD_PATH, O_RDONLY, NULL);
     if (fd < 0) return;
@@ -829,6 +987,14 @@ static void process_install_cmd(void) {
 
     if (c_streq(action, "probe")) {
         process_probe_cmd(cur);
+        return;
+    }
+    if (c_streq(action, "disable")) {
+        process_disable_cmd(cur);
+        return;
+    }
+    if (c_streq(action, "remove")) {
+        process_remove_cmd(cur);
         return;
     }
 
@@ -962,7 +1128,7 @@ int main(void) {
     migrate_from_status_json();
     (void)prune_missing_installed();
     save_installed_db();
-    log_str("store_bridge: v1.1.0 ready (persistent installed DB + probe)\n");
+    log_str("store_bridge: v1.2.0 ready (persistent DB + probe + disable/remove)\n");
     write_status_json("", "", 1, 0, "ready");
 
     int fd_screen = open(SCREEN_TOPIC, O_RDONLY | O_NONBLOCK, NULL);

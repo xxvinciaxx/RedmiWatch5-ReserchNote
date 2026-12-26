@@ -25,7 +25,16 @@ extern int read(int fd, void *buf, uint32_t count);          /* (i*i)i */
 extern int write(int fd, const void *buf, uint32_t count);   /* (i*i)i */
 extern int close(int fd);                                    /* (i)i */
 
-#define O_RDWR 0x0003
+#define O_RDONLY 0x0001
+#define O_WRONLY 0x0002
+#define O_RDWR   0x0003
+#define O_CREAT  0x0004
+#define O_TRUNC  0x0020
+
+#define UNINSTALL_DB_PATH     "/data/app/system/uninstall_app.db"
+#define UNINSTALL_DB_BAK_PATH "/data/app/system/uninstall_app.db.bak"
+#define MANAGER_PKG_NAME      "com.canopus.manager"
+#define UNINSTALL_DB_BUF_CAP  4096u
 
 #define CPC2_MAGIC        0x43504332u
 #define CPC2_HEADER_SIZE  36u
@@ -34,6 +43,9 @@ extern int close(int fd);                                    /* (i)i */
 #define CMD_NATIVE_STAGE  13u
 #define CMD_RESTORE_BOOT  14u
 #define RESULT_COMPLETED  5u
+
+static char g_db_buf[UNINSTALL_DB_BUF_CAP];
+static char g_db_out[UNINSTALL_DB_BUF_CAP];
 
 static void put_u16le(uint8_t *p, uint16_t v) {
     p[0] = (uint8_t)(v & 0xffu);
@@ -81,6 +93,148 @@ static void write_int(int v) {
     while (i > 0) {
         write(1, &buf[--i], 1);
     }
+}
+
+static uint32_t c_strlen(const char *s) {
+    uint32_t n = 0;
+    while (s[n]) n++;
+    return n;
+}
+
+static int find_substr(const char *hay, uint32_t hay_len, const char *needle) {
+    uint32_t nlen = c_strlen(needle);
+    if (nlen == 0u || nlen > hay_len) return -1;
+    for (uint32_t i = 0; i + nlen <= hay_len; i++) {
+        uint32_t j = 0;
+        while (j < nlen && hay[i + j] == needle[j]) j++;
+        if (j == nlen) return (int)i;
+    }
+    return -1;
+}
+
+static int write_all_file(const char *path, const char *buf, uint32_t len) {
+    uint32_t mode = 0666u;
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, &mode);
+    if (fd < 0) return -1;
+    uint32_t off = 0;
+    while (off < len) {
+        int w = write(fd, buf + off, len - off);
+        if (w <= 0) {
+            close(fd);
+            return -2;
+        }
+        off += (uint32_t)w;
+    }
+    close(fd);
+    return 0;
+}
+
+/* Remove JSON object or quoted string entry containing MANAGER_PKG_NAME from
+ * cJSON-formatted /data/app/system/uninstall_app.db without altering unrelated entries.
+ * Returns 1 if removed (new len in *out_len), 0 if absent, <0 if format unrecognized. */
+static int strip_manager_from_json(const char *in, uint32_t in_len,
+                                   char *out, uint32_t *out_len) {
+    const char *pkg_tok = "\"" MANAGER_PKG_NAME "\"";
+    int pos = find_substr(in, in_len, pkg_tok);
+    if (pos < 0) return 0;
+
+    uint32_t p = (uint32_t)pos;
+    uint32_t tok_end = p + c_strlen(pkg_tok);
+
+    /* Find enclosing `{ ... }` object if present; otherwise remove quoted token itself. */
+    uint32_t start = p;
+    uint32_t end = tok_end;
+    int found_obj = 0;
+    while (start > 0u) {
+        char c = in[start - 1u];
+        if (c == '{') {
+            start -= 1u;
+            found_obj = 1;
+            break;
+        }
+        if (c == '}' || c == '[' || c == ']') break;
+        start -= 1u;
+    }
+    if (found_obj) {
+        while (end < in_len && in[end] != '}') end++;
+        if (end >= in_len || in[end] != '}') return -1;
+        end += 1u; /* include closing '}' */
+    } else {
+        start = p;
+        end = tok_end;
+    }
+
+    /* Consume either a trailing comma (preferred) or a leading comma so JSON stays valid. */
+    uint32_t ws_after = end;
+    while (ws_after < in_len && (in[ws_after] == ' ' || in[ws_after] == '\t' ||
+                                 in[ws_after] == '\r' || in[ws_after] == '\n')) {
+        ws_after++;
+    }
+    if (ws_after < in_len && in[ws_after] == ',') {
+        end = ws_after + 1u;
+    } else {
+        uint32_t ws_before = start;
+        while (ws_before > 0u && (in[ws_before - 1u] == ' ' || in[ws_before - 1u] == '\t' ||
+                                  in[ws_before - 1u] == '\r' || in[ws_before - 1u] == '\n')) {
+            ws_before--;
+        }
+        if (ws_before > 0u && in[ws_before - 1u] == ',') {
+            start = ws_before - 1u;
+        }
+    }
+
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < start; i++) out[n++] = in[i];
+    for (uint32_t i = end; i < in_len; i++) out[n++] = in[i];
+    out[n] = '\0';
+    *out_len = n;
+    return 1;
+}
+
+/* Pre-registration guard for o65m (FW 3.110.078):
+ * install_app_cb @ 0x60adcdc0 reads /data/app/system/uninstall_app.db (list @ 0x61a72450)
+ * and silently deletes the launcher icon milliseconds after app_install if the package
+ * is listed. Only modifies the file when com.canopus.manager is actually present, after
+ * saving a .bak copy. */
+static void guard_uninstall_db(void) {
+    int fd = open(UNINSTALL_DB_PATH, O_RDONLY, NULL);
+    if (fd < 0) {
+        write_str("canopus_boot: uninstall_db absent\n");
+        return;
+    }
+    uint32_t total = 0;
+    while (total + 1u < UNINSTALL_DB_BUF_CAP) {
+        int r = read(fd, g_db_buf + total, UNINSTALL_DB_BUF_CAP - 1u - total);
+        if (r <= 0) break;
+        total += (uint32_t)r;
+    }
+    close(fd);
+    g_db_buf[total] = '\0';
+
+    if (total + 1u >= UNINSTALL_DB_BUF_CAP) {
+        write_str("canopus_boot: uninstall_db too_large\n");
+        return;
+    }
+
+    uint32_t out_len = 0;
+    int rc = strip_manager_from_json(g_db_buf, total, g_db_out, &out_len);
+    if (rc == 0) {
+        write_str("canopus_boot: uninstall_db clean\n");
+        return;
+    }
+    if (rc < 0) {
+        write_str("canopus_boot: uninstall_db skip_unrecognized\n");
+        return;
+    }
+    if (write_all_file(UNINSTALL_DB_BAK_PATH, g_db_buf, total) != 0) {
+        write_str("canopus_boot: uninstall_db backup_err\n");
+        return;
+    }
+    if (write_all_file(UNINSTALL_DB_PATH, g_db_out, out_len) != 0) {
+        write_str("canopus_boot: uninstall_db write_err\n");
+        return;
+    }
+    write_str("canopus_boot: uninstall_db cleared " MANAGER_PKG_NAME "\n");
 }
 
 static int send_cpc2(const char *label, uint32_t cmd, uint32_t req_id,
@@ -136,6 +290,8 @@ static int send_cpc2(const char *label, uint32_t cmd, uint32_t req_id,
 
 int main(void) {
     int rc = 0;
+    /* Clear stale uninstall blacklist entry before app_install broadcasts event 27. */
+    guard_uninstall_db();
     if (send_cpc2("STAGE0_MGR", CMD_NATIVE_STAGE, 1u, 1, 0u) != 0) rc = 1;
     if (send_cpc2("STAGE2_ICON", CMD_NATIVE_STAGE, 2u, 1, 2u) != 0) rc = 1;
     /* Non-critical: third-party module restore failure must not block Manager. */

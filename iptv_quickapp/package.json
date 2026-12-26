@@ -1,7 +1,7 @@
 {
   "name": "iptv_quickapp",
   "version": "1.0.0",
-  "description": "Fullscreen IPTV QuickApp frontend for REDMI Watch 5 eSIM (o65m) powered by Canopus video_player v2.0.1",
+  "description": "Fullscreen IPTV QuickApp frontend for REDMI Watch 5 eSIM (o65m) powered by Canopus video_player v2.1.9",
   "private": true,
   "scripts": {
     "build": "aiot build",

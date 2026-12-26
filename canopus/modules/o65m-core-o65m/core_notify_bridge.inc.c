@@ -52,7 +52,8 @@ typedef struct {
 #define NB_MVG_ABI_PATH         "/tmp/motion_vg.abi"
 
 #define NB_POLL_MS              500u
-#define NB_SCAN_DIV             8u      /* Full dir scan every ~4.0s */
+#define NB_SCAN_DIV             8u      /* Check QA root stat every ~4.0s */
+#define NB_SCAN_SAFETY_DIV      60u     /* Unconditional fallback full scan every ~30.0s */
 #define NB_LIVE_REFRESH_DIV     2u      /* Live pill countdown tick ~1.0s */
 #define NB_SEND_COOLDOWN_MS     1500u
 #define NB_DT_DIR               4u
@@ -125,6 +126,8 @@ typedef struct {
     uint8_t        prepared;
     int32_t        poll_timer_id;
     uint32_t       tick_count;
+    uint32_t       qa_root_mtime;
+    uint8_t        qa_root_stat_valid;
     uint32_t       action_seq;
     uint32_t       fired_count;
     uint32_t       tap_count;
@@ -1365,27 +1368,46 @@ static void nb_on_poll_tick(const struct canopus_context_v1 *ctx,
     /* 1) Poll global IPC dir + fast-path direct open() for tracked/built-in QuickApps (500ms, no opendir) */
     (void)nb_consume_dir(NB_GLOBAL_IPC_DIR, "global");
     if ((g_nb.tick_count % NB_SCAN_DIV) == 0u) {
-        /* Full directory discovery every ~4.0s for newly installed third-party QuickApps */
-        void *d = CALL_FW(fn_opendir_t, FW_NUTTX_OPENDIR)(NB_QA_FILES_ROOT);
-        if (d) {
-            const uint8_t *ent;
-            uint32_t guard = 0u;
-            while (guard < 64u && (ent = CALL_FW(fn_readdir_t, FW_NUTTX_READDIR)(d)) != 0) {
-                /* NuttX struct dirent: d_type at +0, d_name at +1 */
-                uint8_t dtype = ent[0];
-                const char *name = (const char *)(ent + 1);
-                guard++;
-                if (name[0] == '\0' || name[0] == '.') continue;
-                if (dtype != 0u && dtype != NB_DT_DIR) continue;
-                {
-                    char pkg_dir[sizeof(NB_QA_FILES_ROOT) + NB_PKG_MAX];
-                    if (nb_strlen(name) >= NB_PKG_MAX) continue;
-                    uint32_t p = nb_append_str(pkg_dir, 0u, sizeof(pkg_dir), NB_QA_FILES_ROOT "/");
-                    (void)nb_append_str(pkg_dir, p, sizeof(pkg_dir), name);
-                    (void)nb_consume_dir(pkg_dir, name); /* do not starve later packages */
+        uint8_t do_full_scan = 1u;
+        if (ctx && ctx->fs && ctx->fs->stat) {
+            struct canopus_fs_stat st;
+            st.size = 0u;
+            st.is_dir = 1u;
+            st.mtime = 0u;
+            if (ctx->fs->stat(ctx, NB_QA_FILES_ROOT, &st) == CANOPUS_SVC_OK &&
+                st.mtime != 0u) {
+                if (g_nb.qa_root_stat_valid &&
+                    st.mtime == g_nb.qa_root_mtime &&
+                    (g_nb.tick_count % NB_SCAN_SAFETY_DIV) != 0u) {
+                    do_full_scan = 0u;
                 }
+                g_nb.qa_root_mtime = st.mtime;
+                g_nb.qa_root_stat_valid = 1u;
             }
-            (void)CALL_FW(fn_closedir_t, FW_NUTTX_CLOSEDIR)(d);
+        }
+        /* Full directory discovery for newly installed third-party QuickApps */
+        if (do_full_scan) {
+            void *d = CALL_FW(fn_opendir_t, FW_NUTTX_OPENDIR)(NB_QA_FILES_ROOT);
+            if (d) {
+                const uint8_t *ent;
+                uint32_t guard = 0u;
+                while (guard < 64u && (ent = CALL_FW(fn_readdir_t, FW_NUTTX_READDIR)(d)) != 0) {
+                    /* NuttX struct dirent: d_type at +0, d_name at +1 */
+                    uint8_t dtype = ent[0];
+                    const char *name = (const char *)(ent + 1);
+                    guard++;
+                    if (name[0] == '\0' || name[0] == '.') continue;
+                    if (dtype != 0u && dtype != NB_DT_DIR) continue;
+                    {
+                        char pkg_dir[sizeof(NB_QA_FILES_ROOT) + NB_PKG_MAX];
+                        if (nb_strlen(name) >= NB_PKG_MAX) continue;
+                        uint32_t p = nb_append_str(pkg_dir, 0u, sizeof(pkg_dir), NB_QA_FILES_ROOT "/");
+                        (void)nb_append_str(pkg_dir, p, sizeof(pkg_dir), name);
+                        (void)nb_consume_dir(pkg_dir, name); /* do not starve later packages */
+                    }
+                }
+                (void)CALL_FW(fn_closedir_t, FW_NUTTX_CLOSEDIR)(d);
+            }
         }
     } else {
         static const char *const k_builtin_pkgs[] = {

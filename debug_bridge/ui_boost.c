@@ -530,7 +530,7 @@ int main(void) {
                 check_ticks += 200;
             } else {
                 check_ticks += 4;
-                usleep(250000);
+                sleep(1);
             }
             continue;
         }
@@ -565,7 +565,7 @@ int main(void) {
             have_prev = 1;
             consec = 0;
             idle_ticks = 0;
-            wait_screen_event(fd_screen, 100, &screen_ev_on);
+            wait_screen_event(fd_screen, 1000, &screen_ev_on);
             continue;
         }
 
@@ -575,7 +575,7 @@ int main(void) {
             have_prev = 1;
             consec = 0;
             idle_ticks = 0;
-            wait_screen_event(fd_screen, 100, &screen_ev_on);
+            wait_screen_event(fd_screen, 1000, &screen_ev_on);
             continue;
         }
 

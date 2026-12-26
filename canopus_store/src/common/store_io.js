@@ -18,6 +18,8 @@ import {
   verifyModulePayload,
   formatFetchError,
   buildInstallCommand,
+  buildDisableCommand,
+  buildRemoveCommand,
 } from './store_core.js'
 
 const PREFS_KEY = 'canopus_store_prefs_v1'
@@ -107,6 +109,28 @@ export function sendProbeInstalled(moduleIds, cb) {
     return
   }
   const cmd = `probe ${ids.join(' ')}\n`
+  writeTextOverwrite(INSTALL_CMD_URI, cmd, cb)
+}
+
+export function sendDisableModule(id, cb) {
+  let cmd = ''
+  try {
+    cmd = buildDisableCommand(id)
+  } catch (e) {
+    if (cb) cb(false, e && e.message ? e.message : 'invalid_id')
+    return
+  }
+  writeTextOverwrite(INSTALL_CMD_URI, cmd, cb)
+}
+
+export function sendRemoveModule(id, cb) {
+  let cmd = ''
+  try {
+    cmd = buildRemoveCommand(id)
+  } catch (e) {
+    if (cb) cb(false, e && e.message ? e.message : 'invalid_id')
+    return
+  }
   writeTextOverwrite(INSTALL_CMD_URI, cmd, cb)
 }
 

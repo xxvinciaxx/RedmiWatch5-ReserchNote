@@ -16,7 +16,7 @@
 | AP Binary SHA-256 | `5854008a0df5e2d2a04e0dc1187403bcbf56c7b0254d6c5d589cbb311457f400` |
 | ELF Loader Profile | `ELF32` / `EM_ARM` / `ET_REL` / little-endian / `.init_array` / `0` undefined symbols |
 | Canopus Repo & Branch | `xxvinciaxx/Canopus` (`feat/o65m`), env `CANOPUS_ROOT` |
-| Module Repo | `xxvinciaxx/RedmiWatch5-ReserchNote` (`canopus/modules/<name>-o65m/`) |
+| Module Repo | `xxvinciaxx/o65m-hyperos4-hybrid` (`canopus/modules/<name>-o65m/`) |
 | Built-in Target Symbols | 105 JSONs in `$CANOPUS_ROOT/targets/redmi-watch-5-esim-3.110.078/symbols/` |
 | Extended Video/Net Symbols | 15 JSONs in `canopus/modules/video-player-o65m/symbols/` |
 | Push CLI & Env Vars | `canopus-push` using `CANOPUS_DEVICE` and `CANOPUS_AUTHKEY` (BLE L2 `0x43`) |

@@ -71,6 +71,7 @@ jobs:
           python3 -m unittest discover -s scripts -p "test_canopus_mpu_patch.py" -v
           python3 -m unittest discover -s scripts -p "test_gnss_patches.py" -v
           python3 -m unittest discover -s scripts -p "test_generate_release_notes.py" -v
+          python3 -m unittest rec_export_server/test_rec_server.py -v
           cc -std=c11 -Wall -Wextra -Werror scripts/test_store_bridge.c -o "$RUNNER_TEMP/test_store"
           "$RUNNER_TEMP/test_store"
           cc -std=c11 -Wall -Wextra -Werror -Wno-unused-function -Icanopus/modules/o65m-core-o65m scripts/test_notify_native.c -o "$RUNNER_TEMP/test_notify"
@@ -287,6 +288,12 @@ jobs:
           test -f "release_assets/o65m_core-${O65M_CORE_VER}.canopus"
           SLEEP_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/sleep-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
           test -f "release_assets/sleep_h4-${SLEEP_H4_VER}.canopus"
+          ASTROLINK_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/astrolink-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          test -f "release_assets/astrolink-${ASTROLINK_VER}.canopus"
+          PRESSURE_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/pressure-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          test -f "release_assets/pressure_h4-${PRESSURE_H4_VER}.canopus"
+          BREATH_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/breath-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          test -f "release_assets/breath_h4-${BREATH_H4_VER}.canopus"
 
       - name: Build Canopus Store manifest & Cloudflare Pages bundle
         if: env.TAG != ''
@@ -453,8 +460,8 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Test QuickApp notification delivery
-        run: node --test scripts/test_notify_client.mjs scripts/test_island_lifecycle.mjs
+      - name: Test QuickApp notification delivery & IPTV core
+        run: node --test scripts/test_notify_client.mjs scripts/test_island_lifecycle.mjs iptv_quickapp/test/iptv_core.test.mjs
 
       - name: Run unit tests (SHA-256 & store manifest/fallback logic)
         working-directory: canopus_store
@@ -588,6 +595,7 @@ jobs:
           mkdir -p _canopus/target/debug out_canopus_supervisor out_canopus
           ln -sf "$CANOPUS_BIN" _canopus/target/debug/canopus
           (cd _canopus && CANOPUS_TARGET=redmi-watch-5-esim-3.110.078 sh scripts/build_canopus_supervisor.sh)
+          (cd _canopus && python3 scripts/build_i18n_pack.py)
           cp _canopus/watchfaces/canopus-installer/build/redmi-watch-5-esim-3.110.078/canopus_supervisor.elf out_canopus_supervisor/canopus_supervisor.elf
           cp _canopus/watchfaces/canopus-installer-prod/redmi-watch-5-esim/canopus_i18n.bin out_canopus_supervisor/canopus_i18n.bin
           ls -lh out_canopus_supervisor/
@@ -619,6 +627,16 @@ jobs:
           "$CANOPUS_BIN" build --manifest canopus/modules/sleep-h4-o65m/Canopus.toml
           "$CANOPUS_BIN" package --manifest canopus/modules/sleep-h4-o65m/Canopus.toml \
             --output "out_canopus/sleep_h4-${SLEEP_H4_VER}.canopus"
+          PRESSURE_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/pressure-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          "$CANOPUS_BIN" build --manifest canopus/modules/pressure-h4-o65m/Canopus.toml
+          "$CANOPUS_BIN" package --manifest canopus/modules/pressure-h4-o65m/Canopus.toml \
+            --output "out_canopus/pressure_h4-${PRESSURE_H4_VER}.canopus"
+          "$CANOPUS_BIN" package verify "out_canopus/pressure_h4-${PRESSURE_H4_VER}.canopus"
+          BREATH_H4_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/breath-h4-o65m/Canopus.toml", "rb"))["module"]["version"])')
+          "$CANOPUS_BIN" build --manifest canopus/modules/breath-h4-o65m/Canopus.toml
+          "$CANOPUS_BIN" package --manifest canopus/modules/breath-h4-o65m/Canopus.toml \
+            --output "out_canopus/breath_h4-${BREATH_H4_VER}.canopus"
+          "$CANOPUS_BIN" package verify "out_canopus/breath_h4-${BREATH_H4_VER}.canopus"
           ASTROLINK_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("canopus/modules/astrolink-o65m/Canopus.toml", "rb"))["module"]["version"])')
           python3 - << 'ASTROLINK_PY'
           import pathlib, re, struct, subprocess

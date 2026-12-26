@@ -23,7 +23,7 @@ import json
 import re
 from pathlib import Path
 
-DEFAULT_GITHUB_REPO = "xxvinciaxx/RedmiWatch5-ReserchNote"
+DEFAULT_GITHUB_REPO = "xxvinciaxx/o65m-hyperos4-hybrid"
 
 SITE_CSS = """\
 :root {

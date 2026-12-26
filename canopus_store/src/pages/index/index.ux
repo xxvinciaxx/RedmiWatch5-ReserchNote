@@ -53,6 +53,21 @@
         >
           <text class="act-txt">{{ getBtnText(item) }}</text>
         </div>
+
+        <div class="sub-act-row" if="{{ item.installedVer && bridgeOnline }}">
+          <div
+            class="{{ busyId === item.id ? 'sub-btn sub-btn-busy' : 'sub-btn sub-btn-disable' }}"
+            onclick="disableModule(item)"
+          >
+            <text class="sub-btn-txt">禁用</text>
+          </div>
+          <div
+            class="{{ busyId === item.id ? 'sub-btn sub-btn-busy' : (confirmRemoveId === item.id ? 'sub-btn sub-btn-danger-arm' : 'sub-btn sub-btn-danger') }}"
+            onclick="removeModule(item)"
+          >
+            <text class="sub-btn-txt">{{ confirmRemoveId === item.id ? '确认卸载' : '卸载' }}</text>
+          </div>
+        </div>
       </div>
 
       <div class="footer">
@@ -73,6 +88,8 @@ import {
   loadInstalledCache,
   saveInstalledCache,
   sendProbeInstalled,
+  sendDisableModule,
+  sendRemoveModule,
   readStoreStatus,
   readCachedManifest,
   fetchManifestWithFallback,
@@ -87,6 +104,9 @@ export default {
     releaseTag: '',
     loading: false,
     busyId: '',
+    busyAction: 'install',
+    confirmRemoveId: '',
+    confirmTimer: null,
     awaitingResult: false,
     bridgeOnline: false,
     statusMsg: '',
@@ -153,6 +173,11 @@ export default {
       clearTimeout(this.probeTimer)
       this.probeTimer = null
     }
+    if (this.confirmTimer) {
+      clearTimeout(this.confirmTimer)
+      this.confirmTimer = null
+    }
+    this.confirmRemoveId = ''
   },
 
   formatInstalledLabel(ver) {
@@ -386,6 +411,115 @@ export default {
         }
       }
     )
+  },
+
+  finishManageResult(item, action, st) {
+    this.stopBridgePoll()
+    this.awaitingResult = false
+    this.busyId = ''
+    this.busyAction = 'install'
+    const rebootReq = Boolean((st && st.reboot_required) || (st && st.last_rc === 8))
+    if (st && st.last_ok) {
+      if (action === 'remove') {
+        const nextInstalled = Object.assign({}, this.installedMap)
+        if (!rebootReq || !(st.installed && st.installed[item.id])) {
+          delete nextInstalled[item.id]
+        }
+        this.installedMap = nextInstalled
+        saveInstalledCache(nextInstalled)
+        this.refreshInstalledFlags()
+        this.statusMsg = rebootReq
+          ? `${item.title} 已标记卸载，常驻模块重启手表后彻底生效`
+          : `${item.title} 已卸载并清理资源`
+      } else {
+        this.statusMsg = rebootReq
+          ? `${item.title} 已禁用，常驻模块重启手表后生效`
+          : `${item.title} 已禁用`
+      }
+      try {
+        vibrator.vibrate({ mode: 'short' })
+      } catch (e) {}
+    } else {
+      const label = action === 'remove' ? '卸载' : '禁用'
+      this.statusMsg = `${item.title} ${label}失败: ${(st && st.last_msg) || 'err'} (${st ? st.last_rc : '?'})`
+    }
+  },
+
+  waitForManageResult(item, action) {
+    this.awaitingResult = true
+    this.busyAction = action
+    this.stopBridgePoll()
+    if (!this.pageVisible) return
+    const expectedOk = action === 'remove'
+      ? ['removed', 'removed_reboot']
+      : ['disabled', 'disabled_reboot']
+    const expectedErr = action === 'remove' ? 'cpc_remove_err' : 'cpc_disable_err'
+    let tries = 0
+    const timer = setInterval(() => {
+      tries += 1
+      readStoreStatus((st) => {
+        if (!this.pageVisible || timer !== this.pollTimer) return
+        this.applyStatus(st)
+        const msg = st && st.last_msg
+        if (st && st.last_id === item.id &&
+            (expectedOk.indexOf(msg) >= 0 || msg === expectedErr || msg === 'invalid_cmd')) {
+          this.finishManageResult(item, action, st)
+          return
+        }
+        if (tries >= 10) {
+          this.stopBridgePoll()
+          this.awaitingResult = false
+          this.busyId = ''
+          this.busyAction = 'install'
+          this.statusMsg = `${item.title} 指令已发送（等待桥接器处理）`
+        }
+      })
+    }, 1000)
+    this.pollTimer = timer
+  },
+
+  disableModule(item) {
+    if (!item || this.busyId || !this.bridgeOnline) return
+    this.stopBridgePoll()
+    this.busyId = item.id
+    this.busyAction = 'disable'
+    this.statusMsg = `${item.title}: 正在禁用...`
+    sendDisableModule(item.id, (ok, err) => {
+      if (!ok) {
+        this.busyId = ''
+        this.busyAction = 'install'
+        this.statusMsg = `${item.title} 禁用指令写入失败: ${err || '未知错误'}`
+        return
+      }
+      this.waitForManageResult(item, 'disable')
+    })
+  },
+
+  removeModule(item) {
+    if (!item || this.busyId || !this.bridgeOnline) return
+    if (this.confirmRemoveId !== item.id) {
+      if (this.confirmTimer) clearTimeout(this.confirmTimer)
+      this.confirmRemoveId = item.id
+      this.statusMsg = `再点一次“确认卸载”移除 ${item.title}（常驻模块需重启后生效）`
+      this.confirmTimer = setTimeout(() => {
+        this.confirmTimer = null
+        if (this.confirmRemoveId === item.id) this.confirmRemoveId = ''
+      }, 5000)
+      return
+    }
+    this.stopBridgePoll()
+    this.busyId = item.id
+    this.busyAction = 'remove'
+    this.statusMsg = `${item.title}: 正在卸载...`
+    sendRemoveModule(item.id, (ok, err) => {
+      if (!ok) {
+        this.busyId = ''
+        this.busyAction = 'install'
+        this.statusMsg = `${item.title} 卸载指令写入失败: ${err || '未知错误'}`
+        return
+      }
+      this.waitForManageResult(item, 'remove')
+    })
   },
 
   onHide() {
@@ -659,6 +793,42 @@ export default {
   font-size: 24px;
   font-weight: bold;
   color: #ffffff;
+}
+
+.sub-act-row {
+  width: 348px;
+  flex-direction: row;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+
+.sub-btn {
+  width: 168px;
+  height: 46px;
+  border-radius: 23px;
+  justify-content: center;
+  align-items: center;
+}
+
+.sub-btn-disable {
+  background-color: #374151;
+}
+
+.sub-btn-danger {
+  background-color: #7f1d1d;
+}
+
+.sub-btn-danger-arm {
+  background-color: #dc2626;
+}
+
+.sub-btn-busy {
+  background-color: #1f2937;
+}
+
+.sub-btn-txt {
+  font-size: 20px;
+  color: #f9fafb;
 }
 
 .footer {
