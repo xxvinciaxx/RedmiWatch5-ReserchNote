@@ -39,6 +39,16 @@ HEALTH_CONNECT_SCHEMA_VERSION = "androidx.health.connect.export.v1"
 SOURCE_DEVICE_NAME = "REDMI Watch 5 eSIM (o65m)"
 SOURCE_FIRMWARE_VERSION = "3.110.078"
 HEALTH_CONNECT_PACKAGE = "com.hrv.o65m"
+SLEEP_H4_SNAPSHOT_FILENAME = "sleep_hrv_v6_snapshot.jsonl"
+SLEEP_H4_ANIMAL_NAMES: dict[int, str] = {
+    0: "none",
+    1: "koala",
+    2: "sheep",
+    3: "penguin",
+    4: "shark",
+    5: "bear",
+    6: "owl",
+}
 
 SUPPORTED_FORMATS: dict[str, dict[str, str]] = {
     "csv": {
@@ -131,8 +141,142 @@ def _normalize_ts_ms(raw_ts) -> int | None:
     return val
 
 
+def _format_yyyymmdd(raw_date) -> tuple[int | None, str | None]:
+    date_int = _dash._to_int(raw_date)
+    if date_int is None or date_int < 20200101 or date_int > 20991231:
+        return None, None
+    s = f"{date_int:08d}"
+    try:
+        datetime.strptime(s, "%Y%m%d")
+    except ValueError:
+        return None, None
+    return date_int, f"{s[:4]}-{s[4:6]}-{s[6:8]}"
+
+
+def _is_sleep_v6_record(obj: dict) -> bool:
+    """Return True if JSON object matches sleep_h4 v2.1.0 V6 snapshot format."""
+    if _dash._to_int(obj.get("v")) != 6:
+        return False
+    return any(k in obj for k in ("date", "dur", "start", "end", "deep", "light", "rem", "awake", "hrv_n"))
+
+
+def _parse_sleep_v6_obj(obj: dict, tz: timezone) -> dict | None:
+    """Convert a `sleep_h4_format_export_jsonl()` V6 snapshot object into export/dashboard schema."""
+    date_int, date_str = _format_yyyymmdd(obj.get("date"))
+    start_ts_ms = _normalize_ts_ms(obj.get("start"))
+    end_ts_ms = _normalize_ts_ms(obj.get("end"))
+
+    # Choose canonical timestamp: prefer sleep end (wake-up time), then start, then date
+    ts_ms = end_ts_ms or start_ts_ms
+    if not ts_ms and date_str:
+        dt_fallback = datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=tz)
+        ts_ms = int(dt_fallback.timestamp() * 1000)
+    if not ts_ms:
+        return None
+
+    dt = _dt_from_ms(ts_ms, tz)
+    if not date_str:
+        date_str = dt.strftime("%Y-%m-%d")
+        date_int = int(dt.strftime("%Y%m%d"))
+
+    dur_min = _dash._to_int(obj.get("dur"))
+    eff_pct = _dash._to_int(obj.get("eff"))
+    deep_min = _dash._to_int(obj.get("deep"))
+    light_min = _dash._to_int(obj.get("light"))
+    rem_min = _dash._to_int(obj.get("rem"))
+    awake_min = _dash._to_int(obj.get("awake"))
+    wake_count = _dash._to_int(obj.get("wk"))
+    animal_code = _dash._to_int(obj.get("animal"))
+    if animal_code is None:
+        animal_code = 0
+
+    hrv_n = _dash._to_int(obj.get("hrv_n"))
+    if hrv_n is None or hrv_n < 0:
+        hrv_n = 0
+    hrv_rmssd = _dash._to_float(obj.get("hrv_rmssd"))
+    hrv_sdnn = _dash._to_float(obj.get("hrv_sdnn"))
+    hrv_bpm = _dash._to_float(obj.get("hrv_bpm"))
+    hrv_score = _dash._to_int(obj.get("hrv_score"))
+    hrv_fb_raw = _dash._to_int(obj.get("hrv_fb"))
+    hrv_fb = bool(hrv_fb_raw) if hrv_fb_raw is not None else False
+
+    has_night_hrv = hrv_n > 0 and hrv_rmssd is not None and hrv_rmssd > 0
+    rmssd_out = hrv_rmssd if has_night_hrv else None
+    sdnn_out = hrv_sdnn if (has_night_hrv and hrv_sdnn is not None and hrv_sdnn > 0) else None
+    bpm_out = hrv_bpm if (has_night_hrv and hrv_bpm is not None and hrv_bpm > 0) else None
+
+    rec = {
+        "ts": ts_ms,
+        "datetimeLocal": dt.strftime("%Y-%m-%d %H:%M:%S"),
+        "date": date_str,
+        "hour": dt.hour,
+        "mode": "auto",
+        "sleepState": "sleep",
+        "rmssd": rmssd_out,
+        "sdnn": sdnn_out,
+        "pnn50": None,
+        "bpm": bpm_out,
+        "validBeats": None,
+        "hz": None,
+        "rrCount": None,
+        "ppgSamples": None,
+        "hasRaw": False,
+        "source": "sleep_h4_v6",
+        "sleepSummary": {
+            "schemaVersion": 6,
+            "date": date_str,
+            "dateYyyymmdd": date_int,
+            "durationMin": dur_min if dur_min is not None else 0,
+            "startTs": start_ts_ms,
+            "endTs": end_ts_ms,
+            "efficiencyPct": eff_pct if eff_pct is not None else 0,
+            "wakeCount": wake_count if wake_count is not None else 0,
+            "animalCode": animal_code,
+            "animal": SLEEP_H4_ANIMAL_NAMES.get(animal_code, "none"),
+            "stages": {
+                "deepMin": deep_min if deep_min is not None else 0,
+                "lightMin": light_min if light_min is not None else 0,
+                "remMin": rem_min if rem_min is not None else 0,
+                "awakeMin": awake_min if awake_min is not None else 0,
+            },
+            "nocturnalHrv": {
+                "hasNight": has_night_hrv,
+                "sampleCount": hrv_n,
+                "avgRmssd": rmssd_out,
+                "avgSdnn": sdnn_out,
+                "avgBpm": bpm_out,
+                "recoveryScore": hrv_score if has_night_hrv else None,
+                "usedFallbackCluster": hrv_fb if has_night_hrv else False,
+            },
+        },
+    }
+    rec["isClean"] = _dash._is_clean_record(rec)
+    return rec
+
+
+def parse_sleep_v6_jsonl(path: str, tz: timezone | None = None) -> list[dict]:
+    """Parse watch-side `/data/canopus/m.sleep_h4/sleep_hrv_v6_snapshot.jsonl`."""
+    use_tz = tz or _parse_tz_offset(None)
+    records: list[dict] = []
+    with open(path, "r", encoding="utf-8-sig") as f:
+        for line in f:
+            line = line.strip()
+            if not line or not line.startswith("{"):
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict) or not _is_sleep_v6_record(obj):
+                continue
+            rec = _parse_sleep_v6_obj(obj, use_tz)
+            if rec is not None:
+                records.append(rec)
+    return records
+
+
 def parse_hrv_jsonl(path: str, tz: timezone | None = None) -> list[dict]:
-    """Parse watch-side `/data/quickapp/files/com.hrv.o65m/hrv_history.jsonl`."""
+    """Parse watch-side `hrv_history.jsonl` and `sleep_hrv_v6_snapshot.jsonl`."""
     use_tz = tz or _parse_tz_offset(None)
     records: list[dict] = []
     with open(path, "r", encoding="utf-8-sig") as f:
@@ -145,6 +289,11 @@ def parse_hrv_jsonl(path: str, tz: timezone | None = None) -> list[dict]:
             except json.JSONDecodeError:
                 continue
             if not isinstance(obj, dict):
+                continue
+            if _is_sleep_v6_record(obj):
+                rec_v6 = _parse_sleep_v6_obj(obj, use_tz)
+                if rec_v6 is not None:
+                    records.append(rec_v6)
                 continue
             ts_ms = _normalize_ts_ms(obj.get("ts") or obj.get("timestamp_ms"))
             if not ts_ms:
@@ -210,6 +359,10 @@ def _parse_single_json_file(path: str, tz: timezone | None = None) -> list[dict]
                 "ppgSamples": _dash._to_int(item.get("ppgSamples")),
                 "hasRaw": bool(item.get("hasRaw", False)),
             }
+            if item.get("source"):
+                rec["source"] = item["source"]
+            if isinstance(item.get("sleepSummary"), dict):
+                rec["sleepSummary"] = item["sleepSummary"]
             rec["isClean"] = _dash._is_clean_record(rec)
             out.append(rec)
         return out
@@ -399,6 +552,9 @@ def export_standard_json(
         "nights": analytics["nights"],
         "records": enriched_records,
     }
+    sleep_snapshots = [r["sleepSummary"] for r in recs if isinstance(r.get("sleepSummary"), dict)]
+    if sleep_snapshots:
+        payload["sleepSnapshots"] = sleep_snapshots
     return (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 

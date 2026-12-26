@@ -329,6 +329,154 @@ class TestHrvOpenExport(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_parse_sleep_h4_v6_jsonl_exact_format(self) -> None:
+        """Exact byte format emitted by sleep_h4_format_export_jsonl() in sleep_parser.h."""
+        start_sec = _ts_ms(2026, 4, 14, 23, 15) // 1000
+        end_sec = _ts_ms(2026, 4, 15, 7, 5) // 1000
+        # Exact C formatter output (no spaces, key order matches sleep_parser.h lines 901-939)
+        line_with_hrv = (
+            f'{{"v":6,"date":20260415,"dur":455,"start":{start_sec},"end":{end_sec},'
+            f'"eff":96,"deep":95,"light":265,"rem":95,"awake":15,"wk":2,"animal":1,'
+            f'"hrv_rmssd":62,"hrv_sdnn":74,"hrv_bpm":53,"hrv_n":14,"hrv_score":80,"hrv_fb":0}}\n'
+        )
+        start2 = _ts_ms(2026, 4, 16, 0, 10) // 1000
+        end2 = _ts_ms(2026, 4, 16, 6, 40) // 1000
+        line_no_hrv = (
+            f'{{"v":6,"date":20260416,"dur":370,"start":{start2},"end":{end2},'
+            f'"eff":94,"deep":70,"light":220,"rem":80,"awake":20,"wk":3,"animal":2,"hrv_n":0}}\n'
+        )
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, hrv_open_export.SLEEP_H4_SNAPSHOT_FILENAME)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(line_with_hrv + line_no_hrv)
+
+            recs = hrv_open_export.load_records_from_path(p, tz_offset="+08:00")
+            self.assertEqual(len(recs), 2)
+
+            r0 = recs[0]
+            self.assertEqual(r0["ts"], end_sec * 1000)
+            self.assertEqual(r0["source"], "sleep_h4_v6")
+            self.assertEqual(r0["mode"], "auto")
+            self.assertEqual(r0["sleepState"], "sleep")
+            self.assertEqual(r0["rmssd"], 62.0)
+            self.assertEqual(r0["sdnn"], 74.0)
+            self.assertEqual(r0["bpm"], 53.0)
+            self.assertTrue(r0["isClean"])
+
+            s0 = r0["sleepSummary"]
+            self.assertEqual(s0["schemaVersion"], 6)
+            self.assertEqual(s0["date"], "2026-04-15")
+            self.assertEqual(s0["dateYyyymmdd"], 20260415)
+            self.assertEqual(s0["durationMin"], 455)
+            self.assertEqual(s0["efficiencyPct"], 96)
+            self.assertEqual(s0["wakeCount"], 2)
+            self.assertEqual(s0["animalCode"], 1)
+            self.assertEqual(s0["animal"], "koala")
+            self.assertEqual(s0["stages"], {
+                "deepMin": 95, "lightMin": 265, "remMin": 95, "awakeMin": 15,
+            })
+            self.assertEqual(s0["nocturnalHrv"], {
+                "hasNight": True,
+                "sampleCount": 14,
+                "avgRmssd": 62.0,
+                "avgSdnn": 74.0,
+                "avgBpm": 53.0,
+                "recoveryScore": 80,
+                "usedFallbackCluster": False,
+            })
+
+            r1 = recs[1]
+            self.assertEqual(r1["ts"], end2 * 1000)
+            self.assertIsNone(r1["rmssd"])
+            self.assertIsNone(r1["bpm"])
+            self.assertFalse(r1["isClean"])
+            self.assertEqual(r1["sleepSummary"]["animal"], "sheep")
+            self.assertFalse(r1["sleepSummary"]["nocturnalHrv"]["hasNight"])
+            self.assertEqual(r1["sleepSummary"]["nocturnalHrv"]["sampleCount"], 0)
+
+    def test_sleep_v6_malformed_and_partial_lines(self) -> None:
+        start_sec = _ts_ms(2026, 4, 17, 23, 0) // 1000
+        end_sec = _ts_ms(2026, 4, 18, 6, 30) // 1000
+        good_line = (
+            f'{{"v":6,"date":20260418,"dur":430,"start":{start_sec},"end":{end_sec},'
+            f'"eff":95,"deep":85,"light":255,"rem":90,"awake":20,"wk":1,"animal":3,'
+            f'"hrv_rmssd":55,"hrv_sdnn":65,"hrv_bpm":56,"hrv_n":10,"hrv_score":75,"hrv_fb":1}}'
+        )
+        lines = [
+            "",
+            "   ",
+            "{truncated",
+            '{"v":6,"date":20260418,"dur":400',
+            "[]",
+            '"just a string"',
+            '{"v":5,"date":20260418,"dur":400}',
+            '{"v":6,"date":99999999,"dur":0,"start":0,"end":0,"hrv_n":0}',
+            good_line,
+            '{"v":6,"date":20260419,"dur":300,"hrv_n":0}',  # valid date-only fallback
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, hrv_open_export.SLEEP_H4_SNAPSHOT_FILENAME)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+
+            v6_recs = hrv_open_export.parse_sleep_v6_jsonl(p, tz=TZ_CST)
+            self.assertEqual(len(v6_recs), 2)
+            self.assertEqual(v6_recs[0]["sleepSummary"]["animal"], "penguin")
+            self.assertTrue(v6_recs[0]["sleepSummary"]["nocturnalHrv"]["usedFallbackCluster"])
+            self.assertEqual(v6_recs[1]["date"], "2026-04-19")
+            self.assertEqual(v6_recs[1]["sleepSummary"]["durationMin"], 300)
+
+            all_recs = hrv_open_export.load_records_from_path(p, tz_offset="+08:00")
+            self.assertEqual(len(all_recs), 2)
+
+    def test_sleep_v6_mixed_directory_and_exports(self) -> None:
+        s_start = _ts_ms(2026, 4, 19, 23, 0) // 1000
+        s_end = _ts_ms(2026, 4, 20, 6, 45) // 1000
+        legacy_ts = _ts_ms(2026, 4, 20, 9, 0) // 1000
+        with tempfile.TemporaryDirectory() as td:
+            snap_path = os.path.join(td, hrv_open_export.SLEEP_H4_SNAPSHOT_FILENAME)
+            hist_path = os.path.join(td, "hrv_history.jsonl")
+            with open(snap_path, "w", encoding="utf-8") as f:
+                f.write(
+                    f'{{"v":6,"date":20260420,"dur":450,"start":{s_start},"end":{s_end},'
+                    f'"eff":97,"deep":100,"light":250,"rem":100,"awake":15,"wk":1,"animal":1,'
+                    f'"hrv_rmssd":68,"hrv_sdnn":80,"hrv_bpm":52,"hrv_n":16,"hrv_score":85,"hrv_fb":0}}\n'
+                )
+            with open(hist_path, "w", encoding="utf-8") as f:
+                f.write(json.dumps({
+                    "ts": legacy_ts, "rmssd": 48.0, "sdnn": 55.0, "bpm": 64.0, "beats": 46, "slp": 0, "man": 1,
+                }) + "\n")
+
+            recs = hrv_open_export.load_records_from_path(td, tz_offset="+08:00")
+            self.assertEqual(len(recs), 2)
+
+            # Standard JSON preserves sleepSnapshots + round-trips cleanly
+            json_bytes, _, _ = hrv_open_export.render_export(recs, "json", tz_offset="+08:00")
+            exported = json.loads(json_bytes.decode("utf-8"))
+            self.assertIn("sleepSnapshots", exported)
+            self.assertEqual(len(exported["sleepSnapshots"]), 1)
+            self.assertEqual(exported["sleepSnapshots"][0]["stages"]["deepMin"], 100)
+
+            rt_path = os.path.join(td, "exported.json")
+            with open(rt_path, "wb") as f:
+                f.write(json_bytes)
+            rt_recs = hrv_open_export.load_records_from_path(rt_path, tz_offset="+08:00")
+            self.assertEqual(len(rt_recs), 2)
+            self.assertEqual(rt_recs[0]["sleepSummary"]["nocturnalHrv"]["avgRmssd"], 68.0)
+
+            # Legacy-only export omits sleepSnapshots for backwards compatibility
+            legacy_json, _, _ = hrv_open_export.render_export(_sample_records(), "json", tz_offset="+08:00")
+            self.assertNotIn("sleepSnapshots", json.loads(legacy_json.decode("utf-8")))
+
+            # Downstream formats work seamlessly
+            iv_bytes, _, _ = hrv_open_export.render_export(recs, "intervals", tz_offset="+08:00")
+            self.assertIn("2026-04-20,68.0,80.0,52,", iv_bytes.decode("utf-8"))
+            ah_bytes, _, _ = hrv_open_export.render_export(recs, "apple_health", tz_offset="+08:00")
+            ET.fromstring(ah_bytes)
+            hc_bytes, _, _ = hrv_open_export.render_export(recs, "health_connect", tz_offset="+08:00")
+            hc_obj = json.loads(hc_bytes.decode("utf-8"))
+            self.assertEqual(len(hc_obj["heartRateVariabilityRmssdRecords"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

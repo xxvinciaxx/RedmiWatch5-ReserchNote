@@ -1143,8 +1143,8 @@ def build_site(repo_root: Path, out_dir: Path, github_repo: str, version: str | 
           <h2>普通用户指南</h2>
           <p>零底层术语，按步骤选对稳定固件、装好模块商店，并了解安全模式自救方案。</p>
           <ul>
-            <li>30 秒选固件（日常稳妥版 vs 极客版 vs HRV 版）</li>
-            <li>Canopus Store 模块商店与 H4 风格健康插件</li>
+            <li>30 秒选固件（公开主力版 <code>os4</code> vs 极客满血版 <code>os4_private</code>）</li>
+            <li>Canopus Store 禁用/卸载与 H4 健康三件套（睡眠/压力/呼吸）</li>
             <li>录音机高速导出（手机 Termux 零依赖直收）</li>
             <li>防变砖安全模式与单组件紧急开关</li>
           </ul>
@@ -1157,9 +1157,9 @@ def build_site(repo_root: Path, out_dir: Path, github_repo: str, version: str | 
           <h2>开发者文档</h2>
           <p>深入 o65m 硬件与 NuttX 约束、固件字节补丁、WAMR 调试桥与 Canopus ABI 2 模块开发。</p>
           <ul>
-            <li>AP / Sensor / ROMFS 补丁地址与打包引擎</li>
-            <li>Canopus ABI 2 原生模块开发与流式资源落盘</li>
-            <li>WAMR 691 符号引擎、调试桥与 NuttX 排雷禁忌</li>
+            <li>AP / Sensor / ROMFS 补丁地址与 MPU 深睡审计</li>
+            <li>Canopus ABI 2 原生模块与 MASS 离线打包/安装</li>
+            <li>RFCOMM SPP 控制台探测与 q65/grasslte 资源移植</li>
             <li>全套逆向分析与排障档案索引</li>
           </ul>
         </div>

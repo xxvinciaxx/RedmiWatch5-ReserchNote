@@ -18,6 +18,7 @@ import {
   verifyModulePayload,
   formatFetchError,
   buildInstallCommand,
+  buildMassInstallCommand,
   buildDisableCommand,
   buildRemoveCommand,
 } from './store_core.js'
@@ -129,6 +130,17 @@ export function sendRemoveModule(id, cb) {
     cmd = buildRemoveCommand(id)
   } catch (e) {
     if (cb) cb(false, e && e.message ? e.message : 'invalid_id')
+    return
+  }
+  writeTextOverwrite(INSTALL_CMD_URI, cmd, cb)
+}
+
+export function sendMassInstall(filename, cb) {
+  let cmd = ''
+  try {
+    cmd = buildMassInstallCommand(filename)
+  } catch (e) {
+    if (cb) cb(false, e && e.message ? e.message : 'invalid_filename')
     return
   }
   writeTextOverwrite(INSTALL_CMD_URI, cmd, cb)

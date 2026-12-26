@@ -248,3 +248,63 @@ export function buildRemoveCommand(id) {
   }
   return `remove ${clean}\n`
 }
+
+const SAFE_MASS_FILENAME_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,94}$/
+
+export function isSafeMassFilename(filename) {
+  const clean = String(filename || '')
+  if (!SAFE_MASS_FILENAME_RE.test(clean)) return false
+  if (clean.indexOf('..') >= 0) return false
+  if (clean.endsWith('.part') || clean.endsWith('.tmp')) return false
+  return true
+}
+
+export function buildMassInstallCommand(filename) {
+  const clean = String(filename || '').trim()
+  if (!isSafeMassFilename(clean)) {
+    throw new Error(`Invalid mass bundle filename: ${clean}`)
+  }
+  return `mass_install ${clean}\n`
+}
+
+const BRIDGE_STATUS_MESSAGES = {
+  mass_installed: '离线包已安装并激活',
+  mass_unpack_failed: '离线包校验或解包失败，请检查文件完整性',
+  mass_stage_failed: '离线包写入暂存区失败，请检查存储空间',
+  installed: '已安装并激活',
+  installed_reboot: '已更新，重启手表后生效',
+  disabled: '已禁用',
+  disabled_reboot: '已禁用，常驻模块重启手表后生效',
+  removed: '已卸载并清理资源',
+  removed_reboot: '已标记卸载，常驻模块重启手表后生效',
+  invalid_cmd: '指令无效或文件名不合规',
+  cpc_install_err: '模块安装失败',
+  cpc_enable_err: '模块启用失败',
+  cpc_activate_err: '模块激活失败',
+  cpc_disable_err: '模块禁用失败',
+  cpc_remove_err: '模块卸载失败',
+  conflict_remove_err: '冲突模块清理失败',
+  probed: '已同步本机模块状态',
+}
+
+export function describeBridgeResult(statusObj) {
+  if (!statusObj || typeof statusObj !== 'object') return ''
+  const rc = Number(statusObj.last_rc)
+  if (rc === -28) {
+    return '上次加载崩溃已自动隔离停用，请更新或卸载该模块'
+  }
+  const msg = String(statusObj.last_msg || '').trim()
+  if (msg && Object.prototype.hasOwnProperty.call(BRIDGE_STATUS_MESSAGES, msg)) {
+    return BRIDGE_STATUS_MESSAGES[msg]
+  }
+  if (statusObj.last_ok) {
+    return statusObj.reboot_required || rc === 8
+      ? '操作完成，重启手表后生效'
+      : '操作成功'
+  }
+  if (statusObj.last_ok === false || msg) {
+    return '操作失败，请重试'
+  }
+  return ''
+}
+

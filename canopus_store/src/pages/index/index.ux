@@ -81,7 +81,11 @@
 <script>
 import router from '@system.router'
 import vibrator from '@system.vibrator'
-import { formatBytes } from '../../common/store_core.js'
+import {
+  formatBytes,
+  isSafeMassFilename,
+  describeBridgeResult,
+} from '../../common/store_core.js'
 import { o65mCore } from '../../common/o65m_core_sdk.js'
 import {
   loadPrefs,
@@ -90,6 +94,7 @@ import {
   sendProbeInstalled,
   sendDisableModule,
   sendRemoveModule,
+  sendMassInstall,
   readStoreStatus,
   readCachedManifest,
   fetchManifestWithFallback,
@@ -209,6 +214,10 @@ export default {
         this.installedMap = Object.assign({}, prev, st.installed)
         saveInstalledCache(this.installedMap)
       }
+    }
+    if (!this.busyId && !this.statusMsg && Number(st.last_rc) === -28) {
+      const target = st.last_id ? `${st.last_id}: ` : ''
+      this.statusMsg = `${target}${describeBridgeResult(st)}`
     }
   },
 
@@ -338,11 +347,12 @@ export default {
         secondaryUri: 'pages/settings'
       })
     } else {
-      this.statusMsg = `${item.title} 安装失败: ${st.last_msg || 'err'} (${st.last_rc})`
+      const reason = describeBridgeResult(st) || '安装失败，请重试'
+      this.statusMsg = `${item.title} 安装失败: ${reason}`
       o65mCore.showIsland({
         id: `store_${item.id}`,
         title: `${item.title} 安装失败`,
-        body: `${st.last_msg || 'err'} (${st.last_rc})`,
+        body: reason,
         accentRgb: 0xFB7185,
         durationMs: 5200,
         action: { uri: 'pages/index' }
@@ -428,20 +438,17 @@ export default {
         this.installedMap = nextInstalled
         saveInstalledCache(nextInstalled)
         this.refreshInstalledFlags()
-        this.statusMsg = rebootReq
-          ? `${item.title} 已标记卸载，常驻模块重启手表后彻底生效`
-          : `${item.title} 已卸载并清理资源`
+        this.statusMsg = `${item.title} ${describeBridgeResult(st) || (rebootReq ? '已标记卸载，常驻模块重启手表后生效' : '已卸载并清理资源')}`
       } else {
-        this.statusMsg = rebootReq
-          ? `${item.title} 已禁用，常驻模块重启手表后生效`
-          : `${item.title} 已禁用`
+        this.statusMsg = `${item.title} ${describeBridgeResult(st) || (rebootReq ? '已禁用，常驻模块重启手表后生效' : '已禁用')}`
       }
       try {
         vibrator.vibrate({ mode: 'short' })
       } catch (e) {}
     } else {
       const label = action === 'remove' ? '卸载' : '禁用'
-      this.statusMsg = `${item.title} ${label}失败: ${(st && st.last_msg) || 'err'} (${st ? st.last_rc : '?'})`
+      const reason = describeBridgeResult(st) || '操作失败，请重试'
+      this.statusMsg = `${item.title} ${label}失败: ${reason}`
     }
   },
 
@@ -519,6 +526,82 @@ export default {
         return
       }
       this.waitForManageResult(item, 'remove')
+    })
+  },
+
+  waitForMassResult(filename) {
+    this.awaitingResult = true
+    this.busyAction = 'mass_install'
+    this.stopBridgePoll()
+    if (!this.pageVisible) return
+    const terminalMsgs = [
+      'mass_installed',
+      'mass_unpack_failed',
+      'mass_stage_failed',
+      'installed',
+      'installed_reboot',
+      'invalid_cmd',
+      'cpc_install_err',
+      'cpc_enable_err',
+      'cpc_activate_err',
+      'conflict_remove_err',
+    ]
+    let tries = 0
+    const timer = setInterval(() => {
+      tries += 1
+      readStoreStatus((st) => {
+        if (!this.pageVisible || timer !== this.pollTimer) return
+        this.applyStatus(st)
+        const msg = st && st.last_msg
+        if (st && (Number(st.last_rc) === -28 || terminalMsgs.indexOf(msg) >= 0)) {
+          this.stopBridgePoll()
+          this.awaitingResult = false
+          this.busyId = ''
+          this.busyAction = 'install'
+          const summary = describeBridgeResult(st) || (st.last_ok ? '离线包已安装' : '离线包安装失败')
+          this.statusMsg = st.last_id ? `${st.last_id}: ${summary}` : summary
+          if (st.last_ok) {
+            try {
+              vibrator.vibrate({ mode: 'short' })
+            } catch (e) {}
+            this.refreshInstalledFlags()
+          }
+          return
+        }
+        if (tries >= 10) {
+          this.stopBridgePoll()
+          this.awaitingResult = false
+          this.busyId = ''
+          this.busyAction = 'install'
+          this.statusMsg = `${filename} 离线安装指令已发送（等待桥接器处理）`
+        }
+      })
+    }, 1000)
+    this.pollTimer = timer
+  },
+
+  installFromMass(filename) {
+    if (this.busyId || !this.bridgeOnline) {
+      this.statusMsg = !this.bridgeOnline ? '桥接未运行，无法从 MASS 离线包安装' : ''
+      return
+    }
+    const clean = String(filename || '').trim()
+    if (!isSafeMassFilename(clean)) {
+      this.statusMsg = '离线包文件名不合规，已拒绝安装'
+      return
+    }
+    this.stopBridgePoll()
+    this.busyId = `mass:${clean}`
+    this.busyAction = 'mass_install'
+    this.statusMsg = `正在从 MASS 安装 ${clean}...`
+    sendMassInstall(clean, (ok, err) => {
+      if (!ok) {
+        this.busyId = ''
+        this.busyAction = 'install'
+        this.statusMsg = `离线安装指令写入失败: ${err || '未知错误'}`
+        return
+      }
+      this.waitForMassResult(clean)
     })
   },
 

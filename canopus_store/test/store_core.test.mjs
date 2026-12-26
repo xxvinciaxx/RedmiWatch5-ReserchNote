@@ -15,6 +15,9 @@ import {
   isSafeCommandId,
   buildDisableCommand,
   buildRemoveCommand,
+  isSafeMassFilename,
+  buildMassInstallCommand,
+  describeBridgeResult,
 } from '../src/common/store_core.js'
 
 test('sha256Hex matches FIPS 180-4 test vectors', () => {
@@ -172,3 +175,76 @@ test('disable and remove command builders enforce safe module IDs', () => {
   assert.throws(() => buildRemoveCommand('foo;rm'))
   assert.throws(() => buildRemoveCommand('BAD_CASE'))
 })
+
+test('isSafeMassFilename and buildMassInstallCommand match bridge rules', () => {
+  assert.equal(isSafeMassFilename('o65m_core-1.2.0.tar'), true)
+  assert.equal(isSafeMassFilename('bundle_A1.mass'), true)
+  assert.equal(isSafeMassFilename('a'.repeat(95)), true)
+
+  assert.equal(isSafeMassFilename(''), false)
+  assert.equal(isSafeMassFilename('a'.repeat(96)), false)
+  assert.equal(isSafeMassFilename('.hidden'), false)
+  assert.equal(isSafeMassFilename('-flag'), false)
+  assert.equal(isSafeMassFilename('dir/bundle.tar'), false)
+  assert.equal(isSafeMassFilename('dir\\bundle.tar'), false)
+  assert.equal(isSafeMassFilename('a..b.tar'), false)
+  assert.equal(isSafeMassFilename('../evil.tar'), false)
+  assert.equal(isSafeMassFilename('bundle.tar.part'), false)
+  assert.equal(isSafeMassFilename('bundle.tar.tmp'), false)
+  assert.equal(isSafeMassFilename('bad space.tar'), false)
+  assert.equal(isSafeMassFilename('bad;cmd'), false)
+
+  assert.equal(buildMassInstallCommand('o65m_core-1.2.0.tar'), 'mass_install o65m_core-1.2.0.tar\n')
+  assert.equal(buildMassInstallCommand('  demo.tar  '), 'mass_install demo.tar\n')
+
+  assert.throws(() => buildMassInstallCommand('../evil.tar'))
+  assert.throws(() => buildMassInstallCommand('demo.tar.part'))
+  assert.throws(() => buildMassInstallCommand('demo.tar.tmp'))
+  assert.throws(() => buildMassInstallCommand('a'.repeat(96)))
+})
+
+test('describeBridgeResult translates crash quarantine (-28) and bridge statuses cleanly', () => {
+  assert.equal(
+    describeBridgeResult({ last_ok: false, last_rc: -28, last_msg: 'cpc_activate_err' }),
+    '上次加载崩溃已自动隔离停用，请更新或卸载该模块'
+  )
+  assert.equal(
+    describeBridgeResult({ last_ok: false, last_rc: '-28', last_msg: '' }),
+    '上次加载崩溃已自动隔离停用，请更新或卸载该模块'
+  )
+  assert.equal(
+    describeBridgeResult({ last_ok: false, last_rc: -17, last_msg: 'mass_unpack_failed' }),
+    '离线包校验或解包失败，请检查文件完整性'
+  )
+  assert.equal(
+    describeBridgeResult({ last_ok: true, last_rc: 5, last_msg: 'mass_installed' }),
+    '离线包已安装并激活'
+  )
+  assert.equal(
+    describeBridgeResult({ last_ok: false, last_rc: -33, last_msg: 'mass_stage_failed' }),
+    '离线包写入暂存区失败，请检查存储空间'
+  )
+  assert.equal(
+    describeBridgeResult({ last_ok: true, last_rc: 8, last_msg: 'disabled_reboot' }),
+    '已禁用，常驻模块重启手表后生效'
+  )
+  assert.equal(
+    describeBridgeResult({ last_ok: true, last_rc: 8, last_msg: 'removed_reboot' }),
+    '已标记卸载，常驻模块重启手表后生效'
+  )
+  assert.equal(
+    describeBridgeResult({ last_ok: false, last_rc: -1, last_msg: 'invalid_cmd' }),
+    '指令无效或文件名不合规'
+  )
+  assert.equal(
+    describeBridgeResult({ last_ok: true, last_rc: 8, last_msg: 'unknown_ok' }),
+    '操作完成，重启手表后生效'
+  )
+  assert.equal(
+    describeBridgeResult({ last_ok: false, last_rc: -99, last_msg: 'unknown_err' }),
+    '操作失败，请重试'
+  )
+  assert.equal(describeBridgeResult(null), '')
+  assert.equal(describeBridgeResult({}), '')
+})
+
