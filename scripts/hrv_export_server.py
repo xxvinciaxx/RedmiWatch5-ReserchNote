@@ -167,6 +167,9 @@ def write_export_bundle(batch: dict, out_dir: str, export_id: str = "") -> dict:
         "rawSessionCount": len(raw_by_ts),
         "sessions": enriched_sessions,
     }
+    sleep_snapshots = batch.get("sleepSnapshots")
+    if isinstance(sleep_snapshots, list) and sleep_snapshots:
+        full_payload["sleepSnapshots"] = sleep_snapshots
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(full_payload, f, ensure_ascii=False, indent=2)
 
@@ -359,6 +362,8 @@ def make_handler(out_dir: str, auth_token: str = ""):
                         "history": payload.get("history") or [],
                         "rawSessions": {},
                     }
+                    if isinstance(payload.get("sleepSnapshots"), list) and payload["sleepSnapshots"]:
+                        batches[export_id]["sleepSnapshots"] = payload["sleepSnapshots"]
                 mode_label = "增量" if payload.get("incremental") else "全量"
                 print(
                     f"[+] 开始接收导出 {export_id} ({mode_label}): 历史 {len(batches[export_id]['history'])} 条, "

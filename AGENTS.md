@@ -17,7 +17,7 @@
 | ELF Loader Profile | `ELF32` / `EM_ARM` / `ET_REL` / little-endian / `.init_array` / `0` undefined symbols |
 | Canopus Repo & Branch | `xxvinciaxx/Canopus` (`feat/o65m`), env `CANOPUS_ROOT` |
 | Module Repo | `xxvinciaxx/o65m-hyperos4-hybrid` (`canopus/modules/<name>-o65m/`) |
-| Built-in Target Symbols | 105 JSONs in `$CANOPUS_ROOT/targets/redmi-watch-5-esim-3.110.078/symbols/` |
+| Built-in Target Symbols | 193 JSONs (100% Draft7 schema validated) in `$CANOPUS_ROOT/targets/redmi-watch-5-esim-3.110.078/symbols/` |
 | Extended Video/Net Symbols | 15 JSONs in `canopus/modules/video-player-o65m/symbols/` |
 | Push CLI & Env Vars | `canopus-push` using `CANOPUS_DEVICE` and `CANOPUS_AUTHKEY` (BLE L2 `0x43`) |
 
@@ -271,7 +271,7 @@ static int32_t mod_activate(const struct canopus_context_v1 *ctx) {
 | `lvx_video_set_event_cb` | `0x60AAE955` | Not in 105-symbol base pack; needs `allowed_constants` or JSON |
 | `media_graph_send_command` | `0x60D8F39D` | Required for `devsink@display flush eos` before `lvx_video_stop` |
 
-Full 105-symbol index lives in `$CANOPUS_ROOT/targets/redmi-watch-5-esim-3.110.078/symbols/` across namespaces: `ui` (54), `nuttx` (20), `ppg` (7), `l2` (4), `modlib` (3), `power` (3), `activity` (2), `app_registry` (2), `identity` (2), `uorb` (2), `launcher` (1), `notification` (1), `screen` (1), `system` (1), `vibrator` (1), `watchface` (1).
+Full 193-symbol index lives in `$CANOPUS_ROOT/targets/redmi-watch-5-esim-3.110.078/symbols/` (validated via `python3 scripts/validate_o65m_target.py` in `Canopus`) across namespaces: `ui` (54), `nuttx` (20), `ppg` (7), `l2` (4), `modlib` (3), `power` (3), `activity` (2), `app_registry` (2), `identity` (2), `uorb` (2), `launcher` (1), `notification` (1), `screen` (1), `system` (1), `vibrator` (1), `watchface` (1).
 
 ---
 
@@ -309,6 +309,14 @@ CANOPUS_WERROR=1 "$CANOPUS_BIN" build --manifest Canopus.toml
 "$CANOPUS_BIN" package --manifest Canopus.toml --output dist/<id>-<version>.canopus
 "$CANOPUS_BIN" package verify dist/<id>-<version>.canopus
 ```
+
+### 6.3 Repo-Wide Pre-Release Health Check
+
+```bash
+python3 scripts/preflight_o65m.py
+```
+
+Validates all `Canopus.toml` manifests/resources, `.github/workflows/*.yml` Node 24 compliance, all Python unit tests, and all 3 host C suites (`test_boot_init.c`, `test_store_bridge.c`, `test_ui_boost.c`). Offline MASS bundles can be packaged and staged via `scripts/pack_mass_module.py` + `scripts/push_mass_module.py`; per-module crash breadcrumbs use `/data/canopus/load.<id>.dirty` (`CANOPUS_SUP_ERR_LOAD_CRASH = -28`).
 
 **Pass Criteria**:
 - Exit code `0` on all three commands.

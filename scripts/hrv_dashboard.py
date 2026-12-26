@@ -8,6 +8,7 @@ from collections import defaultdict
 import csv
 from datetime import datetime, timedelta, tzinfo
 import glob
+import html
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
@@ -75,6 +76,7 @@ class ExportsStore:
         self._json_meta_cache: dict[str, tuple[tuple[int, int], list[tuple[int, int, dict]]]] = {}
         self._merged_sig: tuple | None = None
         self._records: list[dict] = []
+        self._sleep_snapshots: list[dict] = []
         self._raw_index: dict[int, tuple[str, int]] = {}
         self._source_files: list[str] = []
 
@@ -203,7 +205,18 @@ class ExportsStore:
             except Exception:
                 continue
 
+        sleep_by_key: dict[str, dict] = {}
         for path, sig in valid_json:
+            try:
+                with open(path, "r", encoding="utf-8-sig") as f:
+                    raw_payload = json.load(f)
+                if isinstance(raw_payload, dict) and isinstance(raw_payload.get("sleepSnapshots"), list):
+                    for snap in raw_payload["sleepSnapshots"]:
+                        if isinstance(snap, dict):
+                            key = str(snap.get("date") or snap.get("endTs") or snap.get("startTs") or len(sleep_by_key))
+                            sleep_by_key[key] = dict(snap)
+            except Exception:
+                pass
             try:
                 for ts, idx, meta in self._parse_json_meta(path, sig):
                     _merge_row(meta)
@@ -221,6 +234,10 @@ class ExportsStore:
             rec["isClean"] = _is_clean_record(rec)
 
         self._records = records
+        self._sleep_snapshots = sorted(
+            sleep_by_key.values(),
+            key=lambda s: str(s.get("date") or s.get("endTs") or s.get("startTs") or ""),
+        )
         self._raw_index = raw_idx
         self._source_files = [os.path.basename(p) for p, _ in valid_csv]
         self._merged_sig = dir_sig
@@ -229,6 +246,11 @@ class ExportsStore:
         with self._lock:
             self._refresh_locked()
             return [dict(r) for r in self._records], list(self._source_files)
+
+    def get_sleep_snapshots(self) -> list[dict]:
+        with self._lock:
+            self._refresh_locked()
+            return [dict(s) for s in self._sleep_snapshots]
 
     def get_session_detail(self, ts: int) -> dict | None:
         with self._lock:
@@ -360,7 +382,12 @@ def _clamp(val: float, lo: float, hi: float) -> float:
 
 
 def compute_analytics(
-    all_records: list[dict], time_range: str = "all", state_filter: str = "all", *, tz: tzinfo | None = None
+    all_records: list[dict],
+    time_range: str = "all",
+    state_filter: str = "all",
+    *,
+    tz: tzinfo | None = None,
+    sleep_snapshots: list[dict] | None = None,
 ) -> dict:
     clean_all = [r for r in all_records if r.get("isClean")]
     clean_sleep_all = [r for r in clean_all if r.get("sleepState") == "sleep"]
@@ -689,7 +716,7 @@ def compute_analytics(
     span_start = all_records[0]["datetimeLocal"][:16] if all_records else "--"
     span_end = all_records[-1]["datetimeLocal"][:16] if all_records else "--"
 
-    return {
+    result = {
         "meta": {
             "totalRecords": len(all_records),
             "cleanRecords": len(clean_all),
@@ -725,6 +752,487 @@ def compute_analytics(
         "daily": daily,
         "hourly": hourly,
     }
+    resolved_snapshots: list[dict] = []
+    if isinstance(sleep_snapshots, list):
+        resolved_snapshots = [dict(s) for s in sleep_snapshots if isinstance(s, dict)]
+    else:
+        resolved_snapshots = [
+            dict(r["sleepSummary"]) for r in filtered if isinstance(r.get("sleepSummary"), dict)
+        ]
+    if resolved_snapshots:
+        result["sleepSnapshots"] = sorted(
+            resolved_snapshots,
+            key=lambda s: str(s.get("date") or s.get("endTs") or s.get("startTs") or ""),
+        )
+    return result
+
+
+_SLEEP_ANIMAL_LABELS: dict[str, tuple[str, str, str]] = {
+    "koala": ("Koala", "Early / Steady Sleeper", "#34d399"),
+    "sheep": ("Sheep", "Balanced Sleeper", "#60a5fa"),
+    "penguin": ("Penguin", "Cool / Calm Sleeper", "#38bdf8"),
+    "shark": ("Shark", "Short / Alert Sleeper", "#fb7185"),
+    "bear": ("Bear", "Solar / Classic Sleeper", "#f5b041"),
+    "owl": ("Owl", "Night / Late Sleeper", "#a78bfa"),
+    "none": ("None", "Unclassified", "#8ea0b8"),
+}
+
+
+def _esc(val: object) -> str:
+    return html.escape(str(val), quote=True)
+
+
+def _format_duration_hm(minutes: object) -> str:
+    val = _to_int(minutes)
+    if val is None or val < 0:
+        return "--"
+    return f"{val // 60}h {val % 60:02d}m"
+
+
+def _normalize_sleep_snapshots(raw: object) -> list[dict]:
+    if not isinstance(raw, list):
+        return []
+    items = [s for s in raw if isinstance(s, dict)]
+    return sorted(
+        items,
+        key=lambda s: str(s.get("date") or s.get("endTs") or s.get("startTs") or ""),
+    )
+
+
+def render_sleep_snapshots_section(sleep_snapshots: list[dict] | None) -> str:
+    """Render self-contained HTML/CSS/SVG section for `sleep_h4` v2.1.0 V6 `sleepSnapshots`.
+
+    Returns an empty string when `sleep_snapshots` is missing or empty so callers
+    remain 100% backward compatible with legacy datasets.
+    """
+    snaps = _normalize_sleep_snapshots(sleep_snapshots)
+    if not snaps:
+        return ""
+
+    recent7 = snaps[-7:]
+    latest = recent7[-1]
+
+    dur_vals = [_to_int(s.get("durationMin")) or 0 for s in recent7]
+    eff_vals = [_to_int(s.get("efficiencyPct")) for s in recent7]
+    eff_clean = [v for v in eff_vals if v is not None]
+    avg_dur = round(sum(dur_vals) / len(dur_vals)) if dur_vals else 0
+    avg_eff = round(sum(eff_clean) / len(eff_clean)) if eff_clean else None
+
+    latest_date = _esc(latest.get("date") or "--")
+    latest_dur = _to_int(latest.get("durationMin")) or 0
+    latest_eff = _to_int(latest.get("efficiencyPct"))
+    latest_wakes = _to_int(latest.get("wakeCount"))
+
+    animal_raw = str(latest.get("animal") or "none").strip().lower()
+    animal_label, animal_desc, animal_color = _SLEEP_ANIMAL_LABELS.get(
+        animal_raw, (animal_raw.title() or "None", "Chronotype", "#8ea0b8")
+    )
+
+    stages = latest.get("stages") if isinstance(latest.get("stages"), dict) else {}
+    deep_min = max(0, _to_int(stages.get("deepMin")) or 0)
+    light_min = max(0, _to_int(stages.get("lightMin")) or 0)
+    rem_min = max(0, _to_int(stages.get("remMin")) or 0)
+    awake_min = max(0, _to_int(stages.get("awakeMin")) or 0)
+    stage_total = deep_min + light_min + rem_min + awake_min
+
+    def _pct(part: int) -> float:
+        return (part * 100.0 / stage_total) if stage_total > 0 else 0.0
+
+    deep_pct = _pct(deep_min)
+    light_pct = _pct(light_min)
+    rem_pct = _pct(rem_min)
+    awake_pct = _pct(awake_min)
+
+    noct = latest.get("nocturnalHrv") if isinstance(latest.get("nocturnalHrv"), dict) else {}
+    has_noct = bool(noct.get("hasNight")) and _to_float(noct.get("avgRmssd")) is not None
+    noct_rmssd = _to_float(noct.get("avgRmssd")) if has_noct else None
+    noct_sdnn = _to_float(noct.get("avgSdnn")) if has_noct else None
+    noct_bpm = _to_float(noct.get("avgBpm")) if has_noct else None
+    noct_score = _to_int(noct.get("recoveryScore")) if has_noct else None
+    noct_n = _to_int(noct.get("sampleCount")) or 0
+    noct_fb = bool(noct.get("usedFallbackCluster")) if has_noct else False
+
+    # Build 7-day SVG bar chart for sleep duration trend
+    svg_w = 640
+    svg_h = 200
+    pad_l, pad_r, pad_t, pad_b = 44, 18, 22, 42
+    plot_w = svg_w - pad_l - pad_r
+    plot_h = svg_h - pad_t - pad_b
+    max_dur = max(480, max(dur_vals, default=0), 60)
+    target_y = pad_t + plot_h * (1.0 - min(1.0, 480.0 / max_dur))
+    slot_w = plot_w / max(1, len(recent7))
+    bar_w = min(56.0, slot_w * 0.58)
+
+    bar_parts: list[str] = [
+        f'<svg class="sleep-trend-svg" viewBox="0 0 {svg_w} {svg_h}" role="img" '
+        f'aria-label="7-day sleep duration trend">',
+        f'<line x1="{pad_l}" y1="{target_y:.1f}" x2="{svg_w - pad_r}" y2="{target_y:.1f}" '
+        f'stroke="#2c3e55" stroke-dasharray="4 4" stroke-width="1"/>',
+        f'<text x="{pad_l - 6}" y="{target_y + 4:.1f}" text-anchor="end" '
+        f'fill="#8ea0b8" font-size="10">8h</text>',
+        f'<line x1="{pad_l}" y1="{pad_t + plot_h:.1f}" x2="{svg_w - pad_r}" y2="{pad_t + plot_h:.1f}" '
+        f'stroke="#233044" stroke-width="1"/>',
+    ]
+    for idx, snap in enumerate(recent7):
+        dur = max(0, _to_int(snap.get("durationMin")) or 0)
+        eff = _to_int(snap.get("efficiencyPct"))
+        d_str = str(snap.get("date") or "")
+        short_d = _esc(d_str[5:] if len(d_str) >= 10 else (d_str or f"D{idx + 1}"))
+        bar_h = (dur / max_dur) * plot_h if max_dur > 0 else 0.0
+        cx = pad_l + slot_w * idx + slot_w / 2.0
+        bx = cx - bar_w / 2.0
+        by = pad_t + plot_h - bar_h
+        fill = "#20d3b6" if dur >= 420 else ("#60a5fa" if dur >= 360 else "#f5b041")
+        dur_label = _esc(_format_duration_hm(dur))
+        eff_label = f"{eff}%" if eff is not None else "--"
+        bar_parts.append(
+            f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bar_w:.1f}" height="{max(bar_h, 2.0):.1f}" '
+            f'rx="6" fill="{fill}" fill-opacity="0.88">'
+            f'<title>{_esc(d_str)}: {dur} min ({dur_label}), Efficiency {eff_label}</title>'
+            f'</rect>'
+            f'<text x="{cx:.1f}" y="{max(12.0, by - 6):.1f}" text-anchor="middle" '
+            f'fill="#e7eef7" font-size="10" font-weight="600">{dur_label}</text>'
+            f'<text x="{cx:.1f}" y="{pad_t + plot_h + 16:.1f}" text-anchor="middle" '
+            f'fill="#8ea0b8" font-size="11">{short_d}</text>'
+            f'<text x="{cx:.1f}" y="{pad_t + plot_h + 31:.1f}" text-anchor="middle" '
+            f'fill="#6b809b" font-size="10">{_esc(eff_label)}</text>'
+        )
+    bar_parts.append("</svg>")
+    trend_svg = "\n".join(bar_parts)
+
+    # Stacked sleep stages bar SVG
+    stage_segments: list[str] = []
+    if stage_total > 0:
+        cursor = 0.0
+        for cls_name, color, label, mins, pct in (
+            ("stage-deep", "#4f46e5", "Deep", deep_min, deep_pct),
+            ("stage-light", "#38bdf8", "Light", light_min, light_pct),
+            ("stage-rem", "#a78bfa", "REM", rem_min, rem_pct),
+            ("stage-awake", "#f59e0b", "Awake", awake_min, awake_pct),
+        ):
+            if mins <= 0:
+                continue
+            w = (mins / stage_total) * 100.0
+            stage_segments.append(
+                f'<rect class="{cls_name}" x="{cursor:.2f}%" y="0" width="{w:.2f}%" height="18" fill="{color}">'
+                f'<title>{label}: {mins} min ({pct:.1f}%)</title></rect>'
+            )
+            cursor += w
+    stages_bar_svg = (
+        f'<svg class="sleep-stages-bar" viewBox="0 0 100 18" preserveAspectRatio="none" '
+        f'width="100%" height="18" role="img" aria-label="Sleep stages breakdown">'
+        f'<rect x="0" y="0" width="100" height="18" fill="#17202e"/>'
+        f'{"".join(stage_segments)}</svg>'
+    )
+
+    if has_noct and noct_rmssd is not None:
+        sdnn_txt = f"{noct_sdnn:.1f} ms" if noct_sdnn is not None else "--"
+        bpm_txt = f"{noct_bpm:.1f} bpm" if noct_bpm is not None else "--"
+        score_txt = f"{noct_score}" if noct_score is not None else "--"
+        fb_badge = (
+            ' <span class="sleep-chip sleep-chip-warn">fallback cluster</span>'
+            if noct_fb
+            else ""
+        )
+        noct_html = (
+            f'<div class="sleep-kpi-val">{noct_rmssd:.1f}<span class="sleep-kpi-unit">ms</span></div>'
+            f'<div class="sleep-kpi-sub">SDNN {_esc(sdnn_txt)} · HR {_esc(bpm_txt)} · '
+            f'Score {_esc(score_txt)} · n={noct_n}{fb_badge}</div>'
+        )
+    else:
+        noct_html = (
+            '<div class="sleep-kpi-val sleep-muted">--</div>'
+            '<div class="sleep-kpi-sub">No nocturnal HRV recorded</div>'
+        )
+
+    rows_html: list[str] = []
+    for snap in reversed(recent7):
+        d_str = _esc(snap.get("date") or "--")
+        dur_m = _to_int(snap.get("durationMin"))
+        dur_txt = f"{_format_duration_hm(dur_m)} ({dur_m}m)" if dur_m is not None else "--"
+        eff_v = _to_int(snap.get("efficiencyPct"))
+        eff_txt = f"{eff_v}%" if eff_v is not None else "--"
+        st = snap.get("stages") if isinstance(snap.get("stages"), dict) else {}
+        d_m = _to_int(st.get("deepMin")) or 0
+        l_m = _to_int(st.get("lightMin")) or 0
+        r_m = _to_int(st.get("remMin")) or 0
+        a_m = _to_int(st.get("awakeMin")) or 0
+        an_raw = str(snap.get("animal") or "none").strip().lower()
+        an_label, _, an_color = _SLEEP_ANIMAL_LABELS.get(an_raw, (an_raw.title() or "None", "", "#8ea0b8"))
+        nh = snap.get("nocturnalHrv") if isinstance(snap.get("nocturnalHrv"), dict) else {}
+        if nh.get("hasNight") and _to_float(nh.get("avgRmssd")) is not None:
+            rm_val = _to_float(nh.get("avgRmssd"))
+            sc_val = _to_int(nh.get("recoveryScore"))
+            sc_str = f" · Score {sc_val}" if sc_val is not None else ""
+            nh_txt = f"RMSSD {rm_val:.1f} ms{sc_str}"
+        else:
+            nh_txt = "--"
+        rows_html.append(
+            f"<tr>"
+            f"<td>{d_str}</td>"
+            f"<td>{_esc(dur_txt)}</td>"
+            f"<td>{_esc(eff_txt)}</td>"
+            f"<td>{d_m} / {l_m} / {r_m} / {a_m} m</td>"
+            f'<td><span class="sleep-animal-pill" style="border-color:{an_color};color:{an_color}">'
+            f"{_esc(an_label)}</span></td>"
+            f"<td>{_esc(nh_txt)}</td>"
+            f"</tr>"
+        )
+
+    avg_eff_txt = f"{avg_eff}%" if avg_eff is not None else "--"
+    latest_eff_txt = f"{latest_eff}%" if latest_eff is not None else "--"
+    wakes_txt = f"{latest_wakes} wakes" if latest_wakes is not None else "--"
+
+    return f"""
+<section class="sleep-v6-section card" id="sleepSnapshotsSection" data-snapshot-count="{len(snaps)}">
+  <div class="sleep-section-head">
+    <div>
+      <h2>Sleep V6 Snapshots <span class="sleep-tag">sleep_h4 v2.1.0</span></h2>
+      <p class="sleep-section-sub">Showing latest {len(recent7)} of {len(snaps)} night(s) · Latest: {latest_date} · 7-day avg: {_esc(_format_duration_hm(avg_dur))} ({_esc(avg_eff_txt)} eff.)</p>
+    </div>
+    <div class="sleep-animal-badge" data-animal="{_esc(animal_raw)}" style="border-color:{animal_color};color:{animal_color}">
+      <span class="sleep-animal-name">{_esc(animal_label)}</span>
+      <span class="sleep-animal-desc">{_esc(animal_desc)}</span>
+    </div>
+  </div>
+
+  <div class="sleep-kpi-grid">
+    <div class="sleep-kpi-card">
+      <div class="sleep-kpi-label">Sleep Duration</div>
+      <div class="sleep-kpi-val">{_esc(_format_duration_hm(latest_dur))}</div>
+      <div class="sleep-kpi-sub">{latest_dur} min total</div>
+    </div>
+    <div class="sleep-kpi-card">
+      <div class="sleep-kpi-label">Sleep Efficiency</div>
+      <div class="sleep-kpi-val">{_esc(latest_eff_txt)}</div>
+      <div class="sleep-kpi-sub">{_esc(wakes_txt)}</div>
+    </div>
+    <div class="sleep-kpi-card">
+      <div class="sleep-kpi-label">Chronotype / Animal</div>
+      <div class="sleep-kpi-val" style="color:{animal_color}">{_esc(animal_label)}</div>
+      <div class="sleep-kpi-sub">{_esc(animal_desc)}</div>
+    </div>
+    <div class="sleep-kpi-card">
+      <div class="sleep-kpi-label">Nocturnal HRV</div>
+      {noct_html}
+    </div>
+  </div>
+
+  <div class="sleep-charts-grid">
+    <div class="sleep-panel">
+      <h3>7-Day Sleep Duration Trend</h3>
+      {trend_svg}
+    </div>
+    <div class="sleep-panel">
+      <h3>Sleep Stages Breakdown ({latest_date})</h3>
+      {stages_bar_svg}
+      <div class="sleep-stages-legend">
+        <div class="sleep-stage-item"><span class="sleep-dot" style="background:#4f46e5"></span><span>Deep</span><strong>{deep_min}m ({deep_pct:.0f}%)</strong></div>
+        <div class="sleep-stage-item"><span class="sleep-dot" style="background:#38bdf8"></span><span>Light</span><strong>{light_min}m ({light_pct:.0f}%)</strong></div>
+        <div class="sleep-stage-item"><span class="sleep-dot" style="background:#a78bfa"></span><span>REM</span><strong>{rem_min}m ({rem_pct:.0f}%)</strong></div>
+        <div class="sleep-stage-item"><span class="sleep-dot" style="background:#f59e0b"></span><span>Awake</span><strong>{awake_min}m ({awake_pct:.0f}%)</strong></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sleep-table-wrap">
+    <table class="sleep-table">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Duration</th>
+          <th>Efficiency</th>
+          <th>Stages (D / L / R / A)</th>
+          <th>Animal</th>
+          <th>Nocturnal HRV</th>
+        </tr>
+      </thead>
+      <tbody>
+        {"".join(rows_html)}
+      </tbody>
+    </table>
+  </div>
+</section>
+""".strip()
+
+
+def render_dashboard_html(
+    analytics: dict,
+    *,
+    title: str = "HRV & Sleep V6 Dashboard · REDMI Watch 5 eSIM",
+    sleep_snapshots: list[dict] | None = None,
+) -> str:
+    """Render a self-contained static HTML dashboard from analytics or export JSON payload."""
+    data = analytics if isinstance(analytics, dict) else {}
+    summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
+    meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+
+    if sleep_snapshots is not None:
+        resolved_snaps = sleep_snapshots
+    elif isinstance(data.get("sleepSnapshots"), list):
+        resolved_snaps = data.get("sleepSnapshots")
+    elif isinstance(data.get("records"), list):
+        resolved_snaps = [
+            r["sleepSummary"] for r in data["records"]
+            if isinstance(r, dict) and isinstance(r.get("sleepSummary"), dict)
+        ]
+    else:
+        resolved_snaps = []
+
+    sleep_section = render_sleep_snapshots_section(resolved_snaps)
+
+    score = summary.get("score")
+    score_txt = _esc(score) if score is not None else "--"
+    score_label = _esc(summary.get("scoreLabel") or "No data")
+    rmssd = _to_float(summary.get("rmssd"))
+    rhr = _to_float(summary.get("rhr"))
+    sdnn = _to_float(summary.get("sdnn"))
+    total_records = _to_int(meta.get("totalRecords")) or 0
+    clean_records = _to_int(meta.get("cleanRecords")) or 0
+    span_start = _esc(meta.get("spanStart") or "--")
+    span_end = _esc(meta.get("spanEnd") or "--")
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{_esc(title)}</title>
+  <style>
+    :root {{
+      --bg: #080c12;
+      --surface: #111823;
+      --surface-2: #17202e;
+      --border: #233044;
+      --text: #e7eef7;
+      --muted: #8ea0b8;
+      --teal: #20d3b6;
+      --blue: #60a5fa;
+      --amber: #f5b041;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+      background: radial-gradient(circle at 18% -10%, #132238 0%, var(--bg) 52%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px 24px 40px;
+      line-height: 1.5;
+    }}
+    .container {{ max-width: 1280px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }}
+    .card {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+    }}
+    .topbar {{ display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }}
+    .topbar h1 {{ font-size: 20px; font-weight: 700; }}
+    .meta-line {{ font-size: 13px; color: var(--muted); }}
+    .kpi-grid {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }}
+    @media (max-width: 900px) {{ .kpi-grid {{ grid-template-columns: repeat(2, 1fr); }} }}
+    .kpi-card {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }}
+    .kpi-label {{ font-size: 12px; color: var(--muted); font-weight: 600; }}
+    .kpi-val {{ font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: 2px; }}
+    .kpi-unit {{ font-size: 13px; font-weight: 500; color: var(--muted); margin-left: 3px; }}
+    .kpi-sub {{ font-size: 12px; color: var(--muted); margin-top: 2px; }}
+    .sleep-v6-section {{ display: flex; flex-direction: column; gap: 16px; }}
+    .sleep-section-head {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }}
+    .sleep-section-head h2 {{ font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 8px; }}
+    .sleep-tag {{
+      font-size: 11px; font-weight: 600; color: var(--teal);
+      background: rgba(32, 211, 182, 0.14); border: 1px solid rgba(32, 211, 182, 0.35);
+      border-radius: 999px; padding: 2px 8px;
+    }}
+    .sleep-section-sub {{ font-size: 12px; color: var(--muted); margin-top: 2px; }}
+    .sleep-animal-badge {{
+      display: flex; flex-direction: column; align-items: flex-end;
+      border: 1px solid var(--border); border-radius: 12px; padding: 6px 12px;
+      background: var(--surface-2);
+    }}
+    .sleep-animal-name {{ font-size: 14px; font-weight: 700; }}
+    .sleep-animal-desc {{ font-size: 11px; color: var(--muted); }}
+    .sleep-kpi-grid {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }}
+    @media (max-width: 900px) {{ .sleep-kpi-grid {{ grid-template-columns: repeat(2, 1fr); }} }}
+    .sleep-kpi-card {{
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px 14px;
+    }}
+    .sleep-kpi-label {{ font-size: 12px; color: var(--muted); font-weight: 600; }}
+    .sleep-kpi-val {{ font-size: 22px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }}
+    .sleep-kpi-unit {{ font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 2px; }}
+    .sleep-kpi-sub {{ font-size: 12px; color: var(--muted); margin-top: 2px; }}
+    .sleep-muted {{ color: var(--muted); }}
+    .sleep-chip {{ font-size: 10px; border-radius: 999px; padding: 1px 6px; border: 1px solid var(--border); }}
+    .sleep-chip-warn {{ color: var(--amber); border-color: rgba(245, 176, 65, 0.5); }}
+    .sleep-charts-grid {{ display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; }}
+    @media (max-width: 900px) {{ .sleep-charts-grid {{ grid-template-columns: 1fr; }} }}
+    .sleep-panel {{
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px;
+    }}
+    .sleep-panel h3 {{ font-size: 14px; font-weight: 600; margin-bottom: 10px; }}
+    .sleep-trend-svg {{ width: 100%; height: auto; display: block; }}
+    .sleep-stages-bar {{ border-radius: 8px; overflow: hidden; display: block; margin-bottom: 12px; }}
+    .sleep-stages-legend {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }}
+    .sleep-stage-item {{ display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }}
+    .sleep-stage-item strong {{ margin-left: auto; color: var(--text); }}
+    .sleep-dot {{ width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }}
+    .sleep-table-wrap {{ overflow-x: auto; }}
+    .sleep-table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
+    .sleep-table th, .sleep-table td {{
+      padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap;
+    }}
+    .sleep-table th {{ color: var(--muted); font-size: 12px; font-weight: 600; }}
+    .sleep-animal-pill {{
+      display: inline-block; font-size: 11px; font-weight: 600;
+      padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border);
+    }}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="card topbar">
+      <div>
+        <h1>{_esc(title)}</h1>
+        <p class="meta-line">{total_records} records ({clean_records} clean) · {span_start} to {span_end}</p>
+      </div>
+      <div class="meta-line">{score_label}</div>
+    </header>
+
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Readiness Score</div>
+        <div class="kpi-val">{score_txt}</div>
+        <div class="kpi-sub">{score_label}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">RMSSD</div>
+        <div class="kpi-val">{f"{rmssd:.1f}" if rmssd is not None else "--"}<span class="kpi-unit">ms</span></div>
+        <div class="kpi-sub">HRV baseline trend</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Resting HR</div>
+        <div class="kpi-val">{f"{rhr:.1f}" if rhr is not None else "--"}<span class="kpi-unit">bpm</span></div>
+        <div class="kpi-sub">Overnight median</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">SDNN</div>
+        <div class="kpi-val">{f"{sdnn:.1f}" if sdnn is not None else "--"}<span class="kpi-unit">ms</span></div>
+        <div class="kpi-sub">Overall variability</div>
+      </div>
+    </section>
+
+    {sleep_section}
+  </div>
+</body>
+</html>
+"""
 
 
 def make_handler(store: ExportsStore, html_path: str):
@@ -773,7 +1281,13 @@ def make_handler(store: ExportsStore, html_path: str):
                 time_range = (qs.get("range") or ["all"])[0]
                 state_filter = (qs.get("state") or ["all"])[0]
                 records, files = store.get_records()
-                result = compute_analytics(records, time_range=time_range, state_filter=state_filter)
+                sleep_snapshots = store.get_sleep_snapshots()
+                result = compute_analytics(
+                    records,
+                    time_range=time_range,
+                    state_filter=state_filter,
+                    sleep_snapshots=sleep_snapshots or None,
+                )
                 result["meta"]["exportFiles"] = len(files)
                 self._send_json(200, result)
                 return
