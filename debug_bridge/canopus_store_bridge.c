@@ -122,8 +122,14 @@ struct screen_ev_s {
 #define KILL_STORE        "/data/no_canopus_store"
 #define KILL_CANOPUS      "/data/no_canopus"
 
+#define OTA_DIR           "/data/ota"
+#define OTA_ZIP_PATH      "/data/ota/ota.zip"
+#define OTA_MAX_BYTES     (25u * 1024u * 1024u)
+#define FW_VERSION_PATH   "/quickapp/.fw_version"
+#define FW_ROM_REV_PATH   "/quickapp/.rom_rev"
+
 #define MAX_TRACKED       32
-#define COPY_BUF_SIZE     4096
+#define COPY_BUF_SIZE     8192
 
 struct installed_rec {
     char id[32];
@@ -140,6 +146,10 @@ static char    g_json_buf[2048];
 static char    g_db_buf[2048];
 static char    g_mass_manifest[MASS_MAX_MANIFEST_BYTES];
 static uint32_t g_req_seq = 500u;
+static char    g_fw_tag[32];
+static char    g_fw_variant[24];
+static char    g_fw_rom_rev[12];
+static int     g_fw_ver_loaded = 0;
 
 static uint32_t c_strlen(const char *s) {
     uint32_t n = 0;
@@ -503,12 +513,86 @@ static int prune_missing_installed(void) {
     return changed;
 }
 
+static int is_safe_fw_token(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+}
+
+static void refresh_fw_version(void) {
+    if (g_fw_ver_loaded) return;
+    g_fw_ver_loaded = 1;
+    g_fw_tag[0] = '\0';
+    g_fw_variant[0] = '\0';
+    g_fw_rom_rev[0] = '\0';
+
+    int fd = open(FW_VERSION_PATH, O_RDONLY, NULL);
+    if (fd >= 0) {
+        char buf[256];
+        int n = read(fd, buf, sizeof(buf) - 1u);
+        close(fd);
+        if (n > 0) {
+            buf[n] = '\0';
+            int pos = 0;
+            while (pos < n) {
+                int start = pos;
+                while (pos < n && buf[pos] != '\n' && buf[pos] != '\r') pos++;
+                int end = pos;
+                while (pos < n && (buf[pos] == '\n' || buf[pos] == '\r')) pos++;
+                if (end - start > 4 && buf[start] == 't' && buf[start + 1] == 'a' &&
+                    buf[start + 2] == 'g' && buf[start + 3] == '=') {
+                    uint32_t o = 0;
+                    for (int i = start + 4; i < end && o + 1 < sizeof(g_fw_tag); i++) {
+                        if (!is_safe_fw_token(buf[i])) break;
+                        g_fw_tag[o++] = buf[i];
+                    }
+                    g_fw_tag[o] = '\0';
+                } else if (end - start > 8 && buf[start] == 'v' && buf[start + 1] == 'a' &&
+                           buf[start + 2] == 'r' && buf[start + 3] == 'i' &&
+                           buf[start + 4] == 'a' && buf[start + 5] == 'n' &&
+                           buf[start + 6] == 't' && buf[start + 7] == '=') {
+                    uint32_t o = 0;
+                    for (int i = start + 8; i < end && o + 1 < sizeof(g_fw_variant); i++) {
+                        if (!is_safe_fw_token(buf[i])) break;
+                        g_fw_variant[o++] = buf[i];
+                    }
+                    g_fw_variant[o] = '\0';
+                }
+            }
+        }
+    }
+
+    fd = open(FW_ROM_REV_PATH, O_RDONLY, NULL);
+    if (fd >= 0) {
+        char rbuf[32];
+        int n = read(fd, rbuf, sizeof(rbuf) - 1u);
+        close(fd);
+        if (n > 0) {
+            uint32_t o = 0;
+            for (int i = 0; i < n && o < 8u && o + 1 < sizeof(g_fw_rom_rev); i++) {
+                if (!is_safe_fw_token(rbuf[i])) break;
+                g_fw_rom_rev[o++] = rbuf[i];
+            }
+            g_fw_rom_rev[o] = '\0';
+        }
+    }
+}
+
 static void write_status_json_ext(const char *last_id, const char *last_ver,
                                   int last_ok, int last_rc, const char *last_msg,
                                   int reboot_required) {
+    refresh_fw_version();
+    int ota_staged = file_exists(OTA_ZIP_PATH);
     uint32_t p = 0;
     const uint32_t cap = sizeof(g_json_buf);
-    p = append_str(g_json_buf, p, cap, "{\"bridge\":\"online\",\"last_id\":\"");
+    p = append_str(g_json_buf, p, cap, "{\"bridge\":\"online\",\"fw_tag\":\"");
+    p = append_str(g_json_buf, p, cap, g_fw_tag);
+    p = append_str(g_json_buf, p, cap, "\",\"fw_variant\":\"");
+    p = append_str(g_json_buf, p, cap, g_fw_variant);
+    p = append_str(g_json_buf, p, cap, "\",\"fw_rom_rev\":\"");
+    p = append_str(g_json_buf, p, cap, g_fw_rom_rev);
+    p = append_str(g_json_buf, p, cap, "\",\"ota_staged\":");
+    p = append_str(g_json_buf, p, cap, ota_staged ? "true" : "false");
+    p = append_str(g_json_buf, p, cap, ",\"last_id\":\"");
     p = append_str(g_json_buf, p, cap, last_id ? last_id : "");
     p = append_str(g_json_buf, p, cap, "\",\"last_ver\":\"");
     p = append_str(g_json_buf, p, cap, last_ver ? last_ver : "");
@@ -1527,6 +1611,315 @@ static void process_mass_install_cmd(const char *cur) {
     finish_install_cpc2(id, ver, bundle_path);
 }
 
+/* --------------------------------------------------------------------------
+ * Streaming FIPS 180-4 SHA-256 (constant 4 KB RAM, zero heap) for OTA staging
+ * -------------------------------------------------------------------------- */
+struct bridge_sha256_ctx {
+    uint32_t state[8];
+    uint64_t bitlen;
+    uint8_t  data[64];
+    uint32_t datalen;
+};
+
+static const uint32_t k_sha256_k[64] = {
+    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
+    0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u,
+    0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
+    0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u,
+    0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u,
+    0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u,
+    0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u,
+    0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
+    0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+};
+
+static uint32_t sha_rotr(uint32_t x, uint32_t n) {
+    return (x >> n) | (x << (32u - n));
+}
+
+static void bridge_sha256_transform(struct bridge_sha256_ctx *ctx, const uint8_t block[64]) {
+    uint32_t m[64];
+    for (uint32_t i = 0; i < 16u; i++) {
+        m[i] = ((uint32_t)block[i * 4u] << 24) |
+               ((uint32_t)block[i * 4u + 1u] << 16) |
+               ((uint32_t)block[i * 4u + 2u] << 8) |
+               ((uint32_t)block[i * 4u + 3u]);
+    }
+    for (uint32_t i = 16u; i < 64u; i++) {
+        uint32_t s0 = sha_rotr(m[i - 15u], 7u) ^ sha_rotr(m[i - 15u], 18u) ^ (m[i - 15u] >> 3);
+        uint32_t s1 = sha_rotr(m[i - 2u], 17u) ^ sha_rotr(m[i - 2u], 19u) ^ (m[i - 2u] >> 10);
+        m[i] = m[i - 16u] + s0 + m[i - 7u] + s1;
+    }
+
+    uint32_t a = ctx->state[0], b = ctx->state[1], c = ctx->state[2], d = ctx->state[3];
+    uint32_t e = ctx->state[4], f = ctx->state[5], g = ctx->state[6], h = ctx->state[7];
+
+    for (uint32_t i = 0; i < 64u; i++) {
+        uint32_t S1 = sha_rotr(e, 6u) ^ sha_rotr(e, 11u) ^ sha_rotr(e, 25u);
+        uint32_t ch = (e & f) ^ ((~e) & g);
+        uint32_t t1 = h + S1 + ch + k_sha256_k[i] + m[i];
+        uint32_t S0 = sha_rotr(a, 2u) ^ sha_rotr(a, 13u) ^ sha_rotr(a, 22u);
+        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t t2 = S0 + maj;
+
+        h = g; g = f; f = e; e = d + t1;
+        d = c; c = b; b = a; a = t1 + t2;
+    }
+
+    ctx->state[0] += a; ctx->state[1] += b; ctx->state[2] += c; ctx->state[3] += d;
+    ctx->state[4] += e; ctx->state[5] += f; ctx->state[6] += g; ctx->state[7] += h;
+}
+
+static void bridge_sha256_init(struct bridge_sha256_ctx *ctx) {
+    ctx->datalen = 0u;
+    ctx->bitlen = 0u;
+    ctx->state[0] = 0x6a09e667u; ctx->state[1] = 0xbb67ae85u;
+    ctx->state[2] = 0x3c6ef372u; ctx->state[3] = 0xa54ff53au;
+    ctx->state[4] = 0x510e527fu; ctx->state[5] = 0x9b05688cu;
+    ctx->state[6] = 0x1f83d9abu; ctx->state[7] = 0x5be0cd19u;
+}
+
+static void bridge_sha256_update(struct bridge_sha256_ctx *ctx, const uint8_t *data, uint32_t len) {
+    uint32_t off = 0u;
+    if (ctx->datalen > 0u) {
+        while (off < len && ctx->datalen < 64u) {
+            ctx->data[ctx->datalen++] = data[off++];
+        }
+        if (ctx->datalen == 64u) {
+            bridge_sha256_transform(ctx, ctx->data);
+            ctx->bitlen += 512u;
+            ctx->datalen = 0u;
+        }
+    }
+    /* Fast path: hash full 64-byte blocks directly without per-byte copy (faster under WAMR --interp) */
+    while (off + 64u <= len) {
+        bridge_sha256_transform(ctx, data + off);
+        ctx->bitlen += 512u;
+        off += 64u;
+    }
+    while (off < len) {
+        ctx->data[ctx->datalen++] = data[off++];
+    }
+}
+
+static void bridge_sha256_final_hex(struct bridge_sha256_ctx *ctx, char out_hex[65]) {
+    static const char hex[] = "0123456789abcdef";
+    uint32_t i = ctx->datalen;
+    ctx->bitlen += (uint64_t)ctx->datalen * 8u;
+    ctx->data[i++] = 0x80u;
+    if (i > 56u) {
+        while (i < 64u) ctx->data[i++] = 0u;
+        bridge_sha256_transform(ctx, ctx->data);
+        i = 0u;
+    }
+    while (i < 56u) ctx->data[i++] = 0u;
+    for (int j = 7; j >= 0; j--) {
+        ctx->data[56u + (uint32_t)(7 - j)] = (uint8_t)((ctx->bitlen >> (j * 8)) & 0xffu);
+    }
+    bridge_sha256_transform(ctx, ctx->data);
+    for (uint32_t w = 0; w < 8u; w++) {
+        uint32_t v = ctx->state[w];
+        for (int b = 3; b >= 0; b--) {
+            uint8_t byte = (uint8_t)((v >> (b * 8)) & 0xffu);
+            uint32_t idx = (w * 4u + (uint32_t)(3 - b)) * 2u;
+            out_hex[idx] = hex[byte >> 4];
+            out_hex[idx + 1u] = hex[byte & 0x0fu];
+        }
+    }
+    out_hex[64] = '\0';
+}
+
+static int is_valid_sha256_hex(const char *s, char out_lower[65]) {
+    if (c_strlen(s) != 64u) return 0;
+    for (uint32_t i = 0; i < 64u; i++) {
+        char c = s[i];
+        if (c >= 'A' && c <= 'F') c = (char)(c - 'A' + 'a');
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 0;
+        out_lower[i] = c;
+    }
+    out_lower[64] = '\0';
+    return 1;
+}
+
+static int parse_u32_dec(const char *s, uint32_t *out) {
+    uint32_t n = c_strlen(s);
+    if (n == 0u || n > 10u) return 0;
+    uint64_t val = 0u;
+    for (uint32_t i = 0; i < n; i++) {
+        if (s[i] < '0' || s[i] > '9') return 0;
+        val = val * 10u + (uint64_t)(s[i] - '0');
+        if (val > 0xffffffffu) return 0;
+    }
+    *out = (uint32_t)val;
+    return 1;
+}
+
+static void clear_ota_recovery_markers(void) {
+    unlink("/data/update_times");
+    unlink("/data/sbl_ota_sh_times");
+    unlink("/data/finish_ota_sh");
+}
+
+static void process_ota_clear_cmd(void) {
+    unlink(OTA_ZIP_PATH);
+    unlink(STAGE_DIR "ota_stage.zip");
+    clear_ota_recovery_markers();
+    log_str("store_bridge: cleared staged OTA package\n");
+    write_status_json_ext("fw_ota", "", 1, 0, "ota_cleared", 0);
+}
+
+static int is_safe_ota_filename(const char *s) {
+    uint32_t n = c_strlen(s);
+    if (n < 5u || n >= 96u) return 0; /* at least "a.zip" */
+    if (s[0] == '.' || s[0] == '-') return 0;
+    for (uint32_t i = 0; i < n; i++) {
+        char c = s[i];
+        if (c == '/' || c == '\\') return 0;
+        if (c == '.' && i + 1 < n && s[i + 1] == '.') return 0;
+        int ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                 (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_';
+        if (!ok) return 0;
+    }
+    return s[n - 4u] == '.' && s[n - 3u] == 'z' && s[n - 2u] == 'i' && s[n - 1u] == 'p';
+}
+
+static void process_ota_stage_cmd(const char *cur) {
+    char sha_in[72];
+    char sha_expect[65];
+    char size_tok[24];
+    char filename[96];
+    uint32_t expected_size = 0u;
+
+    next_token(&cur, sha_in, sizeof(sha_in));
+    next_token(&cur, size_tok, sizeof(size_tok));
+    next_token(&cur, filename, sizeof(filename));
+
+    if (!is_valid_sha256_hex(sha_in, sha_expect) ||
+        !parse_u32_dec(size_tok, &expected_size) ||
+        expected_size == 0u || expected_size > OTA_MAX_BYTES ||
+        !is_safe_ota_filename(filename)) {
+        log_str("store_bridge: invalid ota_stage command\n");
+        write_status_json_ext("fw_ota", "", 0, -1, "ota_invalid_cmd", 0);
+        return;
+    }
+
+    char src_path[192];
+    uint32_t p = 0;
+    p = append_str(src_path, p, sizeof(src_path), STAGE_DIR);
+    append_str(src_path, p, sizeof(src_path), filename);
+
+    /* Pass 1: streaming ZIP magic + exact size + SHA-256 verification */
+    int fd_in = open(src_path, O_RDONLY, NULL);
+    if (fd_in < 0) {
+        write_status_json_ext("fw_ota", "", 0, -2, "ota_open_failed", 0);
+        return;
+    }
+
+    struct bridge_sha256_ctx sha;
+    bridge_sha256_init(&sha);
+    uint32_t total = 0u;
+    uint8_t magic[4] = {0, 0, 0, 0};
+    uint32_t magic_got = 0u;
+
+    for (;;) {
+        int r = read(fd_in, g_copy_buf, COPY_BUF_SIZE);
+        if (r < 0) {
+            close(fd_in);
+            unlink(src_path);
+            write_status_json_ext("fw_ota", "", 0, -3, "ota_read_failed", 0);
+            return;
+        }
+        if (r == 0) break;
+        uint32_t ur = (uint32_t)r;
+        if (magic_got < 4u) {
+            for (uint32_t i = 0; i < ur && magic_got < 4u; i++) {
+                magic[magic_got++] = g_copy_buf[i];
+            }
+        }
+        total += ur;
+        if (total > OTA_MAX_BYTES) {
+            close(fd_in);
+            unlink(src_path);
+            write_status_json_ext("fw_ota", "", 0, -4, "ota_too_large", 0);
+            return;
+        }
+        bridge_sha256_update(&sha, g_copy_buf, ur);
+    }
+    close(fd_in);
+
+    if (magic_got < 4u || magic[0] != 0x50u || magic[1] != 0x4bu ||
+        magic[2] != 0x03u || magic[3] != 0x04u) {
+        unlink(src_path);
+        write_status_json_ext("fw_ota", "", 0, -5, "ota_bad_zip", 0);
+        return;
+    }
+    if (total != expected_size) {
+        unlink(src_path);
+        write_status_json_ext("fw_ota", "", 0, -6, "ota_size_mismatch", 0);
+        return;
+    }
+
+    char got_hex[65];
+    bridge_sha256_final_hex(&sha, got_hex);
+    if (!c_streq(got_hex, sha_expect)) {
+        unlink(src_path);
+        write_status_json_ext("fw_ota", "", 0, -7, "ota_sha_mismatch", 0);
+        return;
+    }
+
+    /* Pass 2: stream verified ZIP into /data/ota/ota.zip */
+    mkdir(OTA_DIR, 0755);
+    unlink(OTA_ZIP_PATH);
+    clear_ota_recovery_markers();
+
+    fd_in = open(src_path, O_RDONLY, NULL);
+    uint32_t mode = 0644u;
+    int fd_out = open(OTA_ZIP_PATH, O_WRONLY | O_CREAT | O_TRUNC, &mode);
+    if (fd_in < 0 || fd_out < 0) {
+        if (fd_in >= 0) close(fd_in);
+        if (fd_out >= 0) close(fd_out);
+        unlink(OTA_ZIP_PATH);
+        write_status_json_ext("fw_ota", "", 0, -8, "ota_write_open_failed", 0);
+        return;
+    }
+
+    uint32_t copied = 0u;
+    int copy_ok = 1;
+    for (;;) {
+        int r = read(fd_in, g_copy_buf, COPY_BUF_SIZE);
+        if (r < 0) { copy_ok = 0; break; }
+        if (r == 0) break;
+        uint32_t off = 0u;
+        while (off < (uint32_t)r) {
+            int w = write(fd_out, g_copy_buf + off, (uint32_t)r - off);
+            if (w <= 0) { copy_ok = 0; break; }
+            off += (uint32_t)w;
+        }
+        if (!copy_ok) break;
+        copied += (uint32_t)r;
+    }
+    close(fd_in);
+    close(fd_out);
+
+    if (!copy_ok || copied != expected_size) {
+        unlink(OTA_ZIP_PATH);
+        write_status_json_ext("fw_ota", "", 0, -9, "ota_write_failed", 0);
+        return;
+    }
+
+    /* Free staged copy so /data keeps only /data/ota/ota.zip */
+    unlink(src_path);
+    log_str("store_bridge: verified & staged /data/ota/ota.zip\n");
+    write_status_json_ext("fw_ota", "", 1, 0, "ota_staged_reboot", 1);
+}
+
 static void process_install_cmd(void) {
     int fd = open(CMD_PATH, O_RDONLY, NULL);
     if (fd < 0) return;
@@ -1557,6 +1950,14 @@ static void process_install_cmd(void) {
     }
     if (c_streq(action, "mass_install")) {
         process_mass_install_cmd(cur);
+        return;
+    }
+    if (c_streq(action, "ota_stage")) {
+        process_ota_stage_cmd(cur);
+        return;
+    }
+    if (c_streq(action, "ota_clear")) {
+        process_ota_clear_cmd();
         return;
     }
 

@@ -581,6 +581,87 @@ static void test_mass_install(void) {
     archive_len = 2560u;
 }
 
+static void seed_vfile_bytes(const char *path, const uint8_t *data, uint32_t len) {
+    int idx = find_vfile(path);
+    if (idx < 0) {
+        for (int i = 0; i < MAX_VFILES; ++i) {
+            if (!vfiles[i].used) {
+                idx = i;
+                vfiles[i].used = 1;
+                c_strcpy_n(vfiles[i].path, sizeof(vfiles[i].path), path);
+                break;
+            }
+        }
+    }
+    assert(idx >= 0 && len <= MAX_VFILE_DATA);
+    memcpy(vfiles[idx].data, data, len);
+    vfiles[idx].len = len;
+}
+
+static void test_ota_stage_and_clear(void) {
+    /* 1) Verify FIPS 180-4 SHA-256 test vector ("abc") */
+    struct bridge_sha256_ctx ctx;
+    char hex[65];
+    bridge_sha256_init(&ctx);
+    bridge_sha256_update(&ctx, (const uint8_t *)"abc", 3u);
+    bridge_sha256_final_hex(&ctx, hex);
+    assert(c_streq(hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+
+    /* 2) Prepare VFS with /quickapp/.fw_version and a valid synthetic ZIP payload */
+    mass_mode = 1;
+    reset_vfs();
+    g_fw_ver_loaded = 0;
+    const char *fw_txt = "tag=v2.0.9\nvariant=os4\n";
+    seed_vfile_bytes(FW_VERSION_PATH, (const uint8_t *)fw_txt, (uint32_t)strlen(fw_txt));
+    const char *rev_txt = "abcdef1234567890\n";
+    seed_vfile_bytes(FW_ROM_REV_PATH, (const uint8_t *)rev_txt, (uint32_t)strlen(rev_txt));
+
+    const uint8_t zip_payload[] = {0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 'O', 'T', 'A', '!'};
+    bridge_sha256_init(&ctx);
+    bridge_sha256_update(&ctx, zip_payload, (uint32_t)sizeof(zip_payload));
+    bridge_sha256_final_hex(&ctx, hex);
+
+    /* 2a) Reject bad SHA-256 without creating /data/ota/ota.zip */
+    seed_vfile_bytes(STAGE_DIR "ota_stage.zip", zip_payload, (uint32_t)sizeof(zip_payload));
+    cmd_input = "ota_stage 0000000000000000000000000000000000000000000000000000000000000000 12 ota_stage.zip\n";
+    process_install_cmd();
+    assert(strstr(g_json_buf, "\"last_msg\":\"ota_sha_mismatch\""));
+    assert(strstr(g_json_buf, "\"fw_tag\":\"v2.0.9\""));
+    assert(strstr(g_json_buf, "\"fw_variant\":\"os4\""));
+    assert(strstr(g_json_buf, "\"ota_staged\":false"));
+    assert(find_vfile(OTA_ZIP_PATH) < 0);
+    assert(was_unlinked(STAGE_DIR "ota_stage.zip"));
+
+    /* 2b) Reject non-ZIP magic */
+    const uint8_t bad_zip[] = {'N', 'O', 'T', 'Z', 'I', 'P', '1', '2'};
+    seed_vfile_bytes(STAGE_DIR "ota_stage.zip", bad_zip, (uint32_t)sizeof(bad_zip));
+    cmd_input = "ota_stage 0000000000000000000000000000000000000000000000000000000000000000 8 ota_stage.zip\n";
+    process_install_cmd();
+    assert(strstr(g_json_buf, "\"last_msg\":\"ota_bad_zip\""));
+
+    /* 2c) Accept valid ZIP + matching SHA-256 and stage into /data/ota/ota.zip */
+    char ok_cmd[160];
+    snprintf(ok_cmd, sizeof(ok_cmd), "ota_stage %s %u ota_stage.zip\n", hex, (unsigned)sizeof(zip_payload));
+    seed_vfile_bytes(STAGE_DIR "ota_stage.zip", zip_payload, (uint32_t)sizeof(zip_payload));
+    cmd_input = ok_cmd;
+    process_install_cmd();
+    assert(strstr(g_json_buf, "\"last_msg\":\"ota_staged_reboot\""));
+    assert(strstr(g_json_buf, "\"reboot_required\":true"));
+    assert(strstr(g_json_buf, "\"ota_staged\":true"));
+    int ota_idx = find_vfile(OTA_ZIP_PATH);
+    assert(ota_idx >= 0 && vfiles[ota_idx].len == sizeof(zip_payload));
+    assert(memcmp(vfiles[ota_idx].data, zip_payload, sizeof(zip_payload)) == 0);
+
+    /* 2d) ota_clear removes /data/ota/ota.zip and flips ota_staged to false */
+    cmd_input = "ota_clear\n";
+    process_install_cmd();
+    assert(strstr(g_json_buf, "\"last_msg\":\"ota_cleared\""));
+    assert(strstr(g_json_buf, "\"ota_staged\":false"));
+    assert(was_unlinked(OTA_ZIP_PATH));
+
+    mass_mode = 0;
+}
+
 int main(void) {
     const char *ko[] = {INBOX_DIR "motion_vg.ko", INBOX_DIR "motion_vg.ko.b", INBOX_DIR "motion_vg.ko.c"};
     const char *cmi[] = {INBOX_DIR "motion_vg.cmi", INBOX_DIR "motion_vg.cmi.b", INBOX_DIR "motion_vg.cmi.c"};
@@ -639,6 +720,7 @@ int main(void) {
     test_validators();
     test_disable_and_remove();
     test_mass_install();
+    test_ota_stage_and_clear();
     printf("test_store_bridge: all tests passed\n");
     return 0;
 }

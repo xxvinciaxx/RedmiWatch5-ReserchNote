@@ -14,6 +14,7 @@ export const DEFAULT_GITHUB_RELEASE_BASE =
   'https://github.com/xxvinciaxx/o65m-hyperos4-hybrid/releases/latest/download'
 
 export const MAX_MODULE_BYTES = 2 * 1024 * 1024 // 2 MB hard safety cap for watch RAM
+export const MAX_OTA_BYTES = 25 * 1024 * 1024 // 25 MiB hard cap matching Cloudflare Pages OTA gate
 export const TARGET_DEVICE_ID = 'redmi-watch-5-esim-3.110.078'
 
 const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
@@ -323,3 +324,184 @@ export function describeBridgeResult(statusObj) {
   return ''
 }
 
+
+
+/* --------------------------------------------------------------------------
+ * Incremental Firmware OTA helpers (eSIM / BT-net -> /data/ota/ota.zip)
+ * -------------------------------------------------------------------------- */
+
+export function buildOtaManifestCandidates(prefs) {
+  const cfg = prefs || {}
+  const mode = cfg.sourceMode || 'auto'
+  const cnProxyBase = normalizeBaseUrl(cfg.cnProxyBase || DEFAULT_CN_PROXY_BASE)
+  const pagesBase = normalizeBaseUrl(cfg.pagesBase || DEFAULT_PAGES_BASE)
+  const customManifest = String(cfg.customManifestUrl || '').trim()
+
+  const cnProxyItem = cnProxyBase
+    ? { source: 'cn_proxy', label: '国内反代', baseUrl: cnProxyBase, url: `${cnProxyBase}/ota/manifest.json` }
+    : null
+  const pagesItem = pagesBase
+    ? { source: 'pages', label: 'CF Pages', baseUrl: pagesBase, url: `${pagesBase}/ota/manifest.json` }
+    : null
+
+  if (mode === 'cn_proxy') return cnProxyItem ? [cnProxyItem] : []
+  if (mode === 'pages') return pagesItem ? [pagesItem] : []
+  if (mode === 'custom') {
+    const out = []
+    if (customManifest) {
+      const base = normalizeBaseUrl(customManifest.replace(/\/[^/]*$/, ''))
+      if (base) {
+        out.push({ source: 'custom', label: '自定义', baseUrl: base, url: `${base}/ota/manifest.json` })
+      }
+    }
+    if (cnProxyItem) out.push(cnProxyItem)
+    if (pagesItem) out.push(pagesItem)
+    return out
+  }
+
+  const out = []
+  if (cnProxyItem) out.push(cnProxyItem)
+  if (pagesItem) out.push(pagesItem)
+  return out
+}
+
+export function parseOtaManifest(rawTextOrObj) {
+  let data = rawTextOrObj
+  if (typeof rawTextOrObj === 'string') {
+    data = JSON.parse(rawTextOrObj)
+  }
+  if (!data || typeof data !== 'object' || !Array.isArray(data.packages)) {
+    throw new Error('Invalid OTA manifest: missing packages array')
+  }
+  const releaseTag = String(data.release_tag || '').trim()
+  if (!releaseTag) {
+    throw new Error('Invalid OTA manifest: missing release_tag')
+  }
+  const packages = []
+  for (let i = 0; i < data.packages.length; i++) {
+    const pkg = data.packages[i]
+    if (!pkg || typeof pkg !== 'object') continue
+    const name = String(pkg.name || '').trim()
+    const sha256 = String(pkg.sha256 || '').trim().toLowerCase()
+    const size = Number(pkg.size || 0)
+    const variant = String(pkg.variant || '').trim()
+    if (!name || !name.endsWith('.zip') || !SHA256_RE.test(sha256) || !Number.isFinite(size) || size <= 0) {
+      continue
+    }
+    const compat = Array.isArray(pkg.compatible_from_tags)
+      ? pkg.compatible_from_tags.map((t) => String(t || '').trim()).filter(Boolean)
+      : []
+    packages.push({
+      name,
+      variant,
+      mode: String(pkg.mode || 'slim').trim(),
+      size,
+      sha256,
+      pages_url: String(pkg.pages_url || '').trim(),
+      github_url: String(pkg.github_url || '').trim(),
+      compatible_from_tags: compat,
+      code_base_tag: String(pkg.code_base_tag || '').trim(),
+      resource_base_tag: String(pkg.resource_base_tag || '').trim(),
+    })
+  }
+  return {
+    schema: Number(data.schema || 1),
+    release_tag: releaseTag,
+    max_file_bytes: Number(data.max_file_bytes || MAX_OTA_BYTES),
+    packages,
+  }
+}
+
+export function findMatchingOtaPackage(otaManifest, fwTag, fwVariant) {
+  const tag = String(fwTag || '').trim()
+  const variant = String(fwVariant || '').trim()
+  if (!tag || !variant) {
+    return { status: 'unknown_local', reason: '未检测到本地固件版本标记，请用全量包升级一次' }
+  }
+  if (!otaManifest || !otaManifest.release_tag) {
+    return { status: 'invalid_manifest', reason: 'OTA 清单无效' }
+  }
+  if (otaManifest.release_tag === tag) {
+    return { status: 'up_to_date', releaseTag: otaManifest.release_tag }
+  }
+  const pkgs = Array.isArray(otaManifest.packages) ? otaManifest.packages : []
+  const variantPkg = pkgs.find((p) => p.variant === variant && p.size > 0 && p.size < MAX_OTA_BYTES)
+  if (!variantPkg) {
+    return {
+      status: 'no_package',
+      releaseTag: otaManifest.release_tag,
+      reason: `云端暂无 ${variant} 增量包（可能超 25 MB，请用全量包）`,
+    }
+  }
+  if (!variantPkg.compatible_from_tags.includes(tag)) {
+    return {
+      status: 'incompatible',
+      releaseTag: otaManifest.release_tag,
+      pkg: variantPkg,
+      reason: `当前 ${tag} 不在增量基线内，请用全量包升级至 ${otaManifest.release_tag}`,
+    }
+  }
+  return {
+    status: 'available',
+    releaseTag: otaManifest.release_tag,
+    pkg: variantPkg,
+  }
+}
+
+export function resolveOtaPackageUrls(pkg, activeCandidate, prefs) {
+  const cfg = prefs || {}
+  const cnProxyBase = normalizeBaseUrl(cfg.cnProxyBase || DEFAULT_CN_PROXY_BASE)
+  const pagesBase = normalizeBaseUrl(cfg.pagesBase || DEFAULT_PAGES_BASE)
+  const urls = []
+  const addUnique = (source, label, url) => {
+    const clean = String(url || '').trim()
+    if (!clean) return
+    if (!urls.some((u) => u.url === clean)) {
+      urls.push({ source, label, url: clean })
+    }
+  }
+
+  const relPath = pkg && pkg.name ? `ota/${pkg.name}` : ''
+  const cnProxyUrl = relPath && cnProxyBase ? `${cnProxyBase}/${relPath}` : ''
+  const pagesUrl = (pkg && pkg.pages_url) ? pkg.pages_url : (relPath && pagesBase ? `${pagesBase}/${relPath}` : '')
+  const ghUrl = (pkg && pkg.github_url) ? pkg.github_url : ''
+
+  if (activeCandidate && activeCandidate.source === 'custom' && relPath && activeCandidate.baseUrl) {
+    addUnique('custom', '自定义', `${activeCandidate.baseUrl}/${relPath}`)
+  }
+
+  const activeSrc = (activeCandidate && activeCandidate.source) || cfg.sourceMode || 'auto'
+  if (activeSrc === 'github') {
+    addUnique('github', 'GitHub', ghUrl)
+    addUnique('cn_proxy', '国内反代', cnProxyUrl)
+    addUnique('pages', 'CF Pages', pagesUrl)
+  } else if (activeSrc === 'pages') {
+    addUnique('pages', 'CF Pages', pagesUrl)
+    addUnique('cn_proxy', '国内反代', cnProxyUrl)
+    addUnique('github', 'GitHub', ghUrl)
+  } else {
+    addUnique('cn_proxy', '国内反代', cnProxyUrl)
+    addUnique('pages', 'CF Pages', pagesUrl)
+    addUnique('github', 'GitHub', ghUrl)
+  }
+  return urls
+}
+
+export function buildOtaStageCommand(pkg, filename = 'ota_stage.zip') {
+  if (!pkg || !SHA256_RE.test(String(pkg.sha256 || '').trim())) {
+    throw new Error('Invalid OTA sha256')
+  }
+  const size = Number(pkg.size || 0)
+  if (!Number.isInteger(size) || size <= 0 || size > MAX_OTA_BYTES) {
+    throw new Error('Invalid OTA size')
+  }
+  const cleanName = String(filename || '').trim()
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,88}\.zip$/.test(cleanName) || cleanName.includes('..')) {
+    throw new Error('Invalid OTA stage filename')
+  }
+  return `ota_stage ${String(pkg.sha256).trim().toLowerCase()} ${size} ${cleanName}\n`
+}
+
+export function buildOtaClearCommand() {
+  return 'ota_clear\n'
+}

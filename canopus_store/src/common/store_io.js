@@ -20,8 +20,14 @@ import {
   formatFetchError,
   buildInstallCommand,
   buildMassInstallCommand,
+  MAX_OTA_BYTES,
   buildDisableCommand,
   buildRemoveCommand,
+  buildOtaManifestCandidates,
+  parseOtaManifest,
+  resolveOtaPackageUrls,
+  buildOtaStageCommand,
+  buildOtaClearCommand,
 } from './store_core.js'
 
 const PREFS_KEY = 'canopus_store_prefs_v1'
@@ -483,4 +489,172 @@ export function clearStoreCache(cb) {
       })
     },
   })
+}
+
+
+export function fetchOtaManifestWithFallback(prefs, cb) {
+  const candidates = buildOtaManifestCandidates(prefs)
+  if (!candidates.length) {
+    cb({ ok: false, error: '未配置可用 OTA 源' })
+    return
+  }
+
+  let idx = 0
+  const errors = []
+
+  const fetchCandidate = (cand, attempt) => {
+    fetch.fetch({
+      url: cand.url,
+      method: 'GET',
+      responseType: 'text',
+      header: { 'Cache-Control': 'no-cache' },
+      success: (res) => {
+        if (!res || (res.code && res.code !== 200)) {
+          errors.push(`${cand.label}: HTTP ${res ? res.code : '?'}`)
+          tryNext()
+          return
+        }
+        try {
+          const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data)
+          const manifest = parseOtaManifest(text)
+          cb({ ok: true, manifest, activeSource: cand })
+        } catch (e) {
+          errors.push(`${cand.label}: OTA 清单解析失败`)
+          tryNext()
+        }
+      },
+      fail: (data, code) => {
+        if (Number(code) === 204 && attempt === 0) {
+          setTimeout(() => fetchCandidate(cand, 1), TIMEOUT_RETRY_DELAY_MS)
+          return
+        }
+        errors.push(`${cand.label}: ${formatFetchError(code, data)}`)
+        tryNext()
+      },
+    })
+  }
+
+  const tryNext = () => {
+    if (idx >= candidates.length) {
+      cb({ ok: false, error: errors.join(' | ') || 'OTA 源不可达' })
+      return
+    }
+    const cand = candidates[idx++]
+    fetchCandidate(cand, 0)
+  }
+
+  tryNext()
+}
+
+export function downloadAndStageOta(pkg, activeCandidate, prefs, onProgress, onDone) {
+  const urls = resolveOtaPackageUrls(pkg, activeCandidate, prefs)
+  if (!urls.length) {
+    onDone({ ok: false, error: '无有效 OTA 下载地址' })
+    return
+  }
+  let cmd = ''
+  try {
+    cmd = buildOtaStageCommand(pkg, 'ota_stage.zip')
+  } catch (e) {
+    onDone({ ok: false, error: e && e.message ? e.message : 'OTA 参数无效' })
+    return
+  }
+
+  let idx = 0
+  const errors = []
+  const stageUri = `${STAGE_PREFIX}ota_stage.zip`
+
+  const stageTempFile = (target, tempUri) => {
+    if (onProgress) onProgress('核对大小并移交桥接校验...')
+    file.get({
+      uri: tempUri,
+      success: (meta) => {
+        const fileLen = Number((meta && meta.length) || 0)
+        if (!Number.isFinite(fileLen) || fileLen <= 0 || fileLen > MAX_OTA_BYTES) {
+          safeDelete(tempUri, () => {
+            errors.push(`${target.label}: OTA 文件大小异常`)
+            tryNext()
+          })
+          return
+        }
+        if (pkg.size > 0 && fileLen !== pkg.size) {
+          safeDelete(tempUri, () => {
+            errors.push(`${target.label}: 大小不匹配 (${fileLen}/${pkg.size})`)
+            tryNext()
+          })
+          return
+        }
+        moveTempToStage(tempUri, stageUri, (ok, err) => {
+          if (!ok) {
+            onDone({ ok: false, error: `暂存 OTA 失败: ${err || '未知错误'}` })
+            return
+          }
+          writeTextOverwrite(INSTALL_CMD_URI, cmd, (cmdOk) => {
+            onDone({
+              ok: cmdOk,
+              source: target.label,
+              size: fileLen,
+              sha256: pkg.sha256,
+              error: cmdOk ? '' : '写入桥接命令失败',
+            })
+          })
+        })
+      },
+      fail: (data, code) => {
+        safeDelete(tempUri, () => {
+          errors.push(`${target.label}: 读取文件信息失败(${code || data || '?'})`)
+          tryNext()
+        })
+      },
+    })
+  }
+
+  const fetchTarget = (target, attempt) => {
+    if (onProgress) {
+      onProgress(attempt > 0
+        ? `重试 ${target.label} 下载增量包...`
+        : `正从 ${target.label} 下载增量包...`)
+    }
+    fetch.fetch({
+      url: target.url,
+      method: 'GET',
+      responseType: 'file',
+      success: (res) => {
+        if (!res || (res.code && res.code !== 200)) {
+          errors.push(`${target.label}: HTTP ${res ? res.code : '?'}`)
+          tryNext()
+          return
+        }
+        if (typeof res.data === 'string' && res.data.trim().length > 0) {
+          stageTempFile(target, res.data.trim())
+          return
+        }
+        errors.push(`${target.label}: 运行时未返回临时文件路径`)
+        tryNext()
+      },
+      fail: (data, code) => {
+        if (Number(code) === 204 && attempt === 0) {
+          setTimeout(() => fetchTarget(target, 1), TIMEOUT_RETRY_DELAY_MS)
+          return
+        }
+        errors.push(`${target.label}: ${formatFetchError(code, data)}`)
+        tryNext()
+      },
+    })
+  }
+
+  const tryNext = () => {
+    if (idx >= urls.length) {
+      onDone({ ok: false, error: errors.join(' | ') || 'OTA 下载失败' })
+      return
+    }
+    const target = urls[idx++]
+    fetchTarget(target, 0)
+  }
+
+  tryNext()
+}
+
+export function sendOtaClear(cb) {
+  writeTextOverwrite(INSTALL_CMD_URI, buildOtaClearCommand(), cb)
 }

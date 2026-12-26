@@ -19,6 +19,13 @@ import {
   isSafeMassFilename,
   buildMassInstallCommand,
   describeBridgeResult,
+  MAX_OTA_BYTES,
+  buildOtaManifestCandidates,
+  parseOtaManifest,
+  findMatchingOtaPackage,
+  resolveOtaPackageUrls,
+  buildOtaStageCommand,
+  buildOtaClearCommand,
 } from '../src/common/store_core.js'
 
 test('sha256Hex matches FIPS 180-4 test vectors', () => {
@@ -265,3 +272,63 @@ test('describeBridgeResult translates crash quarantine (-28) and bridge statuses
   assert.equal(describeBridgeResult({}), '')
 })
 
+
+
+test('buildOtaManifestCandidates prioritizes CN proxy then CF Pages in auto mode', () => {
+  const cands = buildOtaManifestCandidates({ sourceMode: 'auto' })
+  assert.equal(cands.length, 2)
+  assert.equal(cands[0].url, 'https://store-cf.luomu-theend.xyz/ota/manifest.json')
+  assert.equal(cands[1].url, 'https://canopus-store-o65m.pages.dev/ota/manifest.json')
+
+  const pagesOnly = buildOtaManifestCandidates({ sourceMode: 'pages' })
+  assert.equal(pagesOnly.length, 1)
+  assert.equal(pagesOnly[0].source, 'pages')
+})
+
+test('parseOtaManifest and findMatchingOtaPackage validate version & variant baselines', () => {
+  const digest = 'a'.repeat(64)
+  const manifest = parseOtaManifest({
+    schema: 1,
+    release_tag: 'v2.1.0',
+    packages: [
+      {
+        name: '3.110.078_o65m_os4_code_slim.zip',
+        variant: 'os4',
+        mode: 'slim',
+        size: 3145728,
+        sha256: digest,
+        pages_url: 'https://canopus-store-o65m.pages.dev/ota/3.110.078_o65m_os4_code_slim.zip',
+        github_url: 'https://github.com/xxvinciaxx/o65m-hyperos4-hybrid/releases/download/v2.1.0/3.110.078_o65m_os4_code_slim.zip',
+        compatible_from_tags: ['v2.0.9'],
+      },
+    ],
+  })
+
+  const avail = findMatchingOtaPackage(manifest, 'v2.0.9', 'os4')
+  assert.equal(avail.status, 'available')
+  assert.equal(avail.pkg.size, 3145728)
+
+  const upToDate = findMatchingOtaPackage(manifest, 'v2.1.0', 'os4')
+  assert.equal(upToDate.status, 'up_to_date')
+
+  const incompat = findMatchingOtaPackage(manifest, 'v2.0.1', 'os4')
+  assert.equal(incompat.status, 'incompatible')
+
+  const missingVar = findMatchingOtaPackage(manifest, 'v2.0.9', 'os4_private')
+  assert.equal(missingVar.status, 'no_package')
+
+  const unknownLocal = findMatchingOtaPackage(manifest, '', '')
+  assert.equal(unknownLocal.status, 'unknown_local')
+
+  const urls = resolveOtaPackageUrls(avail.pkg, { source: 'cn_proxy' }, { sourceMode: 'auto' })
+  assert.equal(urls[0].url, 'https://store-cf.luomu-theend.xyz/ota/3.110.078_o65m_os4_code_slim.zip')
+  assert.equal(urls[1].source, 'pages')
+  assert.equal(urls[2].source, 'github')
+
+  assert.equal(
+    buildOtaStageCommand(avail.pkg),
+    `ota_stage ${digest} 3145728 ota_stage.zip\n`
+  )
+  assert.equal(buildOtaClearCommand(), 'ota_clear\n')
+  assert.throws(() => buildOtaStageCommand({ sha256: digest, size: MAX_OTA_BYTES + 1 }))
+})

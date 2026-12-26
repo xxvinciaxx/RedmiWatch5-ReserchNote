@@ -5,10 +5,29 @@
     </div>
     <scroll class="scroller" scroll-y="true" bounces="true">
       <div class="header">
-        <text class="title">下载源设置</text>
+        <text class="title">设置与系统更新</text>
       </div>
 
-      <text class="sec-label">选择策略</text>
+      <text class="sec-label">系统固件增量 OTA (eSIM / 蓝牙网)</text>
+
+      <div class="ota-card">
+        <text class="opt-title">{{ fwLabel }}</text>
+        <text class="opt-sub">{{ otaStatusText }}</text>
+
+        <div class="ota-btn-row">
+          <div class="ota-btn-check" onclick="onCheckOta">
+            <text class="ota-btn-txt">{{ otaBusy ? '处理中...' : '检查更新' }}</text>
+          </div>
+          <div class="ota-btn-dl" if="{{ otaAvailable && !otaStaged }}" onclick="onDownloadOta">
+            <text class="ota-btn-txt">下载校验</text>
+          </div>
+          <div class="ota-btn-clr" if="{{ otaStaged }}" onclick="onClearOta">
+            <text class="ota-btn-txt">取消待刷</text>
+          </div>
+        </div>
+      </div>
+
+      <text class="sec-label">下载源策略</text>
 
       <div
         class="{{ sourceMode === 'auto' ? 'opt-btn opt-active' : 'opt-btn' }}"
@@ -76,12 +95,18 @@ import {
   DEFAULT_CN_PROXY_BASE,
   DEFAULT_PAGES_BASE,
   DEFAULT_GITHUB_RELEASE_BASE,
+  findMatchingOtaPackage,
+  formatBytes,
 } from '../../common/store_core.js'
 import { o65mCore } from '../../common/o65m_core_sdk.js'
 import {
   loadPrefs,
   savePrefs,
   clearStoreCache,
+  readStoreStatus,
+  fetchOtaManifestWithFallback,
+  downloadAndStageOta,
+  sendOtaClear,
 } from '../../common/store_io.js'
 
 export default {
@@ -94,15 +119,32 @@ export default {
     coreOnline: false,
     pageVisible: false,
     glassBgUri: '',
+    fwTag: '',
+    fwVariant: '',
+    fwLabel: '当前固件: 读取中...',
+    otaStaged: false,
+    otaAvailable: false,
+    otaBusy: false,
+    otaStatusText: '点击「检查更新」比对云端增量包',
+    otaPkg: null,
+    otaActiveSource: null,
+    otaReleaseTag: '',
+    otaPollTimer: null,
   },
 
   onHide() {
     this.pageVisible = false
+    this.stopOtaPoll()
     o65mCore.cancelPageEffects()
+  },
+
+  onDestroy() {
+    this.stopOtaPoll()
   },
 
   onShow() {
     this.pageVisible = true
+    this.refreshBridgeOtaState()
     o65mCore.consumePendingAction(null, { currentUri: 'pages/settings' }).then((act) => {
       if (act && act.uri === 'pages/index') router.back()
     })
@@ -140,17 +182,159 @@ export default {
       this.pagesBase = prefs.pagesBase || DEFAULT_PAGES_BASE
       this.githubBase = prefs.githubBase || DEFAULT_GITHUB_RELEASE_BASE
     })
+    this.refreshBridgeOtaState()
+  },
+
+  currentPrefs() {
+    return {
+      sourceMode: this.sourceMode,
+      cnProxyBase: this.cnProxyBase,
+      pagesBase: this.pagesBase,
+      githubBase: this.githubBase,
+    }
+  },
+
+  stopOtaPoll() {
+    if (this.otaPollTimer) {
+      clearInterval(this.otaPollTimer)
+      this.otaPollTimer = null
+    }
+  },
+
+  refreshBridgeOtaState() {
+    readStoreStatus((st) => {
+      if (!st || typeof st !== 'object') return
+      this.fwTag = String(st.fw_tag || '').trim()
+      this.fwVariant = String(st.fw_variant || '').trim()
+      this.otaStaged = Boolean(st.ota_staged)
+      if (this.fwTag && this.fwVariant) {
+        this.fwLabel = `当前固件: ${this.fwTag} (${this.fwVariant})`
+      } else if (this.fwTag) {
+        this.fwLabel = `当前固件: ${this.fwTag}`
+      } else {
+        this.fwLabel = '当前固件: 未标记 (需新版固件)'
+      }
+      if (this.otaStaged && !this.otaBusy) {
+        this.otaStatusText = '增量包已校验就绪！保持电量≥30%，长按表冠重启自动刷入'
+      }
+    })
+  },
+
+  onCheckOta() {
+    if (this.otaBusy) return
+    this.otaBusy = true
+    this.otaAvailable = false
+    this.otaPkg = null
+    this.otaStatusText = '正在通过网络拉取 OTA 清单...'
+    fetchOtaManifestWithFallback(this.currentPrefs(), (res) => {
+      this.otaBusy = false
+      if (!res || !res.ok || !res.manifest) {
+        this.otaStatusText = `检查失败: ${(res && res.error) || '网络异常'}`
+        return
+      }
+      this.otaActiveSource = res.activeSource || null
+      const match = findMatchingOtaPackage(res.manifest, this.fwTag, this.fwVariant)
+      if (match.status === 'available' && match.pkg) {
+        this.otaAvailable = true
+        this.otaPkg = match.pkg
+        this.otaReleaseTag = match.releaseTag || ''
+        this.otaStatusText = `发现增量更新 ${this.otaReleaseTag} (${formatBytes(match.pkg.size)})，来源: ${this.otaActiveSource ? this.otaActiveSource.label : '云端'}`
+      } else if (match.status === 'up_to_date') {
+        this.otaStatusText = `已是最新版本 (${match.releaseTag})`
+      } else {
+        this.otaStatusText = match.reason || '暂无可用增量更新'
+      }
+    })
+  },
+
+  onDownloadOta() {
+    if (this.otaBusy || !this.otaPkg) return
+    this.otaBusy = true
+    this.otaStatusText = '正在下载增量包...'
+    downloadAndStageOta(
+      this.otaPkg,
+      this.otaActiveSource,
+      this.currentPrefs(),
+      (msg) => {
+        this.otaStatusText = msg
+      },
+      (res) => {
+        if (!res || !res.ok) {
+          this.otaBusy = false
+          this.otaStatusText = `下载失败: ${(res && res.error) || '未知错误'}`
+          return
+        }
+        this.otaStatusText = '下载完成，桥接正在流式校验 SHA-256...'
+        this.pollBridgeOtaStageResult()
+      }
+    )
+  },
+
+  pollBridgeOtaStageResult() {
+    this.stopOtaPoll()
+    let ticks = 0
+    this.otaPollTimer = setInterval(() => {
+      ticks += 1
+      readStoreStatus((st) => {
+        const msg = String((st && st.last_msg) || '')
+        if (st && st.last_id === 'fw_ota' && msg && msg !== 'ready') {
+          this.stopOtaPoll()
+          this.otaBusy = false
+          this.otaStaged = Boolean(st.ota_staged)
+          if (st.last_ok && msg === 'ota_staged_reboot') {
+            this.otaAvailable = false
+            this.otaStatusText = 'SHA-256 校验通过！保持电量≥30%，长按表冠重启自动刷入'
+            if (this.coreOnline) {
+              o65mCore.showMiniWindow({
+                id: 'fw_ota_ready',
+                title: `固件 ${this.otaReleaseTag || 'OTA'} 已就绪`,
+                body: '长按表冠重启即可自动刷入增量包',
+                progress: 100,
+                accentRgb: 0x34D399,
+                durationMs: 10000,
+                persistent: false,
+                expanded: true,
+              })
+            }
+          } else {
+            this.otaStatusText = `桥接校验失败: ${msg}`
+          }
+          return
+        }
+        if (ticks >= 180) {
+          this.stopOtaPoll()
+          this.otaBusy = false
+          this.otaStatusText = '等待桥接校验超时，请重试'
+        } else {
+          this.otaStatusText = `桥接流式校验 SHA-256 中... (${ticks}s)`
+        }
+      })
+    }, 1000)
+  },
+
+  onClearOta() {
+    if (this.otaBusy) return
+    this.otaBusy = true
+    this.otaStatusText = '正在清除待刷 OTA 包...'
+    sendOtaClear((ok) => {
+      if (!ok) {
+        this.otaBusy = false
+        this.otaStatusText = '发送清除命令失败'
+        return
+      }
+      setTimeout(() => {
+        this.otaBusy = false
+        this.otaStaged = false
+        this.otaStatusText = '已取消待刷更新，重启将正常开机'
+        this.refreshBridgeOtaState()
+      }, 1500)
+    })
   },
 
   selectMode(mode) {
     this.sourceMode = mode
     savePrefs(
-      {
-        sourceMode: mode,
-        cnProxyBase: this.cnProxyBase,
-        pagesBase: this.pagesBase,
-        githubBase: this.githubBase,
-      },
+      this.currentPrefs(),
       (ok) => {
         this.tip = ok ? '已保存，返回主页刷新生效' : '保存失败'
       }
@@ -229,6 +413,57 @@ export default {
   opacity: 0.42;
 }
 
+.ota-card {
+  width: 384px;
+  background-color: rgba(15, 41, 64, 0.85);
+  border-width: 2px;
+  border-color: rgba(56, 189, 248, 0.5);
+  border-radius: 20px;
+  padding: 16px 18px;
+  margin-bottom: 16px;
+  flex-direction: column;
+}
+
+.ota-btn-row {
+  width: 344px;
+  flex-direction: row;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+
+.ota-btn-check {
+  width: 164px;
+  height: 48px;
+  background-color: #2563eb;
+  border-radius: 24px;
+  justify-content: center;
+  align-items: center;
+}
+
+.ota-btn-dl {
+  width: 164px;
+  height: 48px;
+  background-color: #059669;
+  border-radius: 24px;
+  justify-content: center;
+  align-items: center;
+}
+
+.ota-btn-clr {
+  width: 164px;
+  height: 48px;
+  background-color: #b91c1c;
+  border-radius: 24px;
+  justify-content: center;
+  align-items: center;
+}
+
+.ota-btn-txt {
+  font-size: 20px;
+  font-weight: bold;
+  color: #ffffff;
+}
+
 .core-row {
   width: 384px;
   flex-direction: row;
@@ -305,7 +540,7 @@ export default {
 .opt-sub {
   font-size: 18px;
   color: #9ca3af;
-  lines: 2;
+  lines: 3;
 }
 
 .action-row {
