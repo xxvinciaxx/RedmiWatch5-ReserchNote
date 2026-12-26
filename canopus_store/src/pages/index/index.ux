@@ -1,8 +1,5 @@
 <template>
-  <stack class="page">
-    <div class="glass-layer">
-      <image class="glass-bg" if="{{ glassBgUri }}" src="{{ glassBgUri }}" onerror="onGlassBgError"></image>
-    </div>
+  <div class="page">
     <scroll class="scroller" scroll-y="true" bounces="true">
       <div class="header">
         <text class="title">模块商店</text>
@@ -75,7 +72,7 @@
         <text class="footer-txt" if="{{ releaseTag }}">版本 {{ releaseTag }}</text>
       </div>
     </scroll>
-  </stack>
+  </div>
 </template>
 
 <script>
@@ -121,7 +118,6 @@ export default {
     pollTimer: null,
     probeTimer: null,
     probedOnce: false,
-    glassBgUri: '',
     pageVisible: false,
   },
 
@@ -137,7 +133,6 @@ export default {
         if (this.modules.length) readStoreStatus((st) => this.recoverBusyState(st))
       }
     })
-    this.refreshGlassBg()
     loadPrefs((prefs) => {
       this.prefs = prefs
       loadInstalledCache((cachedInstalled) => {
@@ -273,6 +268,7 @@ export default {
     readStoreStatus((st) => this.applyStatus(st))
     fetchManifestWithFallback(this.prefs, (res) => {
       this.loading = false
+      if (!this.pageVisible) return
       if (res && res.ok) {
         this.activeSource = res.activeSource
         this.applyManifest(res.manifest, res.activeSource ? res.activeSource.label : '在线')
@@ -624,30 +620,6 @@ export default {
     )
   },
 
-  onGlassBgError() {
-    this.glassBgUri = ''
-  },
-
-  refreshGlassBg() {
-    const startLiveCapture = () => {
-      o65mCore.captureGlass({ out: 'store_glass.png', w: 108, h: 128, r: 6, tint: '1AFFFFFF' }).then((res) => {
-        if (res && res.ok && res.uri) {
-          if (this.pageVisible) this.glassBgUri = res.uri
-        }
-      })
-    }
-    if (!this.glassBgUri) {
-      o65mCore.findCachedGlass({ out: 'store_glass.png' }).then((cachedUri) => {
-        if (this.pageVisible && cachedUri && !this.glassBgUri) {
-          this.glassBgUri = cachedUri
-        }
-        if (this.pageVisible) startLiveCapture()
-      })
-      return
-    }
-    startLiveCapture()
-  },
-
   openSettings() {
     router.push({ uri: 'pages/settings' })
   },
@@ -659,19 +631,6 @@ export default {
   width: 432px;
   height: 100%;
   background-color: #000000;
-}
-
-.glass-layer {
-  width: 432px;
-  height: 514px;
-  background-color: #000000;
-}
-
-.glass-bg {
-  width: 432px;
-  height: 514px;
-  object-fit: cover;
-  opacity: 0.42;
 }
 
 .scroller {
@@ -784,9 +743,9 @@ export default {
 
 .card {
   width: 384px;
-  background-color: rgba(22, 24, 29, 0.82);
+  background-color: #16181d;
   border-width: 1px;
-  border-color: rgba(255, 255, 255, 0.12);
+  border-color: #2a2f3a;
   border-radius: 22px;
   padding: 18px;
   margin-bottom: 14px;

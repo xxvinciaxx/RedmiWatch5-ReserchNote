@@ -131,15 +131,18 @@ export default {
     otaActiveSource: null,
     otaReleaseTag: '',
     otaPollTimer: null,
+    otaClearTimer: null,
   },
 
   onHide() {
     this.pageVisible = false
+    this.glassBgUri = ''
     this.stopOtaPoll()
     o65mCore.cancelPageEffects()
   },
 
   onDestroy() {
+    this.pageVisible = false
     this.stopOtaPoll()
   },
 
@@ -147,29 +150,8 @@ export default {
     this.pageVisible = true
     this.refreshBridgeOtaState()
     o65mCore.consumePendingAction(null, { currentUri: 'pages/settings' }).then((act) => {
-      if (act && act.uri === 'pages/index') router.back()
+      if (this.pageVisible && act && act.uri === 'pages/index') router.back()
     })
-    const runProbeAndGlass = () => {
-      o65mCore.probe().then((res) => {
-        if (!this.pageVisible) return
-        this.coreOnline = Boolean(res && res.ok)
-        if (this.coreOnline) {
-          o65mCore.captureGlass({ out: 'store_glass.png', w: 108, h: 128, r: 6, tint: '1AFFFFFF' }).then((g) => {
-            if (this.pageVisible && g && g.ok && g.uri) this.glassBgUri = g.uri
-          })
-        }
-      })
-    }
-    if (!this.glassBgUri) {
-      o65mCore.findCachedGlass({ out: 'store_glass.png' }).then((cachedUri) => {
-        if (this.pageVisible && cachedUri && !this.glassBgUri) {
-          this.glassBgUri = cachedUri
-        }
-        if (this.pageVisible) runProbeAndGlass()
-      })
-    } else {
-      runProbeAndGlass()
-    }
   },
 
   onGlassBgError() {
@@ -183,7 +165,6 @@ export default {
       this.pagesBase = prefs.pagesBase || DEFAULT_PAGES_BASE
       this.githubBase = prefs.githubBase || DEFAULT_GITHUB_RELEASE_BASE
     })
-    this.refreshBridgeOtaState()
   },
 
   currentPrefs() {
@@ -200,11 +181,15 @@ export default {
       clearInterval(this.otaPollTimer)
       this.otaPollTimer = null
     }
+    if (this.otaClearTimer) {
+      clearTimeout(this.otaClearTimer)
+      this.otaClearTimer = null
+    }
   },
 
   refreshBridgeOtaState() {
     readStoreStatus((st) => {
-      if (!st || typeof st !== 'object') return
+      if (!this.pageVisible || !st || typeof st !== 'object') return
       this.fwTag = String(st.fw_tag || '').trim()
       this.fwVariant = String(st.fw_variant || '').trim()
       this.otaStaged = Boolean(st.ota_staged)
@@ -229,6 +214,7 @@ export default {
     this.otaStatusText = '正在通过网络拉取 OTA 清单...'
     fetchOtaManifestWithFallback(this.currentPrefs(), (res) => {
       this.otaBusy = false
+      if (!this.pageVisible) return
       if (!res || !res.ok || !res.manifest) {
         this.otaStatusText = `检查失败: ${(res && res.error) || '网络异常'}`
         return
@@ -260,12 +246,18 @@ export default {
         this.currentPrefs(),
         reqId,
         (msg) => {
-          this.otaStatusText = msg
+          if (this.pageVisible) this.otaStatusText = msg
         },
         (res) => {
           if (!res || !res.ok) {
             this.otaBusy = false
-            this.otaStatusText = `下载失败: ${(res && res.error) || '未知错误'}`
+            if (this.pageVisible) {
+              this.otaStatusText = `下载失败: ${(res && res.error) || '未知错误'}`
+            }
+            return
+          }
+          if (!this.pageVisible) {
+            this.otaBusy = false
             return
           }
           this.otaStatusText = '下载完成，桥接正在流式校验 SHA-256...'
@@ -277,6 +269,7 @@ export default {
     if (battery && typeof battery.getStatus === 'function') {
       battery.getStatus({
         success: (b) => {
+          if (!this.pageVisible) return
           const lvl = Number((b && b.level) || 0)
           const pct = lvl <= 1 ? Math.round(lvl * 100) : Math.round(lvl)
           const charging = Boolean(b && b.charging)
@@ -286,7 +279,7 @@ export default {
           }
           startDownload()
         },
-        fail: () => startDownload(),
+        fail: () => { if (this.pageVisible) startDownload() },
       })
     } else {
       startDownload()
@@ -295,10 +288,16 @@ export default {
 
   pollBridgeOtaStageResult(reqId) {
     this.stopOtaPoll()
+    if (!this.pageVisible) return
     let ticks = 0
-    this.otaPollTimer = setInterval(() => {
+    const timer = setInterval(() => {
+      if (!this.pageVisible || timer !== this.otaPollTimer) {
+        this.stopOtaPoll()
+        return
+      }
       ticks += 1
       readStoreStatus((st) => {
+        if (!this.pageVisible || timer !== this.otaPollTimer) return
         const msg = String((st && st.last_msg) || '')
         const ver = String((st && st.last_ver) || '')
         if (st && st.last_id === 'fw_ota' && ver === reqId && msg && msg !== 'ota_verifying') {
@@ -334,6 +333,7 @@ export default {
         }
       })
     }, 1000)
+    this.otaPollTimer = timer
   },
 
   onClearOta() {
@@ -341,13 +341,19 @@ export default {
     this.otaBusy = true
     this.otaStatusText = '正在清除待刷 OTA 包...'
     sendOtaClear((ok) => {
+      if (!this.pageVisible) {
+        this.otaBusy = false
+        return
+      }
       if (!ok) {
         this.otaBusy = false
         this.otaStatusText = '发送清除命令失败'
         return
       }
-      setTimeout(() => {
+      this.otaClearTimer = setTimeout(() => {
+        this.otaClearTimer = null
         this.otaBusy = false
+        if (!this.pageVisible) return
         this.otaStaged = false
         this.otaStatusText = '已取消待刷更新，重启将正常开机'
         this.refreshBridgeOtaState()
@@ -373,7 +379,8 @@ export default {
 
   onDemoGlass() {
     this.tip = '正在渲染液态玻璃...'
-    o65mCore.captureGlass({ out: 'store_glass.png', w: 108, h: 128, r: 6, tint: '24A78BFA' }).then((res) => {
+    o65mCore.captureGlass({ out: 'settings_glass_demo.png', w: 108, h: 128, r: 6, tint: '24A78BFA' }).then((res) => {
+      if (!this.pageVisible) return
       if (res && res.ok && res.uri) {
         this.coreOnline = true
         this.glassBgUri = res.uri
@@ -439,9 +446,9 @@ export default {
 
 .ota-card {
   width: 384px;
-  background-color: rgba(15, 41, 64, 0.85);
+  background-color: #0f2940;
   border-width: 2px;
-  border-color: rgba(56, 189, 248, 0.5);
+  border-color: #1e4d73;
   border-radius: 20px;
   padding: 16px 18px;
   margin-bottom: 16px;
@@ -498,9 +505,9 @@ export default {
 .core-btn {
   width: 120px;
   height: 50px;
-  background-color: rgba(15, 41, 64, 0.85);
+  background-color: #0f2940;
   border-width: 1px;
-  border-color: rgba(56, 189, 248, 0.45);
+  border-color: #1e4d73;
   border-radius: 22px;
   justify-content: center;
   align-items: center;

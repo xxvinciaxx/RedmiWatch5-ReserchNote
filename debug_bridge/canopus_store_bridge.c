@@ -1835,6 +1835,7 @@ static void process_ota_stage_cmd(const char *cur) {
     struct bridge_sha256_ctx sha;
     bridge_sha256_init(&sha);
     uint32_t total = 0u;
+    uint32_t yield_bytes = 0u;
     uint8_t magic[4] = {0, 0, 0, 0};
     uint32_t magic_got = 0u;
 
@@ -1861,6 +1862,11 @@ static void process_ota_stage_cmd(const char *cur) {
             return;
         }
         bridge_sha256_update(&sha, g_copy_buf, ur);
+        yield_bytes += ur;
+        if (yield_bytes >= 65536u) {
+            yield_bytes = 0u;
+            usleep(2000u);
+        }
     }
     close(fd_in);
 
@@ -1910,6 +1916,7 @@ static void process_ota_stage_cmd(const char *cur) {
     }
 
     uint32_t copied = 0u;
+    uint32_t copy_yield = 0u;
     int copy_ok = 1;
     for (;;) {
         int r = read(fd_in, g_copy_buf, COPY_BUF_SIZE);
@@ -1923,6 +1930,11 @@ static void process_ota_stage_cmd(const char *cur) {
         }
         if (!copy_ok) break;
         copied += (uint32_t)r;
+        copy_yield += (uint32_t)r;
+        if (copy_yield >= 65536u) {
+            copy_yield = 0u;
+            usleep(2000u);
+        }
     }
     if (copy_ok && copied == expected_size) {
         (void)fsync(fd_out);

@@ -1,8 +1,8 @@
 {
   "package": "com.canopus.store",
   "name": "模块商店",
-  "versionName": "1.2.5",
-  "versionCode": 11,
+  "versionName": "1.2.6",
+  "versionCode": 12,
   "minPlatformVersion": 1000,
   "icon": "/common/icon.png",
   "deviceTypeList": [
