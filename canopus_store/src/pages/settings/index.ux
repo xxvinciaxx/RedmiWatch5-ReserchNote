@@ -15,7 +15,15 @@
         onclick="selectMode('auto')"
       >
         <text class="opt-title">自动切换 (推荐)</text>
-        <text class="opt-sub">Cloudflare Pages 主源，失败回退 GitHub</text>
+        <text class="opt-sub">国内反代优先，失败回退 CF Pages / GitHub</text>
+      </div>
+
+      <div
+        class="{{ sourceMode === 'cn_proxy' ? 'opt-btn opt-active' : 'opt-btn' }}"
+        onclick="selectMode('cn_proxy')"
+      >
+        <text class="opt-title">仅国内反代源</text>
+        <text class="opt-sub">{{ cnProxyBase }}</text>
       </div>
 
       <div
@@ -65,6 +73,7 @@
 <script>
 import router from '@system.router'
 import {
+  DEFAULT_CN_PROXY_BASE,
   DEFAULT_PAGES_BASE,
   DEFAULT_GITHUB_RELEASE_BASE,
 } from '../../common/store_core.js'
@@ -78,6 +87,7 @@ import {
 export default {
   private: {
     sourceMode: 'auto',
+    cnProxyBase: DEFAULT_CN_PROXY_BASE,
     pagesBase: DEFAULT_PAGES_BASE,
     githubBase: DEFAULT_GITHUB_RELEASE_BASE,
     tip: '',
@@ -126,6 +136,7 @@ export default {
   onInit() {
     loadPrefs((prefs) => {
       this.sourceMode = prefs.sourceMode || 'auto'
+      this.cnProxyBase = prefs.cnProxyBase || DEFAULT_CN_PROXY_BASE
       this.pagesBase = prefs.pagesBase || DEFAULT_PAGES_BASE
       this.githubBase = prefs.githubBase || DEFAULT_GITHUB_RELEASE_BASE
     })
@@ -136,6 +147,7 @@ export default {
     savePrefs(
       {
         sourceMode: mode,
+        cnProxyBase: this.cnProxyBase,
         pagesBase: this.pagesBase,
         githubBase: this.githubBase,
       },

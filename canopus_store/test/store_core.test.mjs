@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { sha256Hex } from '../src/common/sha256.js'
 import {
+  DEFAULT_CN_PROXY_BASE,
   DEFAULT_PAGES_BASE,
   DEFAULT_GITHUB_RELEASE_BASE,
   buildManifestCandidates,
@@ -37,13 +38,20 @@ test('sha256Hex matches FIPS 180-4 test vectors', () => {
   assert.equal(sha256Hex(raw), sha256Hex(raw.buffer))
 })
 
-test('buildManifestCandidates orders Cloudflare Pages primary then GitHub fallback', () => {
+test('buildManifestCandidates orders CN proxy primary then CF Pages and GitHub fallback', () => {
   const autoList = buildManifestCandidates({ sourceMode: 'auto' })
-  assert.equal(autoList.length, 2)
-  assert.equal(autoList[0].source, 'pages')
-  assert.equal(autoList[0].url, `${DEFAULT_PAGES_BASE}/manifest.json`)
-  assert.equal(autoList[1].source, 'github')
-  assert.equal(autoList[1].url, `${DEFAULT_GITHUB_RELEASE_BASE}/canopus_manifest.json`)
+  assert.equal(autoList.length, 3)
+  assert.equal(autoList[0].source, 'cn_proxy')
+  assert.equal(autoList[0].url, `${DEFAULT_CN_PROXY_BASE}/manifest.json`)
+  assert.equal(autoList[1].source, 'pages')
+  assert.equal(autoList[1].url, `${DEFAULT_PAGES_BASE}/manifest.json`)
+  assert.equal(autoList[2].source, 'github')
+  assert.equal(autoList[2].url, `${DEFAULT_GITHUB_RELEASE_BASE}/canopus_manifest.json`)
+
+  const cnOnly = buildManifestCandidates({ sourceMode: 'cn_proxy' })
+  assert.equal(cnOnly.length, 1)
+  assert.equal(cnOnly[0].source, 'cn_proxy')
+  assert.equal(cnOnly[0].url, `${DEFAULT_CN_PROXY_BASE}/manifest.json`)
 
   const ghOnly = buildManifestCandidates({ sourceMode: 'github' })
   assert.equal(ghOnly.length, 1)
@@ -104,15 +112,24 @@ test('resolveModuleUrl respects active source and includes fallback', () => {
     pages_path: 'modules/scrollbar-1.1.0.canopus',
   }
 
+  const fromCnProxy = resolveModuleUrl(mod, { source: 'cn_proxy' }, { sourceMode: 'auto' })
+  assert.equal(fromCnProxy.length, 3)
+  assert.equal(fromCnProxy[0].source, 'cn_proxy')
+  assert.equal(fromCnProxy[0].url, `${DEFAULT_CN_PROXY_BASE}/modules/scrollbar-1.1.0.canopus`)
+  assert.equal(fromCnProxy[1].source, 'pages')
+  assert.equal(fromCnProxy[2].source, 'github')
+
   const fromPages = resolveModuleUrl(mod, { source: 'pages' }, { sourceMode: 'auto' })
-  assert.equal(fromPages.length, 2)
+  assert.equal(fromPages.length, 3)
   assert.equal(fromPages[0].source, 'pages')
-  assert.equal(fromPages[1].source, 'github')
+  assert.equal(fromPages[1].source, 'cn_proxy')
+  assert.equal(fromPages[2].source, 'github')
 
   const fromGithub = resolveModuleUrl(mod, { source: 'github' }, { sourceMode: 'auto' })
-  assert.equal(fromGithub.length, 2)
+  assert.equal(fromGithub.length, 3)
   assert.equal(fromGithub[0].source, 'github')
-  assert.equal(fromGithub[1].source, 'pages')
+  assert.equal(fromGithub[1].source, 'cn_proxy')
+  assert.equal(fromGithub[2].source, 'pages')
 })
 
 test('verifyModulePayload validates SHA-256, size, and rejects tampering', () => {

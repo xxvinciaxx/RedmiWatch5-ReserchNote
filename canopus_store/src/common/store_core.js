@@ -1,6 +1,6 @@
 /*
  * Pure logic for Canopus Store:
- *   - Source URL resolution (Cloudflare Pages primary -> GitHub Releases fallback)
+ *   - Source URL resolution (CN Reverse Proxy primary -> Cloudflare Pages -> GitHub Releases fallback)
  *   - Manifest parsing, normalization & schema validation
  *   - SHA-256 & payload size verification
  *   - Staging command serialization
@@ -8,6 +8,7 @@
 
 import { sha256Hex } from './sha256.js'
 
+export const DEFAULT_CN_PROXY_BASE = 'https://store-cf.luomu-theend.xyz'
 export const DEFAULT_PAGES_BASE = 'https://canopus-store-o65m.pages.dev'
 export const DEFAULT_GITHUB_RELEASE_BASE =
   'https://github.com/xxvinciaxx/o65m-hyperos4-hybrid/releases/latest/download'
@@ -26,18 +27,23 @@ export function normalizeBaseUrl(url) {
 
 /**
  * Returns ordered list of manifest endpoints to try:
- *   mode === 'auto'   -> [Pages, GitHub]
- *   mode === 'pages'  -> [Pages]
- *   mode === 'github' -> [GitHub]
- *   mode === 'custom' -> [Custom, GitHub]
+ *   mode === 'auto'     -> [CN Proxy, Pages, GitHub]
+ *   mode === 'cn_proxy' -> [CN Proxy]
+ *   mode === 'pages'    -> [Pages]
+ *   mode === 'github'   -> [GitHub]
+ *   mode === 'custom'   -> [Custom, GitHub]
  */
 export function buildManifestCandidates(prefs) {
   const cfg = prefs || {}
   const mode = cfg.sourceMode || 'auto'
+  const cnProxyBase = normalizeBaseUrl(cfg.cnProxyBase || DEFAULT_CN_PROXY_BASE)
   const pagesBase = normalizeBaseUrl(cfg.pagesBase || DEFAULT_PAGES_BASE)
   const ghBase = normalizeBaseUrl(cfg.githubBase || DEFAULT_GITHUB_RELEASE_BASE)
   const customManifest = String(cfg.customManifestUrl || '').trim()
 
+  const cnProxyItem = cnProxyBase
+    ? { source: 'cn_proxy', label: '国内反代', baseUrl: cnProxyBase, url: `${cnProxyBase}/manifest.json` }
+    : null
   const pagesItem = pagesBase
     ? { source: 'pages', label: 'CF Pages', baseUrl: pagesBase, url: `${pagesBase}/manifest.json` }
     : null
@@ -45,6 +51,7 @@ export function buildManifestCandidates(prefs) {
     ? { source: 'github', label: 'GitHub', baseUrl: ghBase, url: `${ghBase}/canopus_manifest.json` }
     : null
 
+  if (mode === 'cn_proxy') return cnProxyItem ? [cnProxyItem] : []
   if (mode === 'pages') return pagesItem ? [pagesItem] : []
   if (mode === 'github') return ghItem ? [ghItem] : []
   if (mode === 'custom') {
@@ -58,6 +65,7 @@ export function buildManifestCandidates(prefs) {
   }
 
   const out = []
+  if (cnProxyItem) out.push(cnProxyItem)
   if (pagesItem) out.push(pagesItem)
   if (ghItem) out.push(ghItem)
   return out
@@ -65,6 +73,7 @@ export function buildManifestCandidates(prefs) {
 
 export function resolveModuleUrl(mod, activeCandidate, prefs) {
   const cfg = prefs || {}
+  const cnProxyBase = normalizeBaseUrl(cfg.cnProxyBase || DEFAULT_CN_PROXY_BASE)
   const pagesBase = normalizeBaseUrl(cfg.pagesBase || DEFAULT_PAGES_BASE)
   const ghBase = normalizeBaseUrl(cfg.githubBase || DEFAULT_GITHUB_RELEASE_BASE)
   const urls = []
@@ -77,26 +86,32 @@ export function resolveModuleUrl(mod, activeCandidate, prefs) {
     }
   }
 
-  if (activeCandidate && activeCandidate.source === 'custom' && mod.pages_path) {
-    const rel = String(mod.pages_path).replace(/^\/+/, '')
-    addUnique('custom', '自定义', `${activeCandidate.baseUrl}/${rel}`)
+  const relPath = mod.pages_path ? String(mod.pages_path).replace(/^\/+/, '') : ''
+
+  if (activeCandidate && activeCandidate.source === 'custom' && relPath) {
+    addUnique('custom', '自定义', `${activeCandidate.baseUrl}/${relPath}`)
   }
 
-  const preferGithub =
-    (cfg.sourceMode === 'github') ||
-    (activeCandidate && activeCandidate.source === 'github')
+  const activeSrc = (activeCandidate && activeCandidate.source) || cfg.sourceMode || 'auto'
 
+  const cnProxyUrl = relPath && cnProxyBase ? `${cnProxyBase}/${relPath}` : ''
   const pagesUrl = mod.pages_url
     ? mod.pages_url
-    : (mod.pages_path && pagesBase ? `${pagesBase}/${String(mod.pages_path).replace(/^\/+/, '')}` : '')
+    : (relPath && pagesBase ? `${pagesBase}/${relPath}` : '')
   const ghUrl = mod.github_url
     ? mod.github_url
     : (mod.filename && ghBase ? `${ghBase}/${mod.filename}` : '')
 
-  if (preferGithub) {
+  if (activeSrc === 'github') {
     addUnique('github', 'GitHub', ghUrl)
+    addUnique('cn_proxy', '国内反代', cnProxyUrl)
     addUnique('pages', 'CF Pages', pagesUrl)
+  } else if (activeSrc === 'pages') {
+    addUnique('pages', 'CF Pages', pagesUrl)
+    addUnique('cn_proxy', '国内反代', cnProxyUrl)
+    addUnique('github', 'GitHub', ghUrl)
   } else {
+    addUnique('cn_proxy', '国内反代', cnProxyUrl)
     addUnique('pages', 'CF Pages', pagesUrl)
     addUnique('github', 'GitHub', ghUrl)
   }

@@ -9,6 +9,7 @@ import fetch from '@system.fetch'
 import file from '@system.file'
 import storage from '@system.storage'
 import {
+  DEFAULT_CN_PROXY_BASE,
   DEFAULT_PAGES_BASE,
   DEFAULT_GITHUB_RELEASE_BASE,
   MAX_MODULE_BYTES,
@@ -34,7 +35,8 @@ const TIMEOUT_RETRY_DELAY_MS = 800
 
 export function defaultPrefs() {
   return {
-    sourceMode: 'auto', // 'auto' | 'pages' | 'github' | 'custom'
+    sourceMode: 'auto', // 'auto' | 'cn_proxy' | 'pages' | 'github' | 'custom'
+    cnProxyBase: DEFAULT_CN_PROXY_BASE,
     pagesBase: DEFAULT_PAGES_BASE,
     githubBase: DEFAULT_GITHUB_RELEASE_BASE,
     customManifestUrl: '',
